@@ -19,6 +19,7 @@ import pytest
 from specora_verify.errors import VerificationError
 from specora_verify.regulatory_export import (
     ATTESTATION_SCHEMA,
+    REJECTED_FIELDS,
     SEALED_FIELDS,
     attestation_signing_bytes,
     build_attestation_envelope,
@@ -137,6 +138,51 @@ class TestNoVacuousPass:
         assert result.reason == "signature does not verify"
 
 
+def _first_control(export: dict[str, Any]) -> dict[str, Any]:
+    return next(iter(export["control_mapping"]["controls"].values()))
+
+
+def _control_with_missing_field(export: dict[str, Any]) -> dict[str, Any]:
+    return next(c for c in export["control_mapping"]["controls"].values() if c["fields_missing"])
+
+
+class TestRejectedFields:
+    @pytest.mark.parametrize("field", list(REJECTED_FIELDS))
+    @pytest.mark.parametrize("value", [1.0, 0, None])
+    def test_score_or_count_added_to_a_genuine_export_fails(
+        self, export: dict[str, Any], public_key: str, field: str, value: Any
+    ) -> None:
+        # Outside the seal, so the signature alone would not catch it.
+        export[field] = value
+        result = _verify(export, public_key)
+        assert not result.valid
+        assert result.reason == (
+            f"export carries fields that are not part of the v1 format: {field}"
+        )
+
+    def test_all_rejected_fields_are_named(self, export: dict[str, Any], public_key: str) -> None:
+        for field in REJECTED_FIELDS:
+            export[field] = 0
+        reason = _verify(export, public_key).reason
+        assert reason is not None
+        for field in REJECTED_FIELDS:
+            assert field in reason
+
+    def test_rejected_fields_are_not_sealed(self) -> None:
+        assert set(REJECTED_FIELDS).isdisjoint(SEALED_FIELDS)
+
+    def test_vector_carries_field_coverage_only(self, export: dict[str, Any]) -> None:
+        mapping = export["control_mapping"]
+        assert mapping["basis"] == "field_presence"
+        assert set(REJECTED_FIELDS).isdisjoint(export)
+        assert "summary" not in mapping
+        for control in mapping["controls"].values():
+            assert "status" not in control
+            assert sorted(control["fields_present"] + control["fields_missing"]) == sorted(
+                control["evidence_fields"]
+            )
+
+
 class TestSealedFieldTampering:
     @pytest.mark.parametrize(
         ("field", "new_value"),
@@ -146,10 +192,6 @@ class TestSealedFieldTampering:
             ("framework_version", "2.0"),
             ("period_start", "2025-12-31T00:00:00Z"),
             ("period_end", "2026-02-28T00:00:00Z"),
-            ("controls_satisfied", 2),
-            ("controls_partial", 0),
-            ("controls_gaps", 1),
-            ("compliance_score", 1.0),
             ("source_bundle_ids", ["00000000-0000-4000-8000-0000000000b1"]),
         ],
     )
@@ -162,13 +204,28 @@ class TestSealedFieldTampering:
         assert not result.valid
         assert result.reason == "export content does not match its seal"
 
-    def test_editing_a_control_status_fails(self, export: dict[str, Any], public_key: str) -> None:
-        export["control_mapping"]["controls"][0]["status"] = "gap"
+    def test_moving_a_field_from_missing_to_present_fails(
+        self, export: dict[str, Any], public_key: str
+    ) -> None:
+        control = _control_with_missing_field(export)
+        control["fields_present"].append(control["fields_missing"].pop())
         assert _verify(export, public_key).reason == "export content does not match its seal"
 
-    def test_adding_evidence_ref_fails(self, export: dict[str, Any], public_key: str) -> None:
-        export["control_mapping"]["controls"][1]["evidence_refs"].append("drr-9999")
-        assert not _verify(export, public_key).valid
+    def test_adding_a_status_inside_control_mapping_fails(
+        self, export: dict[str, Any], public_key: str
+    ) -> None:
+        _first_control(export)["status"] = "satisfied"
+        assert _verify(export, public_key).reason == "export content does not match its seal"
+
+    def test_adding_a_summary_inside_control_mapping_fails(
+        self, export: dict[str, Any], public_key: str
+    ) -> None:
+        export["control_mapping"]["summary"] = {"compliance_score": 100.0}
+        assert _verify(export, public_key).reason == "export content does not match its seal"
+
+    def test_editing_the_basis_note_fails(self, export: dict[str, Any], public_key: str) -> None:
+        export["control_mapping"]["note"] = "All controls are satisfied."
+        assert _verify(export, public_key).reason == "export content does not match its seal"
 
     def test_dropping_a_sealed_field_fails(self, export: dict[str, Any], public_key: str) -> None:
         del export["control_mapping"]
@@ -179,7 +236,7 @@ class TestSealedFieldTampering:
     ) -> None:
         # The seal sorts lists of strings, so order changes are not tampering.
         export["source_bundle_ids"].reverse()
-        export["control_mapping"]["controls"][0]["evidence_refs"].reverse()
+        _first_control(export)["evidence_fields"].reverse()
         assert _verify(export, public_key).valid
 
     def test_same_instant_other_offset_still_passes(
@@ -213,7 +270,7 @@ class TestEnvelopeTampering:
 
     def test_reseal_without_resign_fails(self, export: dict[str, Any], public_key: str) -> None:
         # An attacker who edits content and recomputes the seal still needs the key.
-        export["compliance_score"] = 1.0
+        _first_control(export)["fields_missing"] = []
         export["export_sha256"] = recompute_export_seal(export)
         result = _verify(export, public_key)
         assert not result.valid

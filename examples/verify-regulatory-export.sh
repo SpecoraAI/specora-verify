@@ -2,8 +2,8 @@
 # examples/verify-regulatory-export.sh
 #
 # Check a Specora regulatory compliance export yourself. The verifier
-# recomputes the export's seal from its own contents (control mapping, scores,
-# period, source bundles) and checks the Ed25519 attestation over that seal
+# recomputes the export's seal from its own contents (field-coverage control
+# mapping, period, source bundles) and checks the Ed25519 attestation over that seal
 # with the governance public key you supply. Nothing is sent anywhere.
 #
 # Run from the repo root:
@@ -46,7 +46,7 @@ if [[ "$EXPORT" == "$VECTORS/export.json" ]]; then
     python3 -m specora_verify regulatory-export verify "$EXPORT" --public-keys-json "$KEYS"
     echo
 
-    echo "==> Step 2: the same export with its compliance score edited must FAIL"
+    echo "==> Step 2: the same export, edited to claim a missing field was captured, must FAIL"
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
     python3 - "$EXPORT" "$WORK/tampered.json" <<'PY'
@@ -54,7 +54,11 @@ import json
 import sys
 
 export = json.load(open(sys.argv[1]))
-export["compliance_score"] = 1.0
+# Move one missing evidence field into fields_present.
+control = next(
+    c for c in export["control_mapping"]["controls"].values() if c["fields_missing"]
+)
+control["fields_present"].append(control["fields_missing"].pop())
 json.dump(export, open(sys.argv[2], "w"))
 PY
     if python3 -m specora_verify regulatory-export verify "$WORK/tampered.json" \

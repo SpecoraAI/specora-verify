@@ -1,8 +1,10 @@
 # Verifying a regulatory compliance export
 
-You have received a regulatory compliance export from a team that uses Specora. It maps their AI activity onto a framework such as HIPAA or SOC 2 and reports which controls are satisfied, partial, or missing. Before you cite it in an audit, you need to know two things: that nobody changed the report after it was produced, and that Specora really signed it. You should not have to take the sender's word for either.
+You have received a regulatory compliance export from a team that uses Specora. For each control in a framework such as HIPAA or SOC 2, it lists the evidence fields that control relies on and which of them the team's AI decision records actually captured during the reporting period. Before you cite it in an audit, you need to know two things: that nobody changed the report after it was produced, and that Specora really signed it. You should not have to take the sender's word for either.
 
-`specora-verify` answers both questions on your own machine. It rebuilds the export's fingerprint from the report's own contents, then checks Specora's signature over that fingerprint with a public key you obtained yourself. If someone edits a control status, a score, the reporting period, or the list of source evidence, the check fails.
+`specora-verify` answers both questions on your own machine. It rebuilds the export's fingerprint from the report's own contents, then checks Specora's signature over that fingerprint with a public key you obtained yourself. If someone edits which fields a control shows as captured, the reporting period, or the list of source evidence, the check fails.
+
+The export tells you what data was recorded. It does not say whether a control is designed or operating effectively, and it carries no compliance score or count of satisfied controls. That judgment stays with you, working from the records themselves.
 
 ## Check an export in one command
 
@@ -54,20 +56,20 @@ A PASS proves that the export matches what the holder of the key signed. It does
 | Export id and organization id | Signed in the attestation |
 | Industry, framework and framework version | Recomputed into the seal |
 | Reporting period start and end | Recomputed into the seal |
-| Every control in the control mapping, with its status and evidence references | Recomputed into the seal |
-| Satisfied, partial and gap counts, and the compliance score | Recomputed into the seal |
+| Every control in the control mapping, with the evidence fields it lists as present and missing | Recomputed into the seal |
 | The list of source evidence bundles | Recomputed into the seal |
 | Which key signed it, and when | Signed in the attestation |
 
-A PASS does **not** cover fields outside the seal, such as `created_at`, `created_by`, or `storage_path`. It also does not check the source evidence bundles themselves; verify those separately with `specora-verify bundle verify`.
+A PASS does **not** cover fields outside the seal, such as `created_at`, `created_by`, or `storage_path`. It also does not check the source evidence bundles themselves; verify those separately with `specora-verify bundle verify`. And it is not a finding that any control is met: it proves the field-coverage record is the one Specora signed.
 
-An export that has not been attested is a FAIL, never a PASS.
+An export that has not been attested is a FAIL, never a PASS. So is an export that carries a `compliance_score`, `controls_satisfied`, `controls_partial` or `controls_gaps` field: the format defines none of them, and because they would sit outside the seal, a signature could not vouch for them.
 
 ## Why a check can fail
 
 | Reason printed | What it means |
 |---|---|
 | `export is not attested` | The export has no signature yet. Ask the team to attest it. |
+| `export carries fields that are not part of the v1 format: ...` | The export has a score or control-count field. A v1 export never does. |
 | `export content does not match its seal` | A sealed field was changed after the export was produced. |
 | `signature does not verify` | The seal, ids, key id or time were changed, or the key you supplied did not sign this export. |
 | `... must include a UTC offset`, `... is not a UUID`, and similar | The file is not an unmodified export response. |
@@ -78,10 +80,14 @@ This section is for anyone writing their own verifier. The reference implementat
 
 ### Seal (`export_sha256`)
 
-1. Take these fields from the export, skipping any whose value is `null`: `export_id`, `org_id`, `industry`, `framework`, `framework_version`, `period_start`, `period_end`, `control_mapping`, `controls_satisfied`, `controls_partial`, `controls_gaps`, `compliance_score`, `source_bundle_ids`.
+1. Take these fields from the export, skipping any whose value is `null`: `export_id`, `org_id`, `industry`, `framework`, `framework_version`, `period_start`, `period_end`, `control_mapping`, `source_bundle_ids`.
 2. Render `period_start` and `period_end` in UTC with exactly six fractional digits and a `+00:00` offset, for example `2026-01-31T23:59:59.999999+00:00`. Reject timestamps without an offset.
 3. Wherever a list contains only strings, at any depth, sort it.
 4. Serialize with canonical JSON ([Wire Spec v1.0 §4](wire-spec-v1.0.md)) and take the lowercase hex SHA-256.
+
+Before sealing, reject the export if it has any of these top-level keys, even with a `null` value: `compliance_score`, `controls_satisfied`, `controls_partial`, `controls_gaps`.
+
+`control_mapping` is sealed as an opaque JSON object. The platform writes it as `{"basis": "field_presence", "note": ..., "framework": ..., "controls": {"<control id>": {"description", "applies_to_industry", "evidence_fields", "fields_present", "fields_missing"}}}` (a multi-framework export nests one such object per framework under `frameworks`), but a verifier does not need to parse it to check the seal.
 
 ### Attestation envelope
 

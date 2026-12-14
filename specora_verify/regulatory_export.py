@@ -10,16 +10,25 @@ A PASS means all of the following hold:
 
 1. The export carries an attestation (an unattested export is a FAIL,
    never a PASS).
-2. The seal (``export_sha256``) recomputes from the sealed fields of the
+2. The export carries none of the fields in :data:`REJECTED_FIELDS`. The
+   format defines no compliance score or control counts, so an export that
+   has one is not a v1 export.
+3. The seal (``export_sha256``) recomputes from the sealed fields of the
    export itself: ids, industry, framework and version, compliance period,
-   control mapping, control counts, compliance score and source bundle ids.
-   Editing any of them makes the export FAIL.
-3. The Ed25519 signature verifies over the canonical attestation envelope,
+   control mapping and source bundle ids. Editing any of them makes the
+   export FAIL.
+4. The Ed25519 signature verifies over the canonical attestation envelope,
    which binds the export id, org id, seal, key id and attestation time.
 
-What a PASS does not cover: whether the key you supplied is genuinely a
-Specora key (pin it out of band), and fields outside the seal, such as
-``created_at`` or ``storage_path``.
+What a PASS does not cover:
+
+* Whether the key you supplied is genuinely a Specora key. Pin it out of
+  band.
+* Fields outside the seal, such as ``created_at`` or ``storage_path``.
+* Whether any control is met. ``control_mapping`` records, per mapped
+  control, which decision-record fields occur in the exported records
+  (``basis: "field_presence"``). A PASS proves that record is the one
+  Specora signed, not that a control operates effectively.
 
 Design constraints:
 
@@ -58,13 +67,22 @@ SEALED_FIELDS: tuple[str, ...] = (
     "period_start",
     "period_end",
     "control_mapping",
-    "controls_satisfied",
-    "controls_partial",
-    "controls_gaps",
-    "compliance_score",
     "source_bundle_ids",
 )
 """Export fields covered by ``export_sha256``."""
+
+REJECTED_FIELDS: tuple[str, ...] = (
+    "compliance_score",
+    "controls_satisfied",
+    "controls_partial",
+    "controls_gaps",
+)
+"""Top-level fields a v1 export never carries. Any of them, even null, is a FAIL.
+
+They sit outside the seal, so without this check they could be added to a
+genuine export, or appear in an export from an incompatible producer, and
+still look signed.
+"""
 
 _PERIOD_FIELDS = ("period_start", "period_end")
 _HEX = frozenset("0123456789abcdef")
@@ -192,6 +210,15 @@ def verify_regulatory_export(
     signature_b64 = export.get("attestation_signature")
     if not isinstance(signature_b64, str) or not signature_b64:
         return RegulatoryExportVerificationResult(valid=False, reason="export is not attested")
+
+    unexpected = [field for field in REJECTED_FIELDS if field in export]
+    if unexpected:
+        return RegulatoryExportVerificationResult(
+            valid=False,
+            reason=(
+                "export carries fields that are not part of the v1 format: " + ", ".join(unexpected)
+            ),
+        )
 
     try:
         envelope = build_attestation_envelope(export)

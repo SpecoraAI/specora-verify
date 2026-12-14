@@ -9,6 +9,8 @@ Synthetic test material for `specora-verify regulatory-export verify`. Nothing h
 | `public-keys.json` | A `GET /api/v1/authority/public-keys` response with the active key and a revoked key. |
 | `public-key.pem` | The active key as PEM. |
 
-The export was sealed and signed by the Specora platform reference implementation, so this verifier passing it shows the two agree byte for byte. Some details are there on purpose: `source_bundle_ids` and one `evidence_refs` list are out of order (the seal sorts string lists), and `period_end` has microseconds (the seal renders six fractional digits).
+The export was sealed and signed by the Specora platform reference implementation, so this verifier passing it shows the two agree byte for byte. Some details are there on purpose: `source_bundle_ids` and every `evidence_fields` list are out of order (the seal sorts lists made only of strings), and `period_end` has microseconds (the seal renders six fractional digits).
+
+`control_mapping` is the platform's field-coverage record for a synthetic HIPAA export built from two synthetic decision records. It keeps three of the mapped controls, one with every field captured, one with some and one with none, and for each lists the fields the mapping refers to and which of them occur in those records. The seal treats `control_mapping` as an opaque object, so a longer list would test nothing more. It carries no status or score, and neither does any other field of the export.
 
 Tamper cases are built in `tests/test_regulatory_export.py` by mutating `export.json`. See `docs/regulatory-export-attestation.md` for the format.

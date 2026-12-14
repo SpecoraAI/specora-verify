@@ -68,12 +68,22 @@ def test_pass_with_public_keys_document(capsys: pytest.CaptureFixture[str]) -> N
 
 def test_fail_on_tampered_export(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     export = json.loads(EXPORT.read_text(encoding="utf-8"))
-    export["compliance_score"] = 1.0
+    export["industry"] = "finance"
     tampered = tmp_path / "tampered.json"
     tampered.write_text(json.dumps(export), encoding="utf-8")
     code = _run(["regulatory-export", "verify", str(tampered), "--public-key-file", str(PEM)])
     assert code == EXIT_FAIL
     assert "does not match its seal" in capsys.readouterr().err
+
+
+def test_fail_on_score_added_to_export(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    export = json.loads(EXPORT.read_text(encoding="utf-8"))
+    export["compliance_score"] = 1.0
+    scored = tmp_path / "scored.json"
+    scored.write_text(json.dumps(export), encoding="utf-8")
+    code = _run(["regulatory-export", "verify", str(scored), "--public-key-file", str(PEM)])
+    assert code == EXIT_FAIL
+    assert "not part of the v1 format: compliance_score" in capsys.readouterr().err
 
 
 def test_fail_on_unattested_export(tmp_path: Path) -> None:

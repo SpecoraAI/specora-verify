@@ -1,10 +1,10 @@
 {
   "description": "GET /api/v1/decision-accountability/regulatory-exports/{export_id} response for a synthetic export, sealed and attested by the reference platform implementation with a throwaway key.",
   "expectation": "PASS",
-  "export_sha256": "252e27146c2fe67ca27909b40f6ab2e3efc8e7e6707d7c226541d9cee5e457f5",
+  "export_sha256": "42eb4704f84cdc22f5f04a59ad349acde1c2c92d7ee1dd37c2642f41029b70b3",
   "kind": "synthetic-vector",
   "marker": "synthetic-not-issued-by-specora",
-  "public_key_base64": "kJg8m+gfcX7K0GiXMvkCj4AaY9bWqYObLdduRqVCVvk=",
+  "public_key_base64": "7oJghGaSAoYJMxB+Gtj5LT0yimBJBbx31qjIcko6ZDM=",
   "public_key_id": "synthetic-test-key-1",
-  "signing_bytes": "{\"algorithm\":\"ed25519\",\"export_id\":\"00000000-0000-4000-8000-0000000000e1\",\"export_sha256\":\"252e27146c2fe67ca27909b40f6ab2e3efc8e7e6707d7c226541d9cee5e457f5\",\"key_id\":\"synthetic-test-key-1\",\"org_id\":\"00000000-0000-4000-8000-0000000000aa\",\"schema\":\"specora.regulatory-export-attestation/v1\",\"signed_at\":\"2026-02-02T09:15:00Z\"}"
+  "signing_bytes": "{\"algorithm\":\"ed25519\",\"export_id\":\"00000000-0000-4000-8000-0000000000e1\",\"export_sha256\":\"42eb4704f84cdc22f5f04a59ad349acde1c2c92d7ee1dd37c2642f41029b70b3\",\"key_id\":\"synthetic-test-key-1\",\"org_id\":\"00000000-0000-4000-8000-0000000000aa\",\"schema\":\"specora.regulatory-export-attestation/v1\",\"signed_at\":\"2026-02-02T09:15:00Z\"}"
 }

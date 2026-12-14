@@ -2,42 +2,69 @@
   "anchor_id": null,
   "anchor_method": null,
   "attestation_key_id": "synthetic-test-key-1",
-  "attestation_signature": "FXOp9KjnciIU2bBKOw7vW4A8/YYjjLbHt3kRBPVvgOIIU21jtGFIY0UQ1rZK5b4GHzw8thztSsHPbFhA2r64Dw==",
+  "attestation_signature": "yviTLraop7oIiY92vywUp/jY9GHxWbsd0Ps/r8ega/XjyFW7QrOk3vyf8jjQHU4lKzHB6D1douHIxTYfRDHHCg==",
   "attested_at": "2026-02-02T09:15:00Z",
-  "compliance_score": 0.75,
   "control_mapping": {
-    "controls": [
-      {
-        "control_id": "164.312(b)",
-        "evidence_refs": [
-          "drr-0002",
-          "drr-0001"
+    "basis": "field_presence",
+    "controls": {
+      "164.308(a)(1)(i)": {
+        "applies_to_industry": true,
+        "description": "Security Management Process",
+        "evidence_fields": [
+          "policy_disposition",
+          "policy_evaluation_id",
+          "decision_classification"
         ],
-        "status": "satisfied"
+        "fields_missing": [
+          "policy_disposition",
+          "policy_evaluation_id",
+          "decision_classification"
+        ],
+        "fields_present": []
       },
-      {
-        "control_id": "164.308(a)(1)",
-        "evidence_refs": [
-          "drr-0003"
+      "164.308(a)(1)(ii)(D)": {
+        "applies_to_industry": true,
+        "description": "Information System Activity Review",
+        "evidence_fields": [
+          "decision_timestamp",
+          "initiator_type",
+          "initiator_id"
         ],
-        "status": "partial"
+        "fields_missing": [
+          "initiator_type",
+          "initiator_id"
+        ],
+        "fields_present": [
+          "decision_timestamp"
+        ]
+      },
+      "164.308(a)(3)(ii)(C)": {
+        "applies_to_industry": true,
+        "description": "Termination Procedures",
+        "evidence_fields": [
+          "decision_type",
+          "decision_timestamp",
+          "human_actor_id"
+        ],
+        "fields_missing": [],
+        "fields_present": [
+          "decision_type",
+          "decision_timestamp",
+          "human_actor_id"
+        ]
       }
-    ],
+    },
+    "evaluated_at": "2026-02-02T09:00:00+00:00",
     "framework": "hipaa",
-    "summary": {
-      "compliance_score": 75.0,
-      "controls_gaps": 0,
-      "controls_partial": 1,
-      "controls_satisfied": 1
-    }
+    "framework_name": "HIPAA Security Rule",
+    "framework_version": "2013",
+    "industry": "healthcare",
+    "note": "For each mapped control this lists the decision-record fields the mapping refers to and whether they occur in the exported records. It is not a finding that any control is designed or operating effectively."
   },
-  "controls_gaps": 0,
-  "controls_partial": 1,
-  "controls_satisfied": 1,
   "created_at": "2026-02-02T09:00:00Z",
   "created_by": null,
   "export_id": "00000000-0000-4000-8000-0000000000e1",
-  "export_sha256": "252e27146c2fe67ca27909b40f6ab2e3efc8e7e6707d7c226541d9cee5e457f5",
+  "export_sha256": "42eb4704f84cdc22f5f04a59ad349acde1c2c92d7ee1dd37c2642f41029b70b3",
   "framework": "hipaa",
   "framework_version": "1.0",
   "industry": "healthcare",
