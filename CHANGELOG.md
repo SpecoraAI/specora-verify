@@ -7,6 +7,22 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **`specora-verify regulatory-export verify`** subcommand: checks a Specora regulatory
+  compliance export offline. It recomputes the export's seal from its own contents
+  (control mapping, counts, score, period, source bundles) and verifies the Ed25519
+  attestation over the export id, org id, seal, key id and time. Accepts a PEM or
+  base64 key file, or a saved public-keys response (revoked keys refused). An export
+  without an attestation is a FAIL. Golden vector under
+  `specora_verify/vectors/regulatory-export/`, guide in
+  `docs/regulatory-export-attestation.md`, runnable example in
+  `examples/verify-regulatory-export.sh`.
+
+---
+
 ## [1.1.0] — 2026-06-12
 
 ### Added

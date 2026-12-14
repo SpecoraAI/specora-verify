@@ -1,0 +1,17 @@
+{
+  "current_key_id": "synthetic-test-key-1",
+  "keys": [
+    {
+      "algorithm": "ed25519",
+      "public_key": "kJg8m+gfcX7K0GiXMvkCj4AaY9bWqYObLdduRqVCVvk=",
+      "public_key_id": "synthetic-test-key-1",
+      "status": "active"
+    },
+    {
+      "algorithm": "ed25519",
+      "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "public_key_id": "synthetic-retired-key-0",
+      "status": "revoked"
+    }
+  ]
+}

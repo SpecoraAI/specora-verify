@@ -15,6 +15,7 @@ normative for external integrators; everything outside this tree
 | [`quickstart.md`](quickstart.md) | "How to produce and verify an evidence bundle in 5 minutes" using the Anthropic reader. Runnable end-to-end. | Informative. |
 | [`vectors.md`](vectors.md) | Guide to the `vectors/` golden-vector tree: what each subdirectory contains, how to regenerate, how to add a new vector. | Informative. |
 | [`trust-model.md`](trust-model.md) | Short audit-doctrine framing: why an independent verifier is structurally required, and the four precedents (Big 4 / NRSRO / Web PKI / EU Notified Bodies). | Informative. |
+| [`regulatory-export-attestation.md`](regulatory-export-attestation.md) | How an auditor checks a regulatory compliance export: seal recomputation, attestation envelope, key pinning, and what a PASS covers. | Informative. |
 | [`readers/`](readers/) | Per-provider reader guides (Anthropic first; more under EPIC-B01). Each reader doc maps a provider audit-log schema onto the wire spec. | Informative. |
 
 ## Audience

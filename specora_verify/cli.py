@@ -1557,6 +1557,47 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # regulatory-export command: verify a regulatory compliance export's seal
+    # and Ed25519 attestation. Offline only; the caller supplies the key.
+    regulatory_export_parser = subparsers.add_parser(
+        "regulatory-export",
+        help="Regulatory compliance export operations",
+    )
+    regulatory_export_sub = regulatory_export_parser.add_subparsers(
+        dest="regulatory_export_command"
+    )
+    rx_verify = regulatory_export_sub.add_parser(
+        "verify",
+        help=(
+            "Verify a regulatory export's seal and attestation against a "
+            "Specora governance public key"
+        ),
+    )
+    rx_verify.add_argument(
+        "file",
+        type=Path,
+        help=(
+            "Saved JSON response of "
+            "GET /api/v1/decision-accountability/regulatory-exports/{export_id}"
+        ),
+    )
+    rx_key = rx_verify.add_mutually_exclusive_group()
+    rx_key.add_argument(
+        "--public-key-file",
+        type=Path,
+        default=None,
+        help="Governance public key file: PEM, or base64 of the raw 32 bytes",
+    )
+    rx_key.add_argument(
+        "--public-keys-json",
+        type=Path,
+        default=None,
+        help=(
+            "Saved JSON response of GET /api/v1/authority/public-keys; the key "
+            "matching the export's attestation_key_id is used, revoked keys are refused"
+        ),
+    )
+
     return parser
 
 
@@ -1988,6 +2029,62 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
             print(f"  fingerprint: {result.issuer_key_fingerprint}")
         else:
             print(f"verification: FAIL ({result.reason})", file=sys.stderr)
+    return EXIT_PASS if result.valid else EXIT_FAIL
+
+
+def cmd_regulatory_export_verify(args: argparse.Namespace) -> int:
+    """Handle: specora-verify regulatory-export verify <export.json> --public-key*"""
+    from specora_verify.errors import VerificationError
+    from specora_verify.regulatory_export import (
+        select_public_key,
+        verify_regulatory_export,
+    )
+
+    export = _load_json_file(args.file, args.format)
+    if export is None:
+        return EXIT_ERROR
+
+    try:
+        if args.public_key_file is not None:
+            public_key: str = Path(args.public_key_file).read_text(encoding="utf-8").strip()
+        elif args.public_keys_json is not None:
+            keys_document = _load_json_file(args.public_keys_json, args.format)
+            if keys_document is None:
+                return EXIT_ERROR
+            public_key = select_public_key(keys_document, str(export.get("attestation_key_id")))
+        else:
+            raise ValueError("provide --public-key-file or --public-keys-json")
+        result = verify_regulatory_export(export, public_key=public_key)
+    except (OSError, ValueError, VerificationError) as exc:
+        print(
+            format_error(str(exc), output_format=args.format, code="PUBLIC_KEY_ERROR"),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "verification": "PASS" if result.valid else "FAIL",
+                    "reason": result.reason,
+                    "export_id": result.export_id,
+                    "org_id": result.org_id,
+                    "export_sha256": result.export_sha256,
+                    "key_id": result.key_id,
+                    "signed_at": result.signed_at,
+                }
+            )
+        )
+    elif result.valid:
+        print("verification: PASS")
+        print(f"  export_id:     {result.export_id}")
+        print(f"  org_id:        {result.org_id}")
+        print(f"  export_sha256: {result.export_sha256} (recomputed from the export)")
+        print(f"  key_id:        {result.key_id}")
+        print(f"  signed_at:     {result.signed_at}")
+    else:
+        print(f"verification: FAIL ({result.reason})", file=sys.stderr)
     return EXIT_PASS if result.valid else EXIT_FAIL
 
 
@@ -3730,6 +3827,11 @@ def main(argv: list[str] | None = None) -> NoReturn:
     elif args.command == "agent-identity":
         if args.agent_identity_command == "verify":
             exit_code = cmd_agent_identity_verify(args)
+        else:
+            parser.print_help()
+    elif args.command == "regulatory-export":
+        if args.regulatory_export_command == "verify":
+            exit_code = cmd_regulatory_export_verify(args)
         else:
             parser.print_help()
     else:

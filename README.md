@@ -142,6 +142,9 @@ specora-verify verify \
     --signature signature.b64 \
     --public-key pubkey.pem
 
+# Check a regulatory compliance export: seal recomputed, attestation verified
+specora-verify regulatory-export verify export.json --public-keys-json keys.json
+
 # Produce an archival verification receipt for an auditor
 specora-verify emit-receipt \
     --artifact artifact.json \
@@ -242,6 +245,7 @@ Supported GRC platforms (commercial connectors available from Specora):
 - **Quickstart tutorial:** [docs/quickstart.md](docs/quickstart.md)
 - **Trust model:** [docs/trust-model.md](docs/trust-model.md)
 - **Golden vectors guide:** [docs/vectors.md](docs/vectors.md)
+- **Verifying a regulatory compliance export:** [docs/regulatory-export-attestation.md](docs/regulatory-export-attestation.md)
 - **Reader reference:** [docs/readers/](docs/readers/)
 - **Evidence Source API (for GRC integrations):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
 - **Installation guide:** [docs/installation.md](docs/installation.md)

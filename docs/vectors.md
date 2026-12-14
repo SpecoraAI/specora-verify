@@ -45,6 +45,12 @@ vectors/
 │       ├── stp-certification-attestation-1.0.0.json
 │       ├── stp-certification-attestation-1.0.0.canonical.json
 │       └── stp-certification-attestation-1.0.0.sha256.txt
+├── regulatory-export/
+│   ├── export.json                (GET response for one synthetic export)
+│   ├── expected.json              (expected verdict, seal and signed bytes)
+│   ├── public-keys.json           (public-keys response: one active, one revoked key)
+│   ├── public-key.pem             (the active key as PEM)
+│   └── README.md
 └── signature/
     ├── signed-artifact-001/
     │   ├── artifact.json              (pretty-printed payload)
