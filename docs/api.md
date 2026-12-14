@@ -125,8 +125,8 @@ pubkey = load_public_key(open("pubkey.pem").read())
 
 # Verify a signature over a manifest hash (the canonical workflow)
 result = verify_signature(
-    manifest_hash="abcd...",        # hex string
-    signature_b64="MEQCIQ...==",     # base64 Ed25519 signature
+    manifest_hash="abcd...",  # hex string
+    signature_b64="MEQCIQ...==",  # base64 Ed25519 signature
     public_key=pubkey,
 )
 assert result.verified
@@ -153,8 +153,8 @@ from specora_verify.fingerprint import (
     compute_key_fingerprint_and_id,
 )
 
-fp = compute_key_fingerprint(raw_public_key_bytes)   # hex SHA-256 fingerprint
-key_id = derive_key_id(fp)                           # short canonical key id
+fp = compute_key_fingerprint(raw_public_key_bytes)  # hex SHA-256 fingerprint
+key_id = derive_key_id(fp)  # short canonical key id
 fp, key_id = compute_key_fingerprint_and_id(raw_public_key_bytes)
 ```
 
@@ -173,7 +173,7 @@ rl = load_revocation_list("revocation.json")
 result = check_key_trust(
     revocation_list=rl,
     key_fingerprint="abcd...",
-    require_trusted=True,   # fail if key is not explicitly active
+    require_trusted=True,  # fail if key is not explicitly active
 )
 assert result.trusted
 ```
@@ -212,7 +212,7 @@ applicable.
 ```python
 from specora_verify.validators.manifest import validate_manifest
 
-result = validate_manifest(payload, contract=None)   # contract auto-detected
+result = validate_manifest(payload, contract=None)  # contract auto-detected
 if not result.valid:
     for err in result.errors:
         print(err)
@@ -240,7 +240,7 @@ installed) each artifact's signature.
 
 ```python
 from specora_verify.validators.anchor import validate_anchor_payload, verify_anchor_vectors
-from specora_verify.validators.chain import verify_chain   # see source for full signature
+from specora_verify.validators.chain import verify_chain  # see source for full signature
 from specora_verify.validators.external_anchor import (
     verify_external_anchor,
     verify_external_anchor_chain,
@@ -279,9 +279,9 @@ for introspecting what manifests are supported.
 from specora_verify.contracts import get_contract, list_contracts
 from specora_verify.contracts.registry import detect_spec_id
 
-print(list_contracts())                         # [(spec_id, schema_version), ...]
+print(list_contracts())  # [(spec_id, schema_version), ...]
 contract = get_contract("specora.proof.v1", "1.0")
-sid = detect_spec_id(payload)                   # may return None if unknown
+sid = detect_spec_id(payload)  # may return None if unknown
 ```
 
 ## Provider readers — `specora_verify.readers`
@@ -297,8 +297,8 @@ print(available_readers())
 
 reader = get_reader("anthropic")
 result = reader.read(input_path="export.jsonl", key_id="spk-abcd1234")
-print(result.payload)         # canonical bundle dict
-print(result.warnings)        # non-fatal advisory messages
+print(result.payload)  # canonical bundle dict
+print(result.warnings)  # non-fatal advisory messages
 ```
 
 Every reader satisfies `ReaderProtocol` (see `readers/__init__.py`)

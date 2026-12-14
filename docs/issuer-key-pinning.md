@@ -24,6 +24,7 @@ matches.
 
 ```python
 import hashlib
+
 fingerprint = hashlib.sha256(bytes.fromhex(public_key_hex)).hexdigest()
 ```
 

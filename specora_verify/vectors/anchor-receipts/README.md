@@ -28,6 +28,7 @@ For each specification version, three files are provided:
 
 ```python
 import json
+
 payload = json.loads(open("anchor-receipt-1.0.0.json").read())
 ```
 
@@ -53,6 +54,7 @@ assert canonical == expected, "Canonical bytes mismatch"
 
 ```python
 import hashlib
+
 computed_hash = hashlib.sha256(canonical).hexdigest()
 expected_hash = open("anchor-receipt-1.0.0.sha256.txt").read().strip()
 assert computed_hash == expected_hash, "Hash mismatch"
