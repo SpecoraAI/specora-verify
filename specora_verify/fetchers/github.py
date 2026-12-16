@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+from specora_verify.jsonload import loads_strict
 from specora_verify.validators.mirror import MirrorSource, SourceResult
 
 
@@ -38,7 +39,7 @@ def fetch_latest_github_anchor(
             )
             response.raise_for_status()
 
-            releases = response.json()
+            releases = loads_strict(response.content)
             anchor_release = None
             for r in releases:
                 if r.get("tag_name", "").startswith(tag_prefix):
@@ -71,7 +72,7 @@ def fetch_latest_github_anchor(
             # Download anchor
             anchor_response = client.get(asset_url)
             anchor_response.raise_for_status()
-            anchor_data = anchor_response.json()
+            anchor_data = loads_strict(anchor_response.content)
 
             return SourceResult(
                 source=MirrorSource.GITHUB_RELEASE,
@@ -126,7 +127,7 @@ async def fetch_latest_github_anchor_async(
             )
             response.raise_for_status()
 
-            releases = response.json()
+            releases = loads_strict(response.content)
             anchor_release = None
             for r in releases:
                 if r.get("tag_name", "").startswith(tag_prefix):
@@ -159,7 +160,7 @@ async def fetch_latest_github_anchor_async(
             # Download anchor
             anchor_response = await client.get(asset_url)
             anchor_response.raise_for_status()
-            anchor_data = anchor_response.json()
+            anchor_data = loads_strict(anchor_response.content)
 
             return SourceResult(
                 source=MirrorSource.GITHUB_RELEASE,

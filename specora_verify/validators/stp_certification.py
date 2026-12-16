@@ -7,6 +7,13 @@ Tier Requirements:
     Compatible: Core STP messages (agent.identity, execution.authorize, execution.record)
     Governed: + execution.attest + policy discovery + webhook + Ed25519 verification
     Enterprise: + evidence export + SIEM streaming + human approval + hierarchical scoping
+
+``check_stp_certification_bundle`` checks that the tier's artifacts are
+present, that each sample message is a valid STP message of the type its file
+name states, and that ``meta.json`` names the tier and protocol version. It
+does NOT test any STP requirement, so a bundle that passes is reported as
+``VERIFIED_LIMITED`` with limitation ``requirements_not_verified`` and every
+requirement is listed as present but not verified, never as met.
 """
 
 from __future__ import annotations
@@ -19,7 +26,9 @@ from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 from specora_verify.stp_contracts import STP_PROTOCOL_VERSION
+from specora_verify.verdict import FAILED, LIMIT_REQUIREMENTS_NOT_VERIFIED, VERIFIED_LIMITED
 
 # =============================================================================
 # Default vectors directory
@@ -161,12 +170,23 @@ class STPCertificationCheckResult:
     artifacts_found: list[str] = field(default_factory=list)
     artifacts_missing: list[str] = field(default_factory=list)
     requirements_met: list[str] = field(default_factory=list)
+    requirements_not_verified: list[str] = field(default_factory=list)
     requirements_missing: list[str] = field(default_factory=list)
     verification_results: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
+    @property
+    def verdict(self) -> str:
+        return VERIFIED_LIMITED if self.valid else FAILED
+
+    @property
+    def limitations(self) -> list[str]:
+        return [LIMIT_REQUIREMENTS_NOT_VERIFIED] if self.valid else []
+
     def to_dict(self) -> dict[str, Any]:
         return {
+            "verdict": self.verdict,
+            "limitations": self.limitations,
             "valid": self.valid,
             "tier": self.tier,
             "bundle_path": self.bundle_path,
@@ -175,6 +195,7 @@ class STPCertificationCheckResult:
             "artifacts_found": self.artifacts_found,
             "artifacts_missing": self.artifacts_missing,
             "requirements_met": self.requirements_met,
+            "requirements_not_verified": self.requirements_not_verified,
             "requirements_missing": self.requirements_missing,
             "verification_results": self.verification_results,
             "errors": self.errors,
@@ -632,11 +653,12 @@ def check_stp_certification_bundle(
     meta_path = bundle_path / "meta.json"
     if meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = loads_strict(meta_path.read_text(encoding="utf-8"))
             result.adapter_name = meta.get("adapter_name", "")
             result.adapter_version = meta.get("adapter_version", "")
 
             if meta.get("tier_requested") != tier:
+                result.valid = False
                 result.errors.append(
                     f"meta.json tier_requested ({meta.get('tier_requested')}) "
                     f"does not match requested tier ({tier})"
@@ -644,11 +666,12 @@ def check_stp_certification_bundle(
 
             # Check protocol version
             if meta.get("protocol_version") != STP_PROTOCOL_VERSION:
+                result.valid = False
                 result.errors.append(
                     f"Protocol version mismatch: expected {STP_PROTOCOL_VERSION}, "
                     f"got {meta.get('protocol_version')}"
                 )
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, AttributeError) as e:
             result.valid = False
             result.errors.append(f"Failed to parse meta.json: {e}")
 
@@ -658,12 +681,16 @@ def check_stp_certification_bundle(
         result.verification_results["samples"] = _verify_sample_messages(samples_dir, tier)
         if not result.verification_results["samples"].get("valid", False):
             result.valid = False
+            for message in result.verification_results["samples"]["messages"]:
+                if not message.get("valid"):
+                    detail = message.get("error") or "; ".join(message.get("errors") or [])
+                    result.errors.append(f"samples/{message['file']}: {detail}")
 
     # Verify verification output
     verify_output_path = bundle_path / "verification" / "specora-verify-output.json"
     if verify_output_path.exists():
         try:
-            verify_output = json.loads(verify_output_path.read_text(encoding="utf-8"))
+            verify_output = loads_strict(verify_output_path.read_text(encoding="utf-8"))
             if verify_output.get("status") == "pass":
                 result.verification_results["specora_verify"] = "pass"
             else:
@@ -682,31 +709,38 @@ def check_stp_certification_bundle(
         sig_path = bundle_path / "proofs" / "attestation-signature.json"
         if sig_path.exists():
             try:
-                sig_data = json.loads(sig_path.read_text(encoding="utf-8"))
+                sig_data = loads_strict(sig_path.read_text(encoding="utf-8"))
                 if sig_data.get("signature_b64"):
-                    result.verification_results["attestation_signature"] = "present"
+                    result.verification_results["attestation_signature"] = "present (not verified)"
                 else:
                     result.verification_results["attestation_signature"] = "placeholder"
             except json.JSONDecodeError as e:
                 result.errors.append(f"Failed to parse attestation signature: {e}")
 
-    # Determine requirements met
+    # No requirement is tested by this tool, so none is ever reported as met.
+    # A requirement id listed in the bundle's own verification output is the
+    # bundle author's claim, not a check this tool performed.
     tier_requirements = STP_TIER_REQUIREMENTS.get(tier, [])
     if result.valid and not result.artifacts_missing:
-        # Check each requirement
-        for req in tier_requirements:
-            if _check_requirement(bundle_path, req, tier):
-                result.requirements_met.append(req)
-            else:
-                result.requirements_missing.append(req)
+        result.requirements_not_verified = tier_requirements.copy()
     else:
+        result.valid = False
         result.requirements_missing = tier_requirements.copy()
 
-    # Final validity check
-    if result.requirements_missing:
-        result.valid = False
-
     return result
+
+
+# The STP message type each sample file must contain.
+_SAMPLE_MESSAGE_TYPES: dict[str, str] = {
+    "agent-identity-request.json": "agent.identity",
+    "agent-identity-response.json": "agent.identity.response",
+    "execution-authorize-request.json": "execution.authorize",
+    "execution-authorize-response.json": "execution.authorize.response",
+    "execution-record-request.json": "execution.record",
+    "execution-record-response.json": "execution.record.response",
+    "execution-attest-request.json": "execution.attest",
+    "execution-attest-response.json": "execution.attest.response",
+}
 
 
 def _verify_sample_messages(
@@ -750,8 +784,16 @@ def _verify_sample_messages(
             continue
 
         try:
-            payload = json.loads(filepath.read_text(encoding="utf-8"))
-            verify_result = validate_stp_message(payload)
+            payload = loads_strict(filepath.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                results["messages"].append(
+                    {"file": filename, "valid": False, "error": "not a JSON object"}
+                )
+                results["valid"] = False
+                continue
+            verify_result = validate_stp_message(
+                payload, message_type=_SAMPLE_MESSAGE_TYPES.get(filename)
+            )
             results["messages"].append(
                 {
                     "file": filename,
@@ -773,29 +815,6 @@ def _verify_sample_messages(
             results["valid"] = False
 
     return results
-
-
-def _check_requirement(
-    bundle_path: Path,
-    requirement: str,
-    tier: str,
-) -> bool:
-    """Check if a specific requirement is met.
-
-    This is a simplified check - full verification would involve
-    actually testing the adapter implementation.
-    """
-    # For now, requirements are considered met if artifacts are present
-    # and verification output shows pass
-    verify_path = bundle_path / "verification" / "specora-verify-output.json"
-    if verify_path.exists():
-        try:
-            verify_output = json.loads(verify_path.read_text(encoding="utf-8"))
-            checked = verify_output.get("requirements_checked", [])
-            return requirement in checked
-        except json.JSONDecodeError:
-            return False
-    return False
 
 
 # =============================================================================
@@ -830,14 +849,14 @@ def generate_stp_certification_attestation(
 
     meta_path = bundle_path / "meta.json"
     if meta_path.exists():
-        meta_content = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta_content = loads_strict(meta_path.read_text(encoding="utf-8"))
         evidence_hashes["meta"] = sha256_hex(canonical_json_bytes(meta_content))
 
     # Hash all sample files
     samples_dir = bundle_path / "samples"
     if samples_dir.exists():
         for sample_file in sorted(samples_dir.glob("*.json")):
-            content = json.loads(sample_file.read_text(encoding="utf-8"))
+            content = loads_strict(sample_file.read_text(encoding="utf-8"))
             evidence_hashes[f"sample_{sample_file.stem}"] = sha256_hex(
                 canonical_json_bytes(content)
             )
@@ -867,7 +886,11 @@ def generate_stp_certification_attestation(
         "proof_surface_url": proof_surface_url,
         "issuer_key_id": issuer_key_id,
         "requirements_met": sorted(check_result.requirements_met),
-        "requirements_missing": sorted(check_result.requirements_missing),
+        # The schema has no field for "present, not verified"; unverified
+        # requirements are listed as missing because none was tested.
+        "requirements_missing": sorted(
+            check_result.requirements_missing + check_result.requirements_not_verified
+        ),
     }
 
     return attestation
@@ -933,7 +956,7 @@ def validate_stp_certification_attestation(
     computed_hash = sha256_hex(canonical)
 
     # Check expected hash if provided
-    if expected_hash and computed_hash != expected_hash:
+    if expected_hash is not None and computed_hash != expected_hash:
         errors.append(f"Hash mismatch: computed {computed_hash}, expected {expected_hash}")
 
     # Check requirements_missing is empty for valid attestation
@@ -976,7 +999,7 @@ def _load_stp_certification_vector_files(
     payload = None
     if json_file.exists():
         try:
-            payload = json.loads(json_file.read_text(encoding="utf-8"))
+            payload = loads_strict(json_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             errors.append(f"Failed to parse {json_file.name}: {e}")
     else:

@@ -544,7 +544,9 @@ class TestQuorumVerification:
         # Should PASS because 2 distinct orgs meet quorum
         assert result.valid
         assert result.quorum_achieved == 2  # 2 distinct orgs
-        assert result.witnesses_checked == 2  # Deduped to 2
+        # Every statement is reported; the repeat is counted once toward quorum.
+        assert result.witnesses_checked == 3
+        assert any("repeats a witness" in w for w in result.warnings)
 
 
 # =============================================================================

@@ -3,12 +3,11 @@
 Pairs with ``specora_verify/wire_spec.py``. Round-trips the four
 ``vectors/canonical-bundle/with-agent-identity/`` vectors and exercises
 the tampering / forward-compat / no-issuer-key edge cases.
-
-CSEA-SUPPRESS-2026-05-08-002 — investor-demo lane, archive 2026-06-05.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +18,13 @@ from specora_verify.wire_spec import (
     BundleV1_1ValidationResult,
     has_any_agent_identity,
     validate_bundle_v1_1,
+)
+
+# These tests check Ed25519 signatures and need the [crypto] extra. The
+# library itself fails closed without it (CRYPTO_MISSING, exit 3).
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("cryptography") is None,
+    reason="needs the cryptography package ([crypto] extra)",
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +66,10 @@ class TestForwardCompat:
             now=evaluate_at,
         )
         assert isinstance(result, BundleV1_1ValidationResult)
-        assert result.valid, result.reasons
+        # Certificates pass; the bundle is not valid until its outer
+        # signature is checked (see test_wire_spec_v1_1_signature.py).
+        assert result.identities_valid, result.reasons
+        assert not result.valid and not result.signature_checked
         assert all(v.status == "absent" for v in result.record_verdicts), (
             "v1.0 bundles must produce only 'absent' verdicts under v1.1"
         )
@@ -76,7 +85,7 @@ class TestV1_1Vectors:  # noqa: N801  — versioned name (Wire Spec v1.1)
             issuer_public_key_hex=issuer_pubkey_hex,
             now=evaluate_at,
         )
-        assert result.valid, result.reasons
+        assert result.identities_valid, result.reasons
         assert [v.status for v in result.record_verdicts] == ["valid"]
 
     def test_multi_record_all_with_identity(self, issuer_pubkey_hex, evaluate_at):
@@ -86,7 +95,7 @@ class TestV1_1Vectors:  # noqa: N801  — versioned name (Wire Spec v1.1)
             issuer_public_key_hex=issuer_pubkey_hex,
             now=evaluate_at,
         )
-        assert result.valid
+        assert result.identities_valid
         assert [v.status for v in result.record_verdicts] == [
             "valid",
             "valid",
@@ -100,12 +109,14 @@ class TestV1_1Vectors:  # noqa: N801  — versioned name (Wire Spec v1.1)
             issuer_public_key_hex=issuer_pubkey_hex,
             now=evaluate_at,
         )
-        assert result.valid
+        assert result.identities_valid
         statuses = [v.status for v in result.record_verdicts]
         assert "valid" in statuses
         assert "absent" in statuses
 
-    def test_empty_bundle(self, issuer_pubkey_hex, evaluate_at):
+    def test_empty_bundle_is_schema_valid_but_verifies_nothing(
+        self, issuer_pubkey_hex, evaluate_at
+    ):
         bundle = _load(
             V11_VECTORS_DIR / "canonical-bundle-empty-with-identity-allowed-1.0.0.canonical.json"
         )
@@ -114,8 +125,9 @@ class TestV1_1Vectors:  # noqa: N801  — versioned name (Wire Spec v1.1)
             issuer_public_key_hex=issuer_pubkey_hex,
             now=evaluate_at,
         )
-        assert result.valid
+        assert not result.valid and not result.identities_valid
         assert result.record_count == 0
+        assert "bundle has no records; nothing to verify" in result.reasons
 
 
 class TestTampering:

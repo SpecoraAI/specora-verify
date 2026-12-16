@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from specora_verify.errors import VerificationError
+from specora_verify.jsonload import loads_strict
 from specora_verify.validators.registry import (
     RegistrySnapshot,
     parse_registry_snapshot,
@@ -70,7 +71,7 @@ def load_local_registry_snapshot(path: Path | str) -> SnapshotFetchResult:
         )
 
     try:
-        raw_data = json.loads(path.read_text(encoding="utf-8"))
+        raw_data = loads_strict(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         return SnapshotFetchResult(
             success=False,

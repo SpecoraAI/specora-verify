@@ -1,19 +1,16 @@
 """Agent identity certificate validator (AID-910 reference impl).
 
 Apache 2.0 — public reference validator for the Specora agent identity
-certificate format ``specora-aid-cert-v1``. Pairs with the platform-side
-issuer in ``prspec_api.ai_agent_identity.sealing`` and produces byte-
-identical verdicts against the golden vectors under
-``vectors/agent-identity/``.
+certificate format ``specora-aid-cert-v1``. Its verdicts on the golden
+vectors under ``vectors/agent-identity/`` are fixed by the tests.
 
 The envelope carries two distinct identity blocks:
 
 * ``subject`` — the AGENT (org_id + agent_id + identity_id).
 * ``principal`` — the OWNER that the agent acts on behalf of, with
-  ``{id, public_key}``. Runtime authorization networks (HonorNet) use
-  ``principal.public_key`` to verify owner-signed mandates per the
-  three-part authorization presentation (HonorNet ADR-009 / Specora
-  ADR-PLATFORM-009). Specora attests the key, never the mandate.
+  ``{id, public_key}``. Runtime authorization systems can use
+  ``principal.public_key`` to verify what the owner signs. Specora
+  attests the key and never sees or evaluates what is signed with it.
 
 The wire identifier ``specora-aid-cert-v1`` is the same in both the
 prelaunch (DEMO-ROOT) and the future production (C01-rooted) lanes;
@@ -36,18 +33,19 @@ See ``docs/readers/agent-identity.md`` for the integration guide.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
+from specora_verify.errors import CryptoUnavailableError
 
 CERT_FORMAT_VERSION = "specora-aid-cert-v1"
 """Wire identifier for the cert envelope. Same string across both the
 prelaunch (DEMO-ROOT) lane and the future production (C01-rooted) lane;
-lane separation is enforced by ``issuer_key_fingerprint``. See
-ADR-PLATFORM-009."""
+lane separation is enforced by ``issuer_key_fingerprint``."""
 
 
 @dataclass
@@ -55,7 +53,7 @@ class AgentIdentityValidationResult:
     """Outcome of :func:`validate_agent_identity_certificate`.
 
     On success, ``principal`` carries the parsed ``{id, public_key}``
-    block so cross-network presentations (HonorNet ``/authorize``) can
+    block so a caller can
     hand the owner public key to the mandate verifier without re-
     parsing the cert.
     """
@@ -80,9 +78,8 @@ def validate_agent_identity_certificate(
 ) -> AgentIdentityValidationResult:
     """Validate an agent identity certificate.
 
-    The verdict is byte-identical to the platform-side
-    :func:`prspec_api.ai_agent_identity.sealing.validate_certificate`
-    across the golden vectors under ``vectors/agent-identity/``.
+    The verdicts on the golden vectors under ``vectors/agent-identity/``
+    are fixed by the tests.
 
     Args:
         certificate: Parsed cert envelope (a JSON object).
@@ -115,6 +112,15 @@ def validate_agent_identity_certificate(
     if certificate.get("format") != CERT_FORMAT_VERSION:
         return AgentIdentityValidationResult(valid=False, reason="unsupported certificate format")
 
+    if (
+        not isinstance(issuer_public_key_hex, str)
+        or len(issuer_public_key_hex) != 64
+        or any(c not in "0123456789abcdefABCDEF" for c in issuer_public_key_hex)
+    ):
+        return AgentIdentityValidationResult(
+            valid=False, reason="issuer public key must be 64 hex characters"
+        )
+
     expected_fp = public_key_fingerprint(issuer_public_key_hex)
     if certificate.get("issuer_key_fingerprint") != expected_fp:
         return AgentIdentityValidationResult(valid=False, reason="issuer key fingerprint mismatch")
@@ -126,10 +132,15 @@ def validate_agent_identity_certificate(
     unsigned = {k: v for k, v in certificate.items() if k != "signature"}
     signed_bytes = canonical_json_bytes(unsigned)
 
+    try:
+        signature_bytes = base64.b64decode(signature_b64)
+    except (binascii.Error, ValueError):
+        return AgentIdentityValidationResult(valid=False, reason="missing or malformed signature")
+
     if not _verify_ed25519(
         public_key_hex=issuer_public_key_hex,
         message=signed_bytes,
-        signature=base64.b64decode(signature_b64),
+        signature=signature_bytes,
     ):
         return AgentIdentityValidationResult(valid=False, reason="signature does not verify")
 
@@ -180,14 +191,18 @@ def _verify_ed25519(*, public_key_hex: str, message: bytes, signature: bytes) ->
         from cryptography.hazmat.primitives.asymmetric.ed25519 import (
             Ed25519PublicKey,
         )
-    except ImportError as exc:  # pragma: no cover
-        raise RuntimeError(
-            "agent identity validation requires the 'cryptography' extra: "
-            "pip install specora-verify[crypto]"
-        ) from exc
+    except ImportError as exc:
+        # Never skip: a missing backend means no verdict, not a pass.
+        raise CryptoUnavailableError("Agent identity verification") from exc
+
+    from specora_verify.weak_keys import weak_ed25519_key_reason
 
     try:
-        pk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
+        raw = bytes.fromhex(public_key_hex)
+        # A small-order key verifies some fixed signatures for any message.
+        if weak_ed25519_key_reason(raw) is not None:
+            return False
+        pk = Ed25519PublicKey.from_public_bytes(raw)
         pk.verify(signature, message)
         return True
     except Exception:

@@ -68,6 +68,7 @@ from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import VerificationError
+from specora_verify.jsonload import loads_strict
 
 # Error codes
 ERR_REGISTRY_PARSE = "WITNESS_REGISTRY_PARSE_ERROR"
@@ -350,7 +351,7 @@ def load_witness_registry(path: Path | str) -> WitnessRegistry:
 
     try:
         content = path.read_text(encoding="utf-8")
-        data = json.loads(content)
+        data = loads_strict(content)
     except json.JSONDecodeError as e:
         raise VerificationError(
             ERR_REGISTRY_PARSE,
@@ -505,7 +506,7 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
 
         # Validate trust_level
         trust_level = witness_data["trust_level"]
-        if trust_level not in VALID_TRUST_LEVELS:
+        if not isinstance(trust_level, str) or trust_level not in VALID_TRUST_LEVELS:
             raise VerificationError(
                 ERR_REGISTRY_SCHEMA,
                 f"witnesses[{i}].trust_level invalid: {trust_level} "
@@ -514,7 +515,7 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
 
         # Validate status
         status_str = witness_data["status"]
-        if status_str not in VALID_WITNESS_STATUSES:
+        if not isinstance(status_str, str) or status_str not in VALID_WITNESS_STATUSES:
             raise VerificationError(
                 ERR_REGISTRY_SCHEMA,
                 f"witnesses[{i}].status invalid: {status_str} "
@@ -593,7 +594,7 @@ def validate_witness_statement(
     Checks:
     1. Required fields present with correct types
     2. Signature verifies against registry key (INV-ANCHOR-013)
-    3. Witness not revoked (INV-ANCHOR-016)
+    3. Witness not revoked (INV-ANCHOR-016) and not suspended
     4. anchor_hash matches expected if provided (INV-ANCHOR-014)
 
     Args:
@@ -667,7 +668,10 @@ def validate_witness_statement(
             errors.append(f"Invalid verified_surfaces: {', '.join(invalid_surfaces)}")
 
     # Validate verification_result
-    if verification_result not in VALID_VERIFICATION_RESULTS:
+    if (
+        not isinstance(verification_result, str)
+        or verification_result not in VALID_VERIFICATION_RESULTS
+    ):
         errors.append(
             f"Invalid verification_result: {verification_result} "
             f"(expected: {', '.join(VALID_VERIFICATION_RESULTS)})"
@@ -711,6 +715,21 @@ def validate_witness_statement(
             result.warnings = warnings
             return result
 
+        # The statement names its witness twice (org ID and key ID). Both must
+        # name the same registered witness, or one key could claim any org.
+        if (
+            witness_entry.witness_org_id != witness_org_id
+            or witness_entry.public_key_id != public_key_id
+        ):
+            errors.append(
+                "Witness identity mismatch: witness_org_id "
+                f"{witness_org_id} and witness_public_key_id {public_key_id} do not "
+                "name the same registered witness"
+            )
+            result.errors = errors
+            result.warnings = warnings
+            return result
+
         result.witness_status = witness_entry.status
 
         # Check witness status (INV-ANCHOR-016)
@@ -721,43 +740,48 @@ def validate_witness_statement(
             result.warnings = warnings
             return result
 
+        # A suspended witness is not in good standing. Its statement is not
+        # accepted and does not count toward quorum until it is reinstated.
         if witness_entry.status == WitnessStatus.SUSPENDED:
-            warnings.append(f"Witness suspended: {witness_org_id}")
+            errors.append(
+                f"Witness suspended: {witness_org_id}. A suspended witness's "
+                "statement is not accepted and does not count toward quorum."
+            )
+            result.errors = errors
+            result.warnings = warnings
+            return result
 
     # Verify signature (INV-ANCHOR-013)
     if not skip_signature:
         if not registry or not witness_entry:
             warnings.append("No registry provided - signature verification skipped")
         else:
+            # Import here to avoid dependency issues
+            from specora_verify.signature import require_crypto, verify_signature
+
+            # A missing crypto backend raises; it never yields a passing result.
+            require_crypto()
             try:
-                # Import here to avoid dependency issues
-                from specora_verify.signature import is_crypto_available, verify_signature
+                # Compute bytes to verify
+                signing_bytes = compute_witness_statement_signing_bytes(statement)
+                signing_hash = hashlib.sha256(signing_bytes).hexdigest()
 
-                if not is_crypto_available():
-                    warnings.append(
-                        "cryptography package not available - signature verification skipped"
-                    )
+                # Verify signature
+                signature_b64 = statement.get("witness_signature", "")
+                sig_result = verify_signature(
+                    manifest_hash=signing_hash,
+                    signature_b64=signature_b64,
+                    public_key=witness_entry.public_key,
+                    key_format="base64",
+                )
+
+                if sig_result.valid:
+                    result.signature_valid = True
                 else:
-                    # Compute bytes to verify
-                    signing_bytes = compute_witness_statement_signing_bytes(statement)
-                    signing_hash = hashlib.sha256(signing_bytes).hexdigest()
-
-                    # Verify signature
-                    signature_b64 = statement.get("witness_signature", "")
-                    sig_result = verify_signature(
-                        manifest_hash=signing_hash,
-                        signature_b64=signature_b64,
-                        public_key=witness_entry.public_key,
-                        key_format="base64",
+                    errors.append(
+                        f"Signature verification failed (INV-ANCHOR-013): "
+                        f"{'; '.join(sig_result.errors)}"
                     )
-
-                    if sig_result.valid:
-                        result.signature_valid = True
-                    else:
-                        errors.append(
-                            f"Signature verification failed (INV-ANCHOR-013): "
-                            f"{'; '.join(sig_result.errors)}"
-                        )
             except Exception as e:
                 errors.append(f"Signature verification error: {e}")
     else:
@@ -800,6 +824,17 @@ def verify_witness_quorum(
     warnings: list[str] = []
     statement_results: dict[str, WitnessStatementResult] = {}
 
+    if quorum_required < 1:
+        # A quorum of zero would let zero valid witnesses count as agreement.
+        return WitnessQuorumResult(
+            status=WitnessVerificationStatus.ERROR,
+            quorum_required=quorum_required,
+            quorum_achieved=0,
+            witnesses_checked=0,
+            witnesses_valid=0,
+            errors=[f"Quorum must be at least 1, got {quorum_required}"],
+        )
+
     if not statements:
         return WitnessQuorumResult(
             status=WitnessVerificationStatus.ERROR,
@@ -810,7 +845,9 @@ def verify_witness_quorum(
             errors=["No witness statements provided"],
         )
 
-    # Validate each statement
+    # Validate each statement. Results are keyed by org ID; a repeated org ID
+    # gets a numbered key so no statement is dropped from the report.
+    identities: dict[str, str] = {}
     for statement in statements:
         result = validate_witness_statement(
             statement=statement,
@@ -818,18 +855,38 @@ def verify_witness_quorum(
             expected_anchor_hash=expected_anchor_hash,
             skip_signature=skip_signature,
         )
-        statement_results[result.witness_org_id] = result
+        key = str(result.witness_org_id)
+        n = 2
+        while key in statement_results:
+            key = f"{result.witness_org_id}#{n}"
+            n += 1
+        statement_results[key] = result
+        identities[key] = str(statement.get("witness_public_key_id", ""))
 
     witnesses_checked = len(statement_results)
     witnesses_valid = sum(1 for r in statement_results.values() if r.valid)
 
-    # Group valid statements by anchor_hash
+    # Only a valid statement that reports "pass" is agreement. A registered
+    # witness that reports "fail" fails the run; "warn" is not counted.
+    failing_reports = [
+        k for k, r in statement_results.items() if r.valid and r.verification_result == "fail"
+    ]
+    for k, r in statement_results.items():
+        if r.valid and r.verification_result == "warn":
+            warnings.append(f"Witness {k} reported warn; not counted toward quorum")
+
+    # Group agreeing statements by anchor_hash. Each registered witness (one
+    # key) counts once, however many statements it signed.
     hash_groups: dict[str, list[str]] = {}
+    seen: dict[str, set[str]] = {}
     for org_id, result in statement_results.items():
-        if result.valid and result.anchor_hash:
-            if result.anchor_hash not in hash_groups:
-                hash_groups[result.anchor_hash] = []
-            hash_groups[result.anchor_hash].append(org_id)
+        if result.valid and result.anchor_hash and result.verification_result == "pass":
+            ident = identities[org_id]
+            if ident in seen.setdefault(result.anchor_hash, set()):
+                warnings.append(f"Witness {org_id} repeats a witness already counted")
+                continue
+            seen[result.anchor_hash].add(ident)
+            hash_groups.setdefault(result.anchor_hash, []).append(org_id)
 
     # Find consensus
     consensus_anchor_hash: str | None = None
@@ -869,6 +926,12 @@ def verify_witness_quorum(
         errors.append(
             f"Hash mismatch detected (INV-ANCHOR-014): {len(mismatched_witnesses)} "
             f"witness(es) attest to different anchor_hash - potential tampering"
+        )
+    elif failing_reports:
+        status = WitnessVerificationStatus.FAIL
+        errors.append(
+            "Registered witness(es) reported verification_result fail: "
+            + ", ".join(failing_reports)
         )
     elif quorum_achieved >= quorum_required:
         if witnesses_valid < witnesses_checked:

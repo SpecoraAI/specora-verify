@@ -34,6 +34,8 @@ from specora_verify.validators.stp_certification import (
     STPCertificationVectorVerificationResult,
 )
 from specora_verify.validators.vectors import VectorVerificationResult
+from specora_verify.verdict import NO_EVIDENCE, VERIFIED_LIMITED
+from specora_verify.verdict import describe as describe_verdict
 
 if TYPE_CHECKING:
     from specora_verify.signature import KeyInfo, SignatureVerificationResult
@@ -205,19 +207,27 @@ def format_bundle_result(
     if output_format == "json":
         return json.dumps(result.to_dict(), indent=2)
 
+    schema_line = result.schema_version or "unknown"
+    if result.schema_version_supported is False:
+        from specora_verify.validators.bundle import SUPPORTED_BUNDLE_SCHEMA_VERSIONS
+
+        schema_line += f" (UNSUPPORTED; supported: {', '.join(SUPPORTED_BUNDLE_SCHEMA_VERSIONS)})"
     lines = [
         DIVIDER,
         "SPECORA BUNDLE VERIFICATION",
         DIVIDER,
         f"Bundle:         {result.bundle_path}",
-        f"Schema Version: {result.schema_version or 'unknown'}",
+        f"Schema Version: {schema_line}",
         f"Manifest Hash:  {result.manifest_hash or 'N/A'}",
+        f"Artifacts Checked: {result.artifacts_checked}",
         f"Artifacts OK:   {result.artifacts_verified}",
         f"Artifacts Fail: {result.artifacts_failed}",
+        f"Authenticated:  {'yes' if result.authenticated else 'NO (no signature verified)'}",
     ]
 
-    status = "PASS" if result.valid else "FAIL"
-    lines.append(f"Status:         {status}")
+    lines.append(f"Verdict:        {describe_verdict(result.verdict, result.limitations)}")
+    if result.verdict == NO_EVIDENCE:
+        lines.append("                The manifest lists zero artifacts; nothing was verified.")
 
     if result.artifacts:
         lines.append("")
@@ -233,6 +243,13 @@ def format_bundle_result(
         lines.append("Errors:")
         for error in result.errors:
             lines.append(f"  - {error}")
+
+    if result.extracted_to is not None:
+        lines.append("")
+        lines.append(f"Extracted the verified files to: {result.extracted_to}")
+    if result.extraction_error is not None:
+        lines.append("")
+        lines.append(f"Not extracted: {result.extraction_error}")
 
     lines.append(DIVIDER)
     return "\n".join(lines)
@@ -572,14 +589,22 @@ def format_certification_check_result(
         DIVIDER,
         f"Bundle:         {result.bundle_path}",
         f"Tier:           {result.tier}",
-        f"Artifacts OK:   {len(result.artifacts_found)}",
+        f"Artifacts Found: {len(result.artifacts_found)}",
         f"Artifacts Missing: {len(result.artifacts_missing)}",
-        f"Requirements Met: {len(result.requirements_met)}",
+        f"Requirements Verified: {len(result.requirements_met)}",
+        f"Requirements Present, Not Verified: {len(result.requirements_not_verified)}",
         f"Requirements Missing: {len(result.requirements_missing)}",
     ]
-
-    status = "PASS" if result.valid else "FAIL"
-    lines.append(f"Status:         {status}")
+    if "specora_verify" in result.verification_results:
+        lines.append(
+            f"Bundle's own verification output: {result.verification_results['specora_verify']}"
+        )
+    lines.append(f"Verdict:        {describe_verdict(result.verdict, result.limitations)}")
+    if result.requirements_not_verified:
+        lines.append(
+            "                This tool does not test certification requirements; "
+            "none is reported as met."
+        )
 
     if result.artifacts_missing:
         lines.append("")
@@ -632,8 +657,22 @@ def format_certification_attestation_result(
     if result.expected_hash:
         lines.append(f"Expected Hash:  {result.expected_hash}")
 
+    evidence = (
+        "compared with bundle"
+        if result.evidence_checked
+        else "NOT compared with any bundle (use --bundle)"
+    )
+    lines.append(f"Evidence:       {evidence}")
+    signature = (
+        "checked" if result.signature_checked else "NOT checked (use --signature and --public-key)"
+    )
+    lines.append(f"Signature:      {signature}")
     status = "PASS" if result.valid else "FAIL"
     lines.append(f"Status:         {status}")
+    if result.verdict:
+        from specora_verify.verdict import describe
+
+        lines.append(f"Verdict:        {describe(result.verdict, result.limitations)}")
 
     if result.errors:
         lines.append("")
@@ -699,6 +738,7 @@ def format_error(
     *,
     output_format: str = "text",
     code: str = "ERROR",
+    verdict: str | None = None,
 ) -> str:
     """Format an error message.
 
@@ -706,21 +746,24 @@ def format_error(
         message: Error message
         output_format: "text" or "json"
         code: Error code
+        verdict: Optional verdict name (for example NOT_VERIFIED or NO_EVIDENCE)
+            to state alongside the error
 
     Returns:
         Formatted string output
     """
     if output_format == "json":
-        return json.dumps(
-            {
-                "status": "error",
-                "code": code,
-                "message": message,
-            },
-            indent=2,
-        )
+        data: dict[str, Any] = {
+            "status": "error",
+            "code": code,
+            "message": message,
+        }
+        if verdict is not None:
+            data["verdict"] = verdict
+        return json.dumps(data, indent=2)
 
-    return f"ERROR [{code}]: {message}"
+    label = verdict if verdict is not None else "ERROR"
+    return f"{label} [{code}]: {message}"
 
 
 def format_chain_result(
@@ -751,6 +794,7 @@ def format_chain_result(
         f"File:            {file_path}",
         f"Total Entries:   {result.total_entries}",
         f"Verified Count:  {result.verified_count}",
+        f"Signatures Checked: {result.signatures_checked}",
     ]
 
     if result.total_entries > 0:
@@ -760,8 +804,12 @@ def format_chain_result(
         if result.last_entry_hash:
             lines.append(f"Last Hash:       {result.last_entry_hash[:16]}...")
 
-    status = "PASS" if result.valid else "FAIL"
-    lines.append(f"Status:          {status}")
+    lines.append(f"Verdict:         {describe_verdict(result.verdict, result.limitations)}")
+    if result.verdict == VERIFIED_LIMITED:
+        lines.append(
+            "                 Without a key, anyone can build a hash chain that passes "
+            "these checks. Pass --public-key to check signatures."
+        )
 
     if result.errors:
         lines.append("")
@@ -814,10 +862,21 @@ def format_external_anchor_result(
     ]
 
     lines.append(f"Hash Valid:     {'YES' if result.hash_valid else 'NO'}")
-    lines.append(f"Signature Valid:{'YES' if result.signature_valid else 'NO'}")
+    if result.signature_checked:
+        sig_text = "YES"
+    elif not result.signature_valid:
+        sig_text = "NO"
+    else:
+        sig_text = "NOT CHECKED"
+    lines.append(f"Signature Valid:{sig_text}")
     lines.append(f"Schema Valid:   {'YES' if result.schema_valid else 'NO'}")
 
-    status = "PASS" if result.valid else "FAIL"
+    if not result.valid:
+        status = "FAIL"
+    elif result.signature_checked:
+        status = "PASS"
+    else:
+        status = "PASS (integrity only; signature NOT checked)"
     lines.append(f"Status:         {status}")
 
     if result.warnings:
@@ -866,6 +925,7 @@ def format_external_anchor_chain_result(
         f"Directory:       {directory_path}",
         f"Total Anchors:   {result.total_anchors}",
         f"Verified Count:  {result.verified_count}",
+        f"Signatures Checked: {result.signatures_checked}",
     ]
 
     if result.first_chain_index is not None:
@@ -875,7 +935,12 @@ def format_external_anchor_chain_result(
     if result.last_anchor_hash:
         lines.append(f"Last Hash:       {result.last_anchor_hash[:16]}...")
 
-    status = "PASS" if result.valid else "FAIL"
+    if not result.valid:
+        status = "FAIL"
+    elif result.signatures_checked == result.total_anchors:
+        status = "PASS"
+    else:
+        status = "PASS (integrity only; signatures NOT checked)"
     lines.append(f"Status:          {status}")
 
     if result.errors:
@@ -942,7 +1007,12 @@ def format_mirror_result(
         if result.mismatched_sources:
             lines.append(f"Mismatched Sources: {', '.join(result.mismatched_sources)}")
 
+    lines.append(f"Signatures Checked: {result.signatures_checked}")
     lines.append(f"Status:             {status_display.get(result.status, 'UNKNOWN')}")
+    if result.verdict:
+        from specora_verify.verdict import describe
+
+        lines.append(f"Verdict:            {describe(result.verdict, result.limitations)}")
 
     # Show per-source results
     if result.source_results:
@@ -1025,7 +1095,12 @@ def format_anchor_chain_result(
     if result.broken_linkages:
         lines.append(f"Broken Links At:    {result.broken_linkages}")
 
+    lines.append(f"Signatures Checked: {result.signatures_checked}")
     lines.append(f"Status:             {status_display.get(result.status, 'UNKNOWN')}")
+    if result.verdict:
+        from specora_verify.verdict import describe
+
+        lines.append(f"Verdict:            {describe(result.verdict, result.limitations)}")
 
     # Show per-anchor summary (limit to first 10)
     if result.anchor_details:
@@ -1795,7 +1870,6 @@ def format_stp_certification_check_result(
     if output_format == "json":
         return json.dumps(result.to_dict(), indent=2)
 
-    status = "PASS" if result.valid else "FAIL"
     lines = [
         DIVIDER,
         "STP CERTIFICATION CHECK",
@@ -1805,10 +1879,15 @@ def format_stp_certification_check_result(
         f"Adapter:            {result.adapter_name} v{result.adapter_version}",
         f"Artifacts Found:    {len(result.artifacts_found)}",
         f"Artifacts Missing:  {len(result.artifacts_missing)}",
-        f"Requirements Met:   {len(result.requirements_met)}",
-        f"Requirements Miss:  {len(result.requirements_missing)}",
-        f"Status:             {status}",
+        f"Requirements Verified: {len(result.requirements_met)}",
+        f"Requirements Present, Not Verified: {len(result.requirements_not_verified)}",
+        f"Requirements Missing: {len(result.requirements_missing)}",
+        f"Verdict:            {describe_verdict(result.verdict, result.limitations)}",
     ]
+    if result.requirements_not_verified:
+        lines.append(
+            "                    This tool does not test STP requirements; none is reported as met."
+        )
 
     if result.artifacts_missing:
         lines.append("")
@@ -1818,7 +1897,7 @@ def format_stp_certification_check_result(
 
     if result.requirements_met:
         lines.append("")
-        lines.append("Requirements Met:")
+        lines.append("Requirements Verified:")
         for req in result.requirements_met[:5]:
             lines.append(f"  + {req}")
         if len(result.requirements_met) > 5:

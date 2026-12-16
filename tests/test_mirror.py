@@ -6,6 +6,7 @@ GitHub Releases, S3, and DNS TXT records.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from specora_verify.fetchers.local import load_local_anchor, load_local_dns_txt
@@ -20,6 +21,7 @@ from specora_verify.validators.mirror import (
 
 # Path to mirror test fixtures
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "mirror"
+FIXTURE_ANCHOR_HASH = json.loads((FIXTURES_DIR / "valid-github.json").read_text())["anchor_hash"]
 
 
 class TestSourceResult:
@@ -70,9 +72,7 @@ class TestLoadLocalAnchor:
         )
 
         assert result.reachable is True
-        assert (
-            result.anchor_hash == "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5"
-        )
+        assert result.anchor_hash == FIXTURE_ANCHOR_HASH
         assert result.chain_head_index == 42
         assert result.error is None
         assert result.source == MirrorSource.GITHUB_RELEASE
@@ -85,9 +85,7 @@ class TestLoadLocalAnchor:
         )
 
         assert result.reachable is True
-        assert (
-            result.anchor_hash == "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5"
-        )
+        assert result.anchor_hash == FIXTURE_ANCHOR_HASH
         assert result.source == MirrorSource.S3_VERSIONED
 
     def test_load_nonexistent_file(self) -> None:
@@ -108,7 +106,7 @@ class TestLoadLocalAnchor:
         assert result.reachable is True
         assert result.source == MirrorSource.DNS_TXT
         # DNS has truncated 32-char hash prefix
-        assert result.anchor_hash == "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1"
+        assert result.anchor_hash == FIXTURE_ANCHOR_HASH[:32]
         assert result.chain_head_index == 42
 
 

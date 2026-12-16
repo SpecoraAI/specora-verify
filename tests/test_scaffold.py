@@ -384,7 +384,7 @@ class TestScaffoldSafetyConstraints:
         assert result.success is True
 
         proof_manifest = json.loads((output / "proofs" / "proof-manifest.json").read_text())
-        assert proof_manifest["root_hash"] == "REPLACE_WITH_YOUR_MERKLE_ROOT_HASH"
+        assert proof_manifest["root_hash"] == "0" * 64  # placeholder, schema-valid
 
     def test_name_validation_blocks_injection(self, temp_dir):
         """Test that name validation blocks path injection."""

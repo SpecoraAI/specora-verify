@@ -93,10 +93,11 @@ class TestChainVerification:
     """Tests for verify_chain function."""
 
     def test_empty_chain(self):
-        """Empty chain is valid but noted."""
+        """Empty chain has nothing to verify, so it is never valid."""
         result = verify_chain([])
 
-        assert result.valid is True
+        assert result.valid is False
+        assert result.verdict == "NO_EVIDENCE"
         assert result.total_entries == 0
         assert "empty" in result.errors[0].lower()
 
@@ -398,6 +399,7 @@ class TestOutputFormatting:
     def test_format_chain_result_text(self):
         """Text format includes key information."""
         from specora_verify.output import format_chain_result
+        from specora_verify.validators.chain import SIG_CHECK_DONE
 
         result = ChainVerificationResult(
             valid=True,
@@ -407,6 +409,8 @@ class TestOutputFormatting:
             end_index=2,
             first_entry_hash="a" * 64,
             last_entry_hash="b" * 64,
+            signatures_checked=3,
+            signature_check=SIG_CHECK_DONE,
         )
 
         output = format_chain_result(result, output_format="text", file_path="chain.json")
@@ -414,7 +418,8 @@ class TestOutputFormatting:
         assert "TRANSPARENCY CHAIN" in output
         assert "chain.json" in output
         assert "Total Entries:" in output
-        assert "PASS" in output
+        assert "Signatures Checked: 3" in output
+        assert "Verdict:         VERIFIED" in output
 
     def test_format_chain_result_json(self):
         """JSON format is valid JSON with all fields."""

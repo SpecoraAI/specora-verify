@@ -5,7 +5,7 @@ describe *this* repository and *this* repo's release workflow. They have no
 third-party dependency (no sigstore), so they always run.
 
 Motivation: the constants shipped pointing at a different repo
-(``specora/software-automate``) and a non-existent workflow
+(a different repository) and a non-existent workflow
 (``specora-verify-release.yml``), which would have made every published,
 signed release fail third-party verification. A green test suite never
 noticed, because nothing checked the constants against reality. These do.

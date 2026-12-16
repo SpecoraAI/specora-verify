@@ -31,7 +31,7 @@ If any test vectors fail, your client will fail to verify live anchor payloads.
 
 ## Canonical JSON Algorithm
 
-The canonicalization must follow [Manifest Canonical JSON Rules](../../manifest/manifest-canonical-json.md):
+The canonicalization must follow [Manifest Canonical JSON Rules](../../../docs/wire-spec-v1.0.md#3-canonicalization):
 
 ```python
 canonical_bytes = json.dumps(
@@ -72,5 +72,5 @@ specora-verify anchor hash anchor-payload-1.0.0.json
 
 ## Related
 
-- [Anchor Payload Specification](../anchor-payload-1.0.0.md)
-- [Manifest Vectors](../../manifest/vectors/)
+- [Anchor Payload Specification](../../../docs/wire-spec-v1.0.md#24-anchor-payload-anchor-payload)
+- [Manifest Vectors](../manifest/)

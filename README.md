@@ -77,11 +77,11 @@ Platform-specific binaries are published on every release. Each binary is Sigsto
 ```bash
 # Linux x86_64
 curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64
-curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64.sigstore
+curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64.sigstore.json
 cosign verify-blob \
     --certificate-identity-regexp "^https://github.com/SpecoraAI/specora-verify/" \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-    --bundle specora-verify-linux-x86_64.sigstore \
+    --bundle specora-verify-linux-x86_64.sigstore.json \
     specora-verify-linux-x86_64
 chmod +x specora-verify-linux-x86_64
 ./specora-verify-linux-x86_64 --version
@@ -108,14 +108,19 @@ $ specora-verify vectors verify
 ============================================================
 SPECORA GOLDEN VECTOR VERIFICATION
 ============================================================
-Vectors:        18 loaded
-Passed:         18
+Vectors Dir:    .../specora_verify/vectors/manifest
+Total:          2
+Passed:         2
 Failed:         0
 Status:         PASS
+
+Results:
+  [PASS] proof-manifest v1.0.0
+  [PASS] attestation-manifest v1.0.0
 ============================================================
 ```
 
-If this prints `PASS`, your verifier is byte-identical with the reference implementation and you can trust everything else it tells you. If it prints `FAIL`, something is wrong with either the install or the vectors — stop and investigate before relying on the tool.
+If this prints `PASS`, your install canonicalizes and hashes the manifest vectors exactly as the reference implementation does. Each bundled vector set has its own command: `vectors verify`, `anchor vectors verify`, `receipt vectors verify`, `certify vectors verify` and `stp certify vectors verify`. If any prints `FAIL`, something is wrong with either the install or the vectors. Stop and investigate before relying on the tool. (This release ships no STP message vectors, so `stp vectors verify` needs `--vectors-dir` pointing at a directory of them.)
 
 ## Verify a Specora-issued credential without a Specora account
 
@@ -133,7 +138,7 @@ A `PASS` means a credential Specora signed verified on your machine, against a k
 ## Verify an evidence bundle
 
 ```bash
-# Verify a bundle ZIP produced by any Specora-compatible producer
+# Check a bundle ZIP produced by any Specora-compatible producer
 specora-verify bundle verify my-evidence-bundle.zip
 
 # Verify an Ed25519 signature over a canonical artifact
@@ -150,20 +155,67 @@ specora-verify emit-receipt \
     --out receipt.json
 ```
 
+Without `--revocation-list`, the signing key's trust is unknown, so `verify`
+prints `WARN` and exits `1`, and `emit-receipt` writes a receipt whose
+`result` is `WARN` (verdict `VERIFIED_LIMITED`) and also exits `1`. Every
+receipt states its `verdict` and the `limitations` that apply.
+
+`bundle verify` checks that every file the manifest lists is in the archive
+with the listed hash and size, and that the archive holds no file the manifest
+does not list. It accepts only a canonical subset of the ZIP format (listed in
+[docs/migration-2.0.md](docs/migration-2.0.md)) and refuses any other archive
+with a reason. It decompresses each entry itself and hashes those bytes. The
+test suite checks that every archive it accepts in its corpus extracts to
+exactly those bytes with Python `zipfile` and, where installed, Info-ZIP
+`unzip`, `bsdtar` and macOS `ditto`; other extractors are not checked. It also
+refuses archives over 1 GiB unless `--max-uncompressed-bytes` raises the
+limit. It
+verifies no signature, so its verdict is `VERIFIED_LIMITED`
+(not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept
+that explicitly. A manifest that lists zero artifacts is `NO_EVIDENCE` (exit
+`2`). Signature checks need the `crypto` extra; without it, a command asked to
+check a signature exits `3` with `NOT_VERIFIED` rather than skipping the check.
+See [docs/api.md](docs/api.md#verdicts) for every verdict and exit code.
+
+This tool ships no pinned trust anchor. When a result relies on a public key
+you supply, it says so: the output names the key's SHA-256 fingerprint and
+states that it was supplied by the caller and not checked against a pinned
+anchor (JSON output carries a `key_source` object). To pin the key you expect,
+pass `--expect-fingerprint <sha256>`; the command fails if the supplied key has
+a different fingerprint.
+
 ## Out-of-band verification for existing AI providers
 
 You don't have to be a Specora customer to use this tool. `specora-verify` ships with readers for the audit-log exports that major AI providers already produce, so any operator running on those platforms can produce a Specora-verifiable bundle with zero vendor cooperation.
 
 ```bash
-# Anthropic Claude Enterprise Compliance API export
+# Anthropic Claude Enterprise Compliance API export -> canonical bundle JSON
 specora-verify read anthropic \
     --input compliance.jsonl \
     --key-id spk-abcd1234 \
-    --out bundle.sev
+    --out bundle.json
 
-# Verify it
-specora-verify bundle verify bundle.sev
+# Read, sign with your own Ed25519 key, and write a bundle directory
+specora-verify run --provider anthropic \
+    --input compliance.jsonl \
+    --key-id spk-abcd1234 \
+    --private-key signing-key.pem \
+    --out bundle-dir
+
+# Verify the signed bundle
+specora-verify verify \
+    --artifact bundle-dir/payload.json \
+    --signature bundle-dir/payload.sig \
+    --public-key bundle-dir/signing-key.pub
 ```
+
+`read` writes the canonical bundle as a single JSON file. It is not signed and
+it is not a ZIP, so `bundle verify` does not apply to it. `run` signs the same
+bundle with the private key you give it and writes `payload.json`,
+`payload.sig`, `signing-key.pub` and `metadata.json`; `verify` then checks the
+signature. That key is yours, so a pass shows that the bundle has not changed
+since you signed it. It does not show that the provider produced the export.
+Without `--revocation-list`, `verify` reports `WARN` and exits `1`.
 
 Reader coverage. **Validated** readers have been run against real provider
 exports. **`[preview]`** readers are schema-accurate against synthetic fixtures
@@ -210,12 +262,15 @@ Every hash and signature this tool emits is deterministic. You can verify them i
 
 ```bash
 # The vectors directory
-ls vectors/manifest/
-ls vectors/signature/
-ls vectors/anchor/
+ls specora_verify/vectors/manifest/
+ls specora_verify/vectors/signature/
+ls specora_verify/vectors/anchor/
 
-# Cross-check a single vector by hand
-specora-verify canonicalize vectors/manifest/proof-manifest-001.json | sha256sum
+# Cross-check a single vector by hand (canonicalize prints a trailing newline,
+# which is not part of the canonical bytes). On macOS use `shasum -a 256`.
+specora-verify canonicalize specora_verify/vectors/manifest/proof-manifest-1.0.0.json \
+    | tr -d '\n' | sha256sum
+cat specora_verify/vectors/manifest/proof-manifest-1.0.0.sha256.txt
 ```
 
 If your independent implementation disagrees with `specora-verify`, we want to know. Open an issue and include your implementation — either `specora-verify` has a bug, or the spec is ambiguous. Both are worth fixing.

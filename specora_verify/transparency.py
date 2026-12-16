@@ -1,6 +1,6 @@
 """AID-980 — Public transparency log + inclusion-proof tool (demo lane).
 
-Apache 2.0. CSEA-SUPPRESS-2026-05-08-002 / archive 2026-06-05.
+Apache 2.0.
 
 Append-only Merkle-tree-backed log of every issuance / rotation /
 revocation event for the AID-9xx investor-demo lane. Sigstore Rekor
@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
+from specora_verify.jsonload import loads_strict
 
 LOG_FORMAT_VERSION = "specora-aid-tlog-v1-demo"
 
@@ -285,7 +286,7 @@ class TransparencyLog:
 
     def epoch_root(self, epoch_id: str) -> dict[str, Any]:
         path = self.root_dir / epoch_id / "root.json"
-        data: dict[str, Any] = json.loads(path.read_text())
+        data: dict[str, Any] = loads_strict(path.read_text())
         return data
 
     def inclusion_proof(self, *, epoch_id: str, seq: int) -> InclusionProof:
@@ -314,7 +315,7 @@ class TransparencyLog:
                 line = line.strip()
                 if not line:
                     continue
-                out.append(json.loads(line))
+                out.append(loads_strict(line))
         return out
 
 

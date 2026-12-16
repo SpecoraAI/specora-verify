@@ -50,7 +50,9 @@ structurally separate firm (PwC, EY, Deloitte, KPMG) issues the
 audit opinion. The auditor's liability is separate; the auditor's
 revenue comes from a different contract. The auditor's opinion is
 what a regulator, an investor, or a lender relies on. The producer
-cannot rewrite the opinion. **Specora is the Big Four for AI.**
+cannot rewrite the opinion. Specora aims at the same separation for
+AI activity: the verifier in this repository lets someone other than
+the producer check the evidence.
 
 ### 2.2 NRSROs (credit ratings)
 
@@ -59,9 +61,9 @@ S&P, Fitch) issue credit ratings on debt instruments. The issuer of
 the debt pays, but the rating is the rater's property, not the
 issuer's. The SEC recognizes a specific, small list of NRSROs
 because structural independence is what makes the rating credible
-to the market. **Specora's trust-bootstrap arc (CNCF hosting →
-external audit → public signing ceremony → EU AI Act Notified Body
-scoping) is the same recognition arc.**
+to the market. Specora holds no comparable recognition today. Any
+recognition would have to be earned the same way, by showing
+independence over time.
 
 ### 2.3 Web PKI (TLS certificate transparency)
 
@@ -83,24 +85,25 @@ before placement on the market. The assessment is performed by a
 **Notified Body** — a structurally separate organization designated
 by a member state, periodically re-reviewed, with legally prescribed
 independence criteria. The producer of the AI system cannot be its
-own Notified Body. **Specora's 2026-Q4 EU AI Act Notified Body
-scoping workstream is the direct application of this pattern.**
+own Notified Body. Specora is not a Notified Body. The pattern
+matters here because an assessor, like anyone else, can run this
+verifier on the evidence without relying on Specora.
 
-These four precedents are not cherry-picked. They are the exhaustive
-list of modern markets that have successfully solved the
-"independent verification of a producer's claims" problem. Every one
-of them has the same shape: structural separation + public record
-+ named liability. Specora inherits all three.
+These four examples share one shape: the party that checks a claim
+is separate from the party that makes it, the record is public, and
+someone is accountable for the opinion. This repository addresses the
+first two. The verifier is open source and runs offline against public
+test vectors. Accountability for any opinion Specora issues rests on
+its contracts, not on this code.
 
 ## 3. What Specora explicitly is, and is not
 
 **Specora is:** an out-of-band verifier for AI governance claims. It
 consumes provider audit logs (Anthropic Compliance API, AWS
 CloudTrail Lake, Azure Confidential Ledger, OpenAI Compliance
-Platform, LangSmith Fleet export — the first of these ships in
-[EPIC-A03](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/category-switch-epic-suite.md#epic-a03--first-provider-audit-log-reader-anthropic-compliance-api----done-2026-04-15);
-the remaining four in EPIC-B01), normalizes them via the readers in
-[`docs/readers/`](readers/), canonicalizes the result per
+Platform, LangSmith Fleet export; each reader's status is listed in
+[`docs/readers/`](readers/)), normalizes them via those readers,
+canonicalizes the result per
 [§3 of the wire spec](wire-spec-v1.0.md#3-canonicalization), signs
 with Ed25519 per [§4](wire-spec-v1.0.md#4-signing), and produces
 evidence bundles an auditor can cite in an engagement letter.
@@ -108,9 +111,7 @@ evidence bundles an auditor can cite in an engagement letter.
 **Specora is not:** an inline guardrail, a proxy, a policy engine, a
 model-safety filter, a prompt-injection detector, a DLP system, or a
 governance dashboard. Those products compete in the inline-enforcement
-category, which Specora has deliberately exited (see
-[`docs/strategy/category-switch-epic-suite.md`](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/category-switch-epic-suite.md)
-§1.2). The category switch is not "expand to verification too"; it
+category, which Specora has deliberately exited. The category switch is not "expand to verification too"; it
 is "move entirely to the structurally-separate verifier role that
 hyperscalers and model vendors cannot credibly occupy for the same
 reason Enron's auditor cannot audit Enron."
@@ -120,15 +121,16 @@ reason Enron's auditor cannot audit Enron."
 **If you are an auditor:** the wire spec gives you a citable
 standard you can write into an engagement letter. "Evidence bundles
 conforming to Specora Wire Spec v1.0" is a sentence you can sign.
-The Lean proof ([`formal/lean/Specora/Canonicalizer.lean`](https://github.com/SpecoraAI/specora-platform/blob/main/formal/lean/Specora/Canonicalizer.lean))
-is the formal companion that makes the canonicalization contract
-auditable on the other side.
+You can check the canonicalization contract yourself: the golden
+vectors and conformance tests in this repository run offline. No
+machine-checked proof covers canonicalization; see
+[§3.5 of the wire spec](wire-spec-v1.0.md#35-formal-proof-status).
 
-**If you are a regulator:** Specora is the independent-verification
-tier for AI systems. The trust-bootstrap arc (CNCF hosting in
-2026-Q4, external security audit, public root-signing ceremony, EU
-AI Act Notified Body scoping) is the recognition path. Engagement on
-scoping is welcomed; see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
+**If you are a regulator:** this repository gives you a verifier you
+can run yourself on evidence bundles and the published vectors, with
+no Specora account and no network call. Its results do not depend on
+any recognition or certification of Specora. Questions are welcome;
+see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
 [`GOVERNANCE.md`](../GOVERNANCE.md).
 
 **If you are an external integrator:** read [quickstart.md](quickstart.md).
@@ -139,46 +141,85 @@ Specora account, no API key, and no network call.
 is the product. A Specora opinion you pay for and can influence is
 structurally no different from a producer's self-attestation. What
 makes a Specora opinion valuable is that the verifier's incentives
-are separate from yours. The OSS Apache-2.0 verifier in this
-repository, the Lean proof in the monorepo, and the CNCF-hosted
-public root key are all load-bearing: they are what make it
-structurally impossible for Specora to quietly favor a paying
-customer. That is the thing you are buying. It is also the thing we
+are separate from yours. The Apache-2.0 verifier in this repository,
+with its public golden vectors and tests, lets anyone check a Specora
+result instead of taking Specora's word for it. If a result were not
+supported by its signed evidence, anyone running this verifier on that
+evidence would see the mismatch. That is the thing you are buying. It is also the thing we
 are most unwilling to compromise.
 
-## 5. Agent Identity Theorems (AID-970, demo lane)
+## 5. Agent identity: what the verifier checks, and what is proved
 
-The investor-demo lane authorized in [`freeze-exceptions/2026-05-08-aid-investor-demo-build.md`](https://github.com/SpecoraAI/specora-platform) (platform repo, CSEA-SUPPRESS-2026-05-08-002, archive 2026-06-05) extends the verifier into an issuer for AI agent identity certificates. Three Lean theorems anchor that extension. Each one is proven in [`formal/lean/Specora/AgentIdentity/Theorems.lean`](https://github.com/SpecoraAI/specora-platform) in the platform monorepo with no `sorry` and no Mathlib axioms; the matching TLA+ model lives at [`formal/tla/agent_identity_revocation.tla`](https://github.com/SpecoraAI/specora-platform).
+Wire spec v1.1 adds an optional `agent_identity` field to evidence
+bundle records. It carries a certificate, in format
+`specora-aid-cert-v1`, that names the agent (`subject`) and its owner
+(`principal`, including the owner's Ed25519 public key). This section
+says what the verifier in this repository checks about that field,
+and what has and has not been proved.
 
-### 5.1 THM-AID-UNIQ — Identity uniqueness
+### 5.1 What the verifier checks
 
-> **Statement.** At any point in time, at most one identity certificate is in the `active` state for a given `(org_id, agent_id)` pair.
+[`validate_bundle_v1_1`](../specora_verify/wire_spec.py) reports a
+bundle valid only when all of these hold:
 
-This is the schema-level partial unique index on `prspec.ai_agent_identities` written into the migration at [`migrations/versions/1376_aid_900_*`](https://github.com/SpecoraAI/specora-platform). The Lean formulation (`wellformed_registry`) makes it a property of every reachable registry state. The runtime service (`AIAgentIdentityService.register_agent`) raises `AIAgentIdentityAlreadyActive` *before* attempting an INSERT that would violate the index, so the theorem is preserved by every state transition the API exposes.
+1. the bundle has at least one record;
+2. each `agent_identity` certificate chains to the issuer root public
+   key that you supply out of band, and its Ed25519 signature
+   verifies;
+3. the bundle's outer signature (wire spec v1.0
+   [§2.8](wire-spec-v1.0.md#28-signed-artifact-envelope)) verifies with
+   the producer public key that you supply out of band. This signature
+   covers every record, including each `agent_identity` field.
 
-**Why it matters.** A relying party that pins a particular issued cert can be confident no second `active` cert exists for the same agent at the same time. Replay defenses and revocation lists are well-defined.
+The third check matters because a certificate on its own does not bind
+the record it sits on: a valid certificate copied onto other record
+content still verifies. Without a signature and producer key the
+function reports the bundle not valid and says the outer signature was
+not checked; its `identities_valid` field gives the certificate checks
+on their own. Failing any check makes the bundle fail.
+[`tests/test_wire_spec_v1_1_signature.py`](../tests/test_wire_spec_v1_1_signature.py)
+covers the unsigned, edited and empty cases.
+[`tests/test_wire_spec_v1_1.py::TestTampering`](../tests/test_wire_spec_v1_1.py)
+shows this directly: change the certificate's subject and the bundle
+is reported invalid with the reason `"signature does not verify"`.
+This is tested behaviour of the verifier. It is not a theorem.
 
-### 5.2 THM-AID-SIG — Signature integrity
+Relying parties tell a demonstration issuer from a production issuer
+by pinning the issuer key fingerprint, never by reading the format
+string, which is the same for both. Specora attests the owner's key
+and never sees or evaluates anything the owner signs with it.
 
-> **Statement.** The bundle's `agent_identity` field validates if and only if (a) the cert chains to the active issuer root pubkey supplied out-of-band, **and** (b) the bundle's outer signature covers the field, **and** (c) the cert's Ed25519 signature verifies.
+### 5.2 What the verifier does not check
 
-The "if and only if" is what makes the verifier's [`validate_bundle_v1_1`](../specora_verify/wire_spec.py) reliable: tampering with any of the three sub-claims flips the verdict to FAIL. The verifier-side test [`tests/test_wire_spec_v1_1.py::TestTampering`](../tests/test_wire_spec_v1_1.py) exercises the contrapositive directly — mutate the cert's subject, the bundle flips to `invalid` with reason `"signature does not verify"`.
+The verifier does not check that only one certificate is active for
+an agent at a time, and it does not check how quickly a revocation
+becomes visible. Both are properties of the issuer service, which is
+not part of this repository.
 
-**Why it matters.** A relying party reading the canonical bundle later can trust the agent identity claim as much as the bundle's outer signature. The two are cryptographically linked by canonical-JSON inclusion; nobody between the signer and the verifier can substitute or strip the cert without detection.
+### 5.3 What the Lean theorems prove
 
-### 5.3 THM-AID-REV — Revocation propagation
+Three Lean theorems were written about agent identity. Each is about
+a small Lean model, not about the issuer service or this verifier.
+Nothing links the model to either: there is no refinement mapping,
+code extraction or differential test.
 
-> **Statement.** Once an identity transitions to `revoked` and is recorded as the head of the registry, no subsequent lookup for `(org_id, agent_id)` returns an `active` row.
+- **Identity uniqueness.** The theorem returns its own hypothesis: a
+  registry assumed to have at most one active row per agent has at
+  most one active row per agent. It proves nothing beyond that
+  assumption.
+- **Signature integrity.** The theorem states that three conditions
+  together are equivalent to the same three conditions together.
+  Each condition is an uninterpreted symbol, so the theorem says
+  nothing about signatures.
+- **Revocation propagation.** This theorem has content, for the model
+  only: if a revoked row for an agent is at the head of the model's
+  registry list, the model's lookup does not return an active row
+  for that agent.
 
-The Lean proof relies on the head-wins lookup pattern — newest writes prepended, `List.find?` returns the first match. Prepending a `revoked` row in front of any earlier `active` row dominates the lookup. The matching TLA+ liveness claim (`RevocationVisibleEventually` in `agent_identity_revocation.tla`) bounds the verifier's cache-refresh delay to a fixed number of model ticks, so the model checker can verify that revocation visibility is not just eventual but *bounded*.
-
-**Why it matters.** A revoked agent cannot rejoin the `active` set without a fresh registration. The relying party's revocation list can be a simple "highest-`revoked_at` wins" lookup against the issuance-events ledger.
-
-### 5.4 Demo-fidelity caveats
-
-The demo runtime is feature-flagged off in production deployments per the freeze-exception §3.1. The Lean module carries one `[advisory-no-runtime]` axiom (`runtime_correspondence`) that asserts the Python service preserves `wellformed_registry` across every transition. That assertion is verified end-to-end by the Lane B integration test at [`services/prspec-api/tests/test_db/test_aid_960_lifecycle_pairing.py`](https://github.com/SpecoraAI/specora-platform) — but the formal theorem statement uses an axiom rather than a fully-derived chain because the runtime wiring is post-archive (post-2026-06-05) work.
-
-The cert format identifier is `specora-aid-cert-v1`. The same identifier covers both the prelaunch (DEMO-ROOT-signed) and the future production (C01-rooted) issuance lanes; relying parties separate the two by pinning the issuer key fingerprint, never by reading the format string. The cert envelope carries two sealed identity blocks — `subject` (the AGENT) and `principal` (the OWNER, including the owner's Ed25519 public key, per [ADR-PLATFORM-009](https://github.com/SpecoraAI/specora-platform/blob/staging/docs/platform/adr/ADR-PLATFORM-009-AGENT-IDENTITY-OWNER-PUBLIC-KEY.md)). Runtime authorization networks use the principal public key to verify owner-signed mandates in the three-part authorization presentation (HonorNet ADR-009); Specora attests the key and never sees or evaluates the mandate.
+An earlier version of this section said these theorems anchored the
+agent-identity design and that a runtime test verified the
+correspondence between the model and the running service. Those
+statements overstated what was proved and are withdrawn.
 
 ## 6. Further reading
 
@@ -190,5 +231,3 @@ The cert format identifier is `specora-aid-cert-v1`. The same identifier covers 
 - [quickstart.md](quickstart.md) — runnable end-to-end example.
 - [vectors.md](vectors.md) — golden vectors, the executable form of
   the contract.
-- Platform repo: [`docs/strategy/market-pressure-test-2026.md` §2.5–§2.7](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/market-pressure-test-2026.md) — the strategic case for the category switch.
-- Platform repo: [`docs/strategy/category-switch-epic-suite.md`](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/category-switch-epic-suite.md) — the execution plan.

@@ -33,8 +33,7 @@ issuer signature over the envelope.
 
 The credential is produced on the issuing host by signing with the DEMO-ROOT
 private key, which never leaves that host and is never committed anywhere. The
-generator lives in the platform repo
-(`services/prspec-api/scripts/gen_aid_sample_credential.py`). Regenerate this
+generator is not part of this repository. Regenerate this
 file only when DEMO-ROOT rotates; a rotation invalidates every issued
 credential and this sample alike, and `tests/test_sample_bundle_example.py`
 will fail until the pinned constants and this artifact are updated together.

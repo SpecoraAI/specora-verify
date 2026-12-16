@@ -14,9 +14,10 @@ Usage:
     specora-verify verify-log --log transparency-log.json --public-key pubkey.pem
 
 Exit codes:
-    0 (PASS): Chain fully valid
-    2 (FAIL): Chain integrity violation
-    3 (ERROR): File not found, parse error, etc.
+    0 (PASS): Chain fully valid and every entry signature checked
+    1 (WARN): Chain integrity valid, signatures not checked (no key supplied)
+    2 (FAIL): Chain integrity violation, or the chain has zero entries
+    3 (ERROR): File not found, parse error, cryptography missing, etc.
 """
 
 from __future__ import annotations
@@ -29,6 +30,14 @@ from typing import Any
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import VerificationError
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
+from specora_verify.verdict import (
+    FAILED,
+    LIMIT_SIGNATURES_NOT_CHECKED,
+    NO_EVIDENCE,
+    VERIFIED,
+    VERIFIED_LIMITED,
+)
 
 # Error codes for chain verification
 ERR_CHAIN_PARSE = "CHAIN_PARSE_ERROR"
@@ -44,6 +53,12 @@ GENESIS_PREVIOUS_HASH = "0" * 64
 # Chain schema version
 CHAIN_SCHEMA_VERSION = 1
 
+# How signature checking went for a chain
+SIG_CHECK_DONE = "checked"
+SIG_CHECK_NO_KEY = "not_checked_no_key"
+SIG_CHECK_SKIPPED = "not_checked_by_request"
+SIG_CHECK_LOAD_FAILED = "not_reached"
+
 
 @dataclass
 class ChainEntryVerification:
@@ -54,7 +69,8 @@ class ChainEntryVerification:
     valid: bool
     hash_valid: bool = True
     link_valid: bool = True
-    signature_valid: bool = True
+    # None means the signature was not checked (no key, or skipped by request).
+    signature_valid: bool | None = None
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,14 +96,41 @@ class ChainVerificationResult:
     end_index: int = -1
     first_entry_hash: str | None = None
     last_entry_hash: str | None = None
+    signatures_checked: int = 0
+    signature_check: str = SIG_CHECK_NO_KEY
     errors: list[str] = field(default_factory=list)
     entry_results: list[ChainEntryVerification] = field(default_factory=list)
 
+    @property
+    def no_evidence(self) -> bool:
+        """True when the chain was readable and had zero entries."""
+        return self.total_entries == 0 and self.signature_check != SIG_CHECK_LOAD_FAILED
+
+    @property
+    def verdict(self) -> str:
+        if self.no_evidence:
+            return NO_EVIDENCE
+        if not self.valid:
+            return FAILED
+        if self.signature_check != SIG_CHECK_DONE:
+            return VERIFIED_LIMITED
+        return VERIFIED
+
+    @property
+    def limitations(self) -> list[str]:
+        if self.verdict == VERIFIED_LIMITED:
+            return [LIMIT_SIGNATURES_NOT_CHECKED]
+        return []
+
     def to_dict(self) -> dict[str, Any]:
         return {
+            "verdict": self.verdict,
+            "limitations": self.limitations,
             "valid": self.valid,
             "total_entries": self.total_entries,
             "verified_count": self.verified_count,
+            "signatures_checked": self.signatures_checked,
+            "signature_check": self.signature_check,
             "start_index": self.start_index,
             "end_index": self.end_index,
             "first_entry_hash": self.first_entry_hash,
@@ -150,13 +193,12 @@ def _verify_signature(
     Returns:
         Tuple of (valid, error_message)
     """
+    from specora_verify.signature import require_crypto, verify_signature
+
+    # A missing crypto backend must never count as a valid signature.
+    require_crypto()
+
     try:
-        from specora_verify.signature import is_crypto_available, verify_signature
-
-        if not is_crypto_available():
-            return True, None  # Skip signature verification if crypto not available
-
-        # verify_signature expects a SignatureVerificationResult
         result = verify_signature(
             manifest_hash=entry_hash,
             signature_b64=signature_b64,
@@ -197,12 +239,14 @@ def load_chain_file(path: Path | str) -> list[dict[str, Any]]:
 
     # Try JSON array first
     try:
-        data = json.loads(content)
+        data = loads_strict(content)
         if isinstance(data, list):
             return data
         raise VerificationError(ERR_CHAIN_SCHEMA, "Chain file must be a JSON array or NDJSON")
     except json.JSONDecodeError:
         pass
+    except RecursionError as e:
+        raise VerificationError(ERR_CHAIN_PARSE, "Chain file nesting too deep") from e
 
     # Try NDJSON (newline-delimited JSON)
     entries = []
@@ -211,14 +255,23 @@ def load_chain_file(path: Path | str) -> list[dict[str, Any]]:
         if not line:
             continue
         try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError as e:
+            entries.append(loads_strict(line))
+        except (json.JSONDecodeError, RecursionError) as e:
             raise VerificationError(
                 ERR_CHAIN_PARSE,
                 f"Failed to parse line {line_num}: {e}",
             ) from e
 
     return entries
+
+
+def _str_field(entry: dict[str, Any], name: str) -> str:
+    value = entry.get(name, "")
+    return value if isinstance(value, str) else ""
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _validate_entry_schema(entry: dict[str, Any], index: int) -> list[str]:
@@ -247,17 +300,23 @@ def _validate_entry_schema(entry: dict[str, Any], index: int) -> list[str]:
         if field_name not in entry:
             errors.append(f"Entry {index}: missing required field '{field_name}'")
 
+    # Validate field types
+    if "index" in entry and not _is_int(entry["index"]):
+        errors.append(f"Entry {index}: index must be an integer")
+    for str_field in ("artifact_type", "signature_b64", "public_key_id", "created_at"):
+        if str_field in entry and not isinstance(entry[str_field], str):
+            errors.append(f"Entry {index}: {str_field} must be a string")
+
     # Validate hash lengths
-    if "entry_hash" in entry and len(entry["entry_hash"]) != 64:
-        errors.append(f"Entry {index}: entry_hash must be 64 hex chars")
-    if "previous_entry_hash" in entry and len(entry["previous_entry_hash"]) != 64:
-        errors.append(f"Entry {index}: previous_entry_hash must be 64 hex chars")
-    if "artifact_sha256" in entry and len(entry["artifact_sha256"]) != 64:
-        errors.append(f"Entry {index}: artifact_sha256 must be 64 hex chars")
+    for hash_field in ("entry_hash", "previous_entry_hash", "artifact_sha256"):
+        if hash_field in entry:
+            value = entry[hash_field]
+            if not isinstance(value, str) or len(value) != 64:
+                errors.append(f"Entry {index}: {hash_field} must be 64 hex chars")
 
     # Validate artifact_type
     valid_types = {"attestation", "bundle", "erk", "scorecard"}
-    if "artifact_type" in entry and entry["artifact_type"] not in valid_types:
+    if isinstance(entry.get("artifact_type"), str) and entry["artifact_type"] not in valid_types:
         errors.append(f"Entry {index}: invalid artifact_type '{entry['artifact_type']}'")
 
     return errors
@@ -285,20 +344,52 @@ def verify_chain(
     Returns:
         ChainVerificationResult with verification details
     """
+    check_signatures = bool(verify_signatures and public_key)
+    if not verify_signatures:
+        signature_check = SIG_CHECK_SKIPPED
+    elif public_key:
+        signature_check = SIG_CHECK_DONE
+    else:
+        signature_check = SIG_CHECK_NO_KEY
+
     if not entries:
+        # Zero entries means nothing was verified; never a pass.
         return ChainVerificationResult(
-            valid=True,
+            valid=False,
             total_entries=0,
             verified_count=0,
-            errors=["Chain is empty"],
+            signature_check=signature_check,
+            errors=["Chain is empty: there are no entries to verify"],
         )
 
+    # Entries must be objects with an integer index before they can be ordered.
+    shape_errors: list[str] = []
+    for pos, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            shape_errors.append(f"Entry at position {pos}: not a JSON object")
+        elif not _is_int(entry.get("index")):
+            shape_errors.append(f"Entry at position {pos}: index must be an integer")
+    if shape_errors:
+        return ChainVerificationResult(
+            valid=False,
+            total_entries=len(entries),
+            signature_check=signature_check,
+            errors=shape_errors,
+        )
+
+    if check_signatures:
+        # Fail closed before any work if the crypto backend is missing.
+        from specora_verify.signature import require_crypto
+
+        require_crypto()
+
     # Sort entries by index to ensure order
-    sorted_entries = sorted(entries, key=lambda e: e.get("index", 0))
+    sorted_entries = sorted(entries, key=lambda e: int(e["index"]))
 
     result = ChainVerificationResult(
         valid=True,
         total_entries=len(sorted_entries),
+        signature_check=signature_check,
     )
 
     entry_results: list[ChainEntryVerification] = []
@@ -309,7 +400,7 @@ def verify_chain(
         entry_errors: list[str] = []
         hash_valid = True
         link_valid = True
-        signature_valid = True
+        signature_valid: bool | None = None
 
         # Validate schema
         schema_errors = _validate_entry_schema(entry, entry_index)
@@ -335,8 +426,8 @@ def verify_chain(
             if previous_entry_hash and entry.get("previous_entry_hash") != previous_entry_hash:
                 entry_errors.append(
                     f"Entry {entry_index}: previous_entry_hash mismatch "
-                    f"(expected {previous_entry_hash[:16]}..., "
-                    f"got {entry.get('previous_entry_hash', '')[:16]}...)"
+                    f"(expected {str(previous_entry_hash)[:16]}..., "
+                    f"got {str(entry.get('previous_entry_hash', ''))[:16]}...)"
                 )
                 link_valid = False
                 result.valid = False
@@ -348,18 +439,20 @@ def verify_chain(
                 entry_errors.append(
                     f"Entry {entry_index}: entry_hash mismatch "
                     f"(computed {computed_hash[:16]}..., "
-                    f"stored {entry.get('entry_hash', '')[:16]}...)"
+                    f"stored {str(entry.get('entry_hash', ''))[:16]}...)"
                 )
                 hash_valid = False
                 result.valid = False
 
         # Verify signature (INV-ANCHOR-003)
-        if verify_signatures and public_key and not schema_errors:
+        if check_signatures and public_key and not schema_errors:
             sig_valid, sig_error = _verify_signature(
                 entry_hash=entry.get("entry_hash", ""),
                 signature_b64=entry.get("signature_b64", ""),
                 public_key=public_key,
             )
+            result.signatures_checked += 1
+            signature_valid = sig_valid
             if not sig_valid:
                 entry_errors.append(
                     f"Entry {entry_index}: signature verification failed: {sig_error}"
@@ -371,8 +464,10 @@ def verify_chain(
         entry_results.append(
             ChainEntryVerification(
                 index=entry_index,
-                entry_hash=entry.get("entry_hash", ""),
-                valid=hash_valid and link_valid and signature_valid and not schema_errors,
+                entry_hash=_str_field(entry, "entry_hash"),
+                valid=(
+                    hash_valid and link_valid and signature_valid is not False and not schema_errors
+                ),
                 hash_valid=hash_valid,
                 link_valid=link_valid,
                 signature_valid=signature_valid,
@@ -381,15 +476,15 @@ def verify_chain(
         )
 
         # Update for next iteration
-        previous_entry_hash = entry.get("entry_hash")
+        previous_entry_hash = _str_field(entry, "entry_hash") or None
 
     # Populate result
     result.verified_count = len([e for e in entry_results if e.valid])
     result.entry_results = entry_results
     result.start_index = sorted_entries[0].get("index", 0) if sorted_entries else 0
     result.end_index = sorted_entries[-1].get("index", -1) if sorted_entries else -1
-    result.first_entry_hash = sorted_entries[0].get("entry_hash") if sorted_entries else None
-    result.last_entry_hash = sorted_entries[-1].get("entry_hash") if sorted_entries else None
+    result.first_entry_hash = _str_field(sorted_entries[0], "entry_hash") or None
+    result.last_entry_hash = _str_field(sorted_entries[-1], "entry_hash") or None
 
     # Collect all errors
     for entry_result in entry_results:
@@ -418,6 +513,7 @@ def verify_chain_file(
     except VerificationError as e:
         return ChainVerificationResult(
             valid=False,
+            signature_check=SIG_CHECK_LOAD_FAILED,
             errors=[str(e)],
         )
 
@@ -428,6 +524,7 @@ def verify_chain_file(
         if not pk_path.exists():
             return ChainVerificationResult(
                 valid=False,
+                signature_check=SIG_CHECK_LOAD_FAILED,
                 errors=[f"Public key file not found: {pk_path}"],
             )
         public_key = pk_path.read_text(encoding="utf-8")
@@ -435,5 +532,5 @@ def verify_chain_file(
     return verify_chain(
         entries=entries,
         public_key=public_key,
-        verify_signatures=verify_signatures and public_key is not None,
+        verify_signatures=verify_signatures,
     )

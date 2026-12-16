@@ -17,6 +17,8 @@ out-of-band verification anchor resolves.
 
 These are fully verifiable from the repo with no network and no publish step.
 
+- [ ] `grep -rn RELEASE-DATE-TBD CHANGELOG.md docs/` prints nothing: every
+      release date placeholder is replaced with the real date.
 - [ ] `pytest -q` — full suite green.
 - [ ] `python -m specora_verify vectors verify` — 18/18 golden vectors pass.
 - [ ] `ruff check . && ruff format --check .`

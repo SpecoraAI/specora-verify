@@ -75,6 +75,10 @@ class MirrorVerificationResult:
     source_results: dict[str, SourceResult] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # Full anchors whose hash and signature were verified with a caller key.
+    signatures_checked: int = 0
+    verdict: str | None = None
+    limitations: list[str] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -85,6 +89,9 @@ class MirrorVerificationResult:
         """Convert to dictionary for JSON serialization."""
         return {
             "status": self.status.value,
+            "verdict": self.verdict,
+            "limitations": self.limitations,
+            "signatures_checked": self.signatures_checked,
             "valid": self.valid,
             "quorum_required": self.quorum_required,
             "quorum_achieved": self.quorum_achieved,
@@ -371,6 +378,10 @@ class AnchorChainVerificationResult:
     anchor_details: list[AnchorVerificationDetail] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # Full anchors whose hash and signature were verified with a caller key.
+    signatures_checked: int = 0
+    verdict: str | None = None
+    limitations: list[str] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -381,6 +392,9 @@ class AnchorChainVerificationResult:
         """Convert to dictionary."""
         return {
             "status": self.status.value,
+            "verdict": self.verdict,
+            "limitations": self.limitations,
+            "signatures_checked": self.signatures_checked,
             "valid": self.valid,
             "total_anchors": self.total_anchors,
             "verified_anchors": self.verified_anchors,
@@ -614,3 +628,69 @@ def create_anchor_chain_receipt(
         result=result,
         public_key_fingerprint=public_key_fingerprint,
     )
+
+
+# =============================================================================
+# Anchor authentication with a caller-supplied key
+# =============================================================================
+
+
+def check_anchor_hashes(labelled: list[tuple[str, SourceResult]]) -> list[str]:
+    """Recompute each full anchor's anchor_hash from its body.
+
+    This needs no key, so it runs whether or not signatures are checked. A
+    DNS TXT record carries only a hash prefix and is not checked here.
+
+    Returns:
+        One error message per anchor whose body is malformed or does not hash
+        to its stated anchor_hash.
+    """
+    from specora_verify.validators.external_anchor import verify_external_anchor
+
+    errors: list[str] = []
+    for label, result in labelled:
+        if result.source == MirrorSource.DNS_TXT:
+            continue
+        if not result.reachable or not isinstance(result.anchor_data, dict):
+            continue
+        outcome = verify_external_anchor(result.anchor_data, None, verify_signature=False)
+        if not (outcome.schema_valid and outcome.hash_valid):
+            detail = "; ".join(outcome.errors) or "anchor hash could not be recomputed"
+            errors.append(f"{label}: {detail}")
+    return errors
+
+
+def authenticate_anchors(
+    labelled: list[tuple[str, SourceResult]],
+    public_key_bytes: bytes,
+) -> tuple[int, list[str]]:
+    """Verify each full anchor's hash and signature with the caller's key.
+
+    A DNS TXT record carries only a hash prefix, so it can corroborate a
+    published anchor but cannot be authenticated; it is not counted here.
+
+    Args:
+        labelled: (label, source result) pairs to check
+        public_key_bytes: Raw 32-byte Ed25519 public key
+
+    Returns:
+        (number of anchors authenticated, error messages)
+    """
+    from specora_verify.validators.external_anchor import verify_external_anchor
+
+    checked = 0
+    errors: list[str] = []
+    for label, result in labelled:
+        if result.source == MirrorSource.DNS_TXT:
+            continue
+        if not result.reachable or not isinstance(result.anchor_data, dict):
+            continue
+        outcome = verify_external_anchor(
+            result.anchor_data, public_key_bytes, verify_signature=True
+        )
+        if outcome.valid and outcome.signature_checked:
+            checked += 1
+        else:
+            detail = "; ".join(outcome.errors) or "signature was not checked"
+            errors.append(f"{label}: anchor is not authenticated by the supplied key: {detail}")
+    return checked, errors

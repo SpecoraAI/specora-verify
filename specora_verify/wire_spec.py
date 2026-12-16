@@ -12,15 +12,21 @@ A single OPTIONAL field on each ``records[]`` entry:
 
 * ``agent_identity`` — a Specora cert envelope of format
   ``specora-aid-cert-v1``. The envelope carries a ``principal`` block
-  attesting the OWNER public key (ADR-PLATFORM-009 / HonorNet ADR-009)
-  in addition to the AGENT identity. Pairs with the AID-910 issuer in
-  the platform repo and the AID-910 reference validator in
-  ``specora_verify.agent_identity``. When absent, this validator ignores
+  attesting the OWNER public key in addition to the AGENT identity.
+  Certificates are checked by ``specora_verify.agent_identity``. When absent, this validator ignores
   the field. When present, it round-trips the envelope through the
   AID-910 validator and propagates the verdict.
 
 Tampering with the ``agent_identity`` field on a record flips the
-bundle to ``FAIL`` (per the analyst-pre-brief Slide 5 invariant).
+bundle to ``FAIL``.
+
+The certificate alone does not bind the record it sits on: a valid
+certificate can be copied onto any record. So a bundle is reported
+``valid`` only when the bundle's outer signature (wire spec v1.0, section
+2.8: Ed25519 over the hex SHA-256 of the canonical bundle) verifies with
+the producer key the caller supplies, and the bundle has at least one
+record. ``identities_valid`` reports the per-record certificate checks on
+their own, for callers that check the outer signature elsewhere.
 
 Doctrine guardrails preserved
 =============================
@@ -72,15 +78,19 @@ class RecordIdentityVerdict:
 class BundleV1_1ValidationResult:  # noqa: N801  — versioned name (Wire Spec v1.1)
     """Whole-bundle validation outcome.
 
-    ``valid=True`` requires every record's identity verdict to be
-    either ``absent`` or ``valid``. A single ``invalid`` flips the
-    whole bundle to ``valid=False``.
+    ``valid=True`` requires all of: at least one record; every record's
+    identity verdict ``absent`` or ``valid``; and the outer signature
+    checked and verified. ``identities_valid`` is the per-record result on
+    its own. ``signature_checked`` says whether an outer signature was
+    verified at all.
     """
 
     valid: bool
     record_count: int
     record_verdicts: list[RecordIdentityVerdict] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    identities_valid: bool = False
+    signature_checked: bool = False
 
 
 def has_any_agent_identity(bundle: dict[str, Any]) -> bool:
@@ -101,6 +111,8 @@ def validate_bundle_v1_1(
     bundle: dict[str, Any],
     *,
     issuer_public_key_hex: str | None = None,
+    signature_b64: str | None = None,
+    producer_public_key: str | bytes | None = None,
     now: datetime | None = None,
 ) -> BundleV1_1ValidationResult:
     """Validate the v1.1 surface of a canonical evidence bundle.
@@ -117,6 +129,11 @@ def validate_bundle_v1_1(
             ``agent_identity`` field is treated as ``invalid`` with
             reason ``"issuer pubkey not supplied"`` — relying parties
             cannot validate without out-of-band issuer pinning.
+        signature_b64: Detached base64 Ed25519 signature over the hex
+            SHA-256 of the canonical bundle (wire spec v1.0, section 2.8).
+        producer_public_key: The producer's Ed25519 public key (PEM,
+            base64 or raw), supplied out of band. Without both
+            ``signature_b64`` and this key the bundle is not ``valid``.
         now: Override for the current time. Useful for tests that
             evaluate against fixed-time vectors.
 
@@ -191,9 +208,40 @@ def validate_bundle_v1_1(
             reasons.append(f"record {idx}: agent_identity invalid — {result.reason}")
             valid = False
 
+    identities_valid = valid and len(records) > 0
+    if not records:
+        reasons.append("bundle has no records; nothing to verify")
+
+    signature_checked = False
+    if signature_b64 is None and producer_public_key is None:
+        reasons.append(
+            "outer signature not checked: supply signature_b64 and producer_public_key "
+            "(wire spec v1.0 section 2.8); a certificate alone does not bind its record"
+        )
+    elif signature_b64 is None or producer_public_key is None:
+        reasons.append(
+            "outer signature not checked: signature_b64 and producer_public_key "
+            "must be given together"
+        )
+    else:
+        from specora_verify.hash import compute_manifest_hash
+        from specora_verify.signature import verify_signature
+
+        sig = verify_signature(
+            manifest_hash=compute_manifest_hash(bundle),
+            signature_b64=signature_b64,
+            public_key=producer_public_key,
+        )
+        signature_checked = True
+        if not sig.valid:
+            reasons.append("outer signature does not verify: " + "; ".join(sig.errors))
+
+    signature_ok = signature_checked and not any(r.startswith("outer signature") for r in reasons)
     return BundleV1_1ValidationResult(
-        valid=valid,
+        valid=identities_valid and signature_ok,
         record_count=len(records),
         record_verdicts=verdicts,
         reasons=reasons,
+        identities_valid=identities_valid,
+        signature_checked=signature_checked,
     )

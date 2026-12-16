@@ -24,7 +24,7 @@ Specora readers ingest wildly different upstream formats:
 Five readers producing five different output shapes is five products. One **canonical evidence bundle** shape is a *category*. This document defines that shape so that:
 
 1. A developer contributing a new reader has a single target to map onto.
-2. The platform-side normalizer (`prspec_api.evidence_ledger.normalizer`) can round-trip any provider's bundle through the Frozen Canonicalizer and the evidence ledger with no provider-specific branching at the write path.
+2. A producer-side normalizer can round-trip any provider's bundle through the Frozen Canonicalizer and the evidence ledger with no provider-specific branching at the write path.
 3. An auditor, regulator, or downstream verifier consuming a bundle does so against a single schema regardless of upstream.
 
 The wire spec ([wire-spec-v1.0.md](wire-spec-v1.0.md)) describes what a signed, serialized Specora payload looks like on disk or across the network. This document describes what the **normalizer input** looks like. The two are related: the content under §2 below is eventually embedded into a wire-spec payload type (typically the Attestation Manifest's record set, §2.2 of the wire spec) once signed. But they are not the same shape.
@@ -108,9 +108,9 @@ A producer that has neither per-record signatures nor a log-level integrity mech
 
 ## 3. Canonicalization primitive
 
-All canonicalization in this schema is performed by the **Frozen Canonicalizer v1.0.0**, ratified 2026-03-04, in the platform monorepo at `services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py` (first landed in commit [`a0b1af5e`](https://github.com/SpecoraAI/specora-platform/commit/a0b1af5e) and formalized in [Specora Wire Spec v1.0 §4](wire-spec-v1.0.md#4-canonical-json-encoding)). The Lean mechanized proof of the canonicalizer's contract lives at [`formal/lean/Specora/Canonicalizer.lean`](https://github.com/SpecoraAI/specora-platform/blob/staging/formal/lean/Specora/Canonicalizer.lean).
+All canonicalization in this schema is performed by the **Frozen Canonicalizer v1.0.0**, ratified 2026-03-04, and specified in [Specora Wire Spec v1.0 §3](wire-spec-v1.0.md#3-canonicalization). The producer-side source is not published; [`specora_verify/canonical.py`](../specora_verify/canonical.py) is the public verifier-side implementation, and the golden vectors are the testable form of the rules. No machine-checked proof covers canonicalization (see [wire spec §3.5](wire-spec-v1.0.md#35-formal-proof-status)).
 
-Readers in this repository reimplement the byte-level contract in [`specora_verify/canonical.py`](../specora_verify/canonical.py). The platform-side normalizer (`prspec_api.evidence_ledger.normalizer`) and the verifier MUST produce **byte-identical** canonical JSON for the same input; this is enforced by [`tests/test_canonical.py`](../tests/test_canonical.py) in this repo and by the platform-side property tests.
+Readers in this repository reimplement the byte-level contract in [`specora_verify/canonical.py`](../specora_verify/canonical.py). A producer-side normalizer and the verifier MUST produce **byte-identical** canonical JSON for the same input. In this repository that is checked by [`tests/test_canonical.py`](../tests/test_canonical.py) against the golden vectors.
 
 ### 3.1 The five canonicalization rules
 
@@ -150,7 +150,6 @@ A canonical evidence bundle is **deterministic in the strong sense**: given iden
 - Hypothesis property tests in [`tests/test_canonical.py`](../tests/test_canonical.py)
 - Per-reader round-trip tests in [`tests/readers/`](../tests/readers/)
 - Schema conformance tests in [`tests/schema/test_canonical_bundle_compliance.py`](../tests/schema/test_canonical_bundle_compliance.py) (added by EPIC-B02)
-- Platform-side property tests in `services/prspec-api/tests/evidence_ledger/test_normalizer.py` (EPIC-B02)
 
 Two bundles are **canonically equivalent** if and only if their `canonical_json_bytes` are byte-identical. This is the only notion of equivalence used by the verifier. String-level equivalence (e.g. different key ordering in a non-canonical JSON representation) is irrelevant and explicitly not covered by this spec.
 
@@ -166,7 +165,7 @@ Two bundles are **canonically equivalent** if and only if their `canonical_json_
 | Signature | Not yet signed | Detached Ed25519 + envelope |
 | Cardinality | One per reader invocation | Seven payload types per bundle set |
 
-When a canonical evidence bundle is signed and persisted, its `records` array is typically embedded as the record set of an [Attestation Manifest](wire-spec-v1.0.md#22-attestation-manifest-attestation-manifest) (wire spec §2.2), with `metadata` copied into the manifest's producer metadata block. The exact embedding is governed by the wire spec and the platform-side signing service (`prspec_api.evidence_ledger.normalizer_service`).
+When a canonical evidence bundle is signed and persisted, its `records` array is typically embedded as the record set of an [Attestation Manifest](wire-spec-v1.0.md#22-attestation-manifest-attestation-manifest) (wire spec §2.2), with `metadata` copied into the manifest's producer metadata block. The exact embedding is governed by the wire spec.
 
 ---
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+from specora_verify.jsonload import loads_strict
 from specora_verify.validators.mirror import MirrorSource, SourceResult
 
 
@@ -37,7 +38,7 @@ def fetch_latest_s3_anchor(
             if url.endswith(".json"):
                 response = client.get(url)
                 response.raise_for_status()
-                anchor_data = response.json()
+                anchor_data = loads_strict(response.content)
 
                 return SourceResult(
                     source=MirrorSource.S3_VERSIONED,
@@ -131,7 +132,7 @@ def fetch_s3_anchor_by_index(
                                 anchor_url = f"{base_url}/{key}"
                                 anchor_response = client.get(anchor_url)
                                 anchor_response.raise_for_status()
-                                anchor_data = anchor_response.json()
+                                anchor_data = loads_strict(anchor_response.content)
 
                                 return SourceResult(
                                     source=MirrorSource.S3_VERSIONED,
@@ -182,7 +183,7 @@ async def fetch_latest_s3_anchor_async(
             if url.endswith(".json"):
                 response = await client.get(url)
                 response.raise_for_status()
-                anchor_data = response.json()
+                anchor_data = loads_strict(response.content)
 
                 return SourceResult(
                     source=MirrorSource.S3_VERSIONED,

@@ -1,21 +1,28 @@
 # Mirror Verification Test Fixtures
 
-PR-ENT-540: Multi-Surface External Anchoring
+Each JSON file is an external anchor in the wire format (`schema_version` 1).
+Its `anchor_hash` is the SHA-256 of its canonical body, so the hash check that
+the mirror commands always run passes. The signatures are placeholders: these
+fixtures are used only with `--skip-signatures`. Tests that check signatures
+build anchors signed with a key generated in the test.
 
 ## Fixtures
 
 ### valid-github.json
-GitHub release anchor with full 64-character anchor_hash.
+GitHub release anchor, index 42.
 
 ### valid-s3.json
-S3 anchor with identical anchor_hash (should match GitHub).
+The same anchor as `valid-github.json` (sources agree).
 
 ### valid-dns.txt
-DNS TXT record value with truncated 32-character hash prefix.
+DNS TXT record value with the first 32 characters of the anchor hash.
 Format: `v=sa1;i={index};h={hash[:32]};t={unix_timestamp}`
 
 ### mismatch-s3.json
-S3 anchor with different anchor_hash (should trigger INV-ANCHOR-009 violation).
+A different well-formed anchor with the same index (sources disagree).
+
+### chain/
+Three anchors, indexes 1 to 3, each linked to the previous one's `anchor_hash`.
 
 ## Test Scenarios
 
@@ -31,5 +38,5 @@ S3 anchor with different anchor_hash (should trigger INV-ANCHOR-009 violation).
 
 - 0: PASS - Quorum met, all sources agree
 - 1: WARN - Quorum met, some sources unreachable
-- 2: FAIL - Hash mismatch detected (INV-ANCHOR-009 violation)
+- 2: FAIL - Sources disagree, or an anchor does not hash to its `anchor_hash`
 - 3: ERROR - Unable to reach quorum

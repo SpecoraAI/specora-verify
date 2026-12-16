@@ -35,6 +35,7 @@ class TestMirrorVerifyLatestOffline:
         result = run_cli(
             "mirror",
             "verify-latest",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--offline",
             "--local-github",
             str(FIXTURES_DIR / "valid-github.json"),
@@ -52,6 +53,7 @@ class TestMirrorVerifyLatestOffline:
         result = run_cli(
             "mirror",
             "verify-latest",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--offline",
             "--local-github",
             str(FIXTURES_DIR / "valid-github.json"),
@@ -123,6 +125,7 @@ class TestMirrorVerifyLatestOutput:
             "text",
             "mirror",
             "verify-latest",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--offline",
             "--local-github",
             str(FIXTURES_DIR / "valid-github.json"),
@@ -145,6 +148,7 @@ class TestMirrorVerifyLatestOutput:
             "json",
             "mirror",
             "verify-latest",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--offline",
             "--local-github",
             str(FIXTURES_DIR / "valid-github.json"),
@@ -180,6 +184,7 @@ class TestMirrorVerifyLatestReceipt:
             result = run_cli(
                 "mirror",
                 "verify-latest",
+                "--skip-signatures",  # compare only; no key in these fixtures
                 "--offline",
                 "--local-github",
                 str(FIXTURES_DIR / "valid-github.json"),
@@ -212,8 +217,8 @@ class TestMirrorVerifyLatestReceipt:
 class TestMirrorCIMode:
     """Tests for CI mode exit code mapping."""
 
-    def test_ci_mode_maps_warn_to_fail(self) -> None:
-        """--ci maps WARN (1) to FAIL (2)."""
+    def test_ci_mode_maps_unauthenticated_to_fail(self) -> None:
+        """--ci maps VERIFIED_LIMITED (1) to exit 2."""
         # Create scenario where we get WARN (quorum met, some unreachable)
         # This is tricky to test in offline mode since we can't simulate unreachable
         # For now, just verify CI flag is accepted
@@ -230,8 +235,10 @@ class TestMirrorCIMode:
             "2",
         )
 
-        # PASS should remain 0 even in CI mode
-        assert result.returncode == 0
+        # No --public-key: the verdict is VERIFIED_LIMITED (exit 1), which
+        # --ci maps to exit 2.
+        assert result.returncode == 2
+        assert "signatures were NOT checked" in result.stderr
 
 
 class TestMirrorVerifyAnchors:
@@ -270,6 +277,7 @@ class TestMirrorVerifyAnchors:
         result = run_cli(
             "mirror",
             "verify-anchors",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--since",
             "2026-01-01",
             "--offline",
@@ -290,6 +298,7 @@ class TestMirrorVerifyAnchors:
             "json",
             "mirror",
             "verify-anchors",
+            "--skip-signatures",  # compare only; no key in these fixtures
             "--since",
             "2026-01-01",
             "--offline",

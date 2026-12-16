@@ -6,6 +6,7 @@ same entry point that installed users hit.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -127,6 +128,9 @@ def test_cli_read_anthropic_non_strict_recovers(tmp_path: Path, capsys) -> None:
     assert "2 warnings" in err
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("cryptography") is None, reason="needs the [crypto] extra"
+)
 def test_cli_read_anthropic_with_upstream_public_key(tmp_path: Path) -> None:
     out = tmp_path / "bundle.json"
     code = _run(
@@ -176,6 +180,9 @@ def test_cli_read_anthropic_unverified_signatures_warn(tmp_path: Path, capsys) -
     assert payload["metadata"]["upstream_signatures"] == "present_unverified"
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("cryptography") is None, reason="needs the [crypto] extra"
+)
 def test_cli_read_anthropic_verified_signatures_no_warn(tmp_path: Path, capsys) -> None:
     """Signed export read WITH --public-key flags the bundle 'verified', no warning."""
     out = tmp_path / "bundle.json"

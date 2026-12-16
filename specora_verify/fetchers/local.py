@@ -9,6 +9,7 @@ import json
 import time
 from pathlib import Path
 
+from specora_verify.jsonload import loads_strict
 from specora_verify.validators.mirror import MirrorSource, SourceResult
 
 
@@ -49,7 +50,7 @@ def load_local_anchor(
 
     try:
         with open(file_path, encoding="utf-8") as f:
-            anchor_data = json.load(f)
+            anchor_data = loads_strict(f.read())
 
         # Validate it looks like an anchor
         if not isinstance(anchor_data, dict):
@@ -129,7 +130,7 @@ def load_local_dns_txt(
 
         # Try to parse as JSON first (might be a full anchor file)
         try:
-            data = json.loads(txt_value)
+            data = loads_strict(txt_value)
             if isinstance(data, dict) and "anchor_hash" in data:
                 # It's a full anchor file, extract the hash prefix
                 anchor_hash = data.get("anchor_hash", "")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "specora-verify"
-version = "1.1.0"
+version = "2.0.0"
 description = "The independent verifier for AI systems"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -72,7 +72,8 @@ dev = [
     "pytest-cov>=4.0.0",
     "hypothesis>=6.0.0",
     "jsonschema>=4.0.0",
-    "ruff>=0.1.0",
+    # Exact pin: CI runs `ruff format --check .`, whose output changes between releases.
+    "ruff==0.17.7",
     "mypy>=1.0.0",
     "build>=1.0.0",
     "pip-audit>=2.7.0",
@@ -109,6 +110,8 @@ specora_verify = [
     "vectors/**/*.b64",
     "vectors/**/*.pem",
     "vectors/**/*.md",
+    "templates/*.json",
+    "templates/*.yml",
     "py.typed",
 ]
 

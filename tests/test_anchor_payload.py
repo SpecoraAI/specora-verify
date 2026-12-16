@@ -119,6 +119,7 @@ class TestNullableSequenceFields:
         """Integer first_seq must be valid."""
         sample_anchor_payload["first_seq"] = 0
         sample_anchor_payload["last_seq"] = 100
+        sample_anchor_payload["leaf_count"] = 101
 
         result = validate_anchor_payload(sample_anchor_payload)
 
@@ -230,8 +231,10 @@ class TestLeafCountValidation:
         assert result.valid
 
     def test_zero_leaf_count_valid(self, sample_anchor_payload: dict) -> None:
-        """Zero leaf_count must be valid."""
+        """Zero leaf_count must be valid (with an empty sequence range)."""
         sample_anchor_payload["leaf_count"] = 0
+        sample_anchor_payload["first_seq"] = None
+        sample_anchor_payload["last_seq"] = None
 
         result = validate_anchor_payload(sample_anchor_payload)
 

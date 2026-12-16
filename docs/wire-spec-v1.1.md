@@ -4,7 +4,7 @@
 **Version:** 1.1.0 (minor SemVer bump)
 **License:** Apache 2.0 (same as the `specora-verify` repository)
 **Canonical location:** `docs/wire-spec-v1.1.md` in [`SpecoraAI/specora-verify`](https://github.com/SpecoraAI/specora-verify)
-**Authorization:** [`docs/strategy/freeze-exceptions/2026-05-08-aid-investor-demo-build.md`](https://github.com/SpecoraAI/specora-platform) (platform repo); CSEA-SUPPRESS-2026-05-08-002. Archive 2026-06-05.
+**Status:** Demonstration revision. Adoption is opt-in.
 **Frozen Canonicalizer:** still v1.0.0 — no change to the canonical-JSON algorithm.
 
 > **What this spec does** — adds **one** optional field on each evidence-bundle record: `agent_identity`. v1.0 bundles validate cleanly under v1.1 (forward-compat is a hard guarantee). Adoption is opt-in.
@@ -15,7 +15,7 @@
 
 ## 1. Why a v1.1?
 
-v1.0 ships the canonical evidence bundle (provider record stream → SHA-256 + Ed25519 signed bundle → independent verifier). v1.1 extends each record with an optional cryptographic claim about which agent produced the upstream action. Customers running the AID-9xx investor-demo flow want their evidence bundles to embed the agent's identity certificate so an auditor reviewing the bundle later can chain back to the issuer key.
+v1.0 ships the canonical evidence bundle (provider record stream → SHA-256 + Ed25519 signed bundle → independent verifier). v1.1 extends each record with an optional cryptographic claim about which agent produced the upstream action. Users of agent identity certificates want their evidence bundles to embed the agent's identity certificate so an auditor reviewing the bundle later can chain back to the issuer key.
 
 This is a Web PKI / Sigstore pattern: the issuer (Specora, demo lane) signs a short-lived cert that binds an agent's public key to an `(org_id, agent_id, identity_id)` subject. The agent's runtime embeds this cert in the upstream request envelope. The provider's compliance reader propagates it into the canonical bundle. The verifier's `validate_bundle_v1_1` checks the cert against an out-of-band issuer pubkey and surfaces a per-record verdict.
 
@@ -66,7 +66,7 @@ The `agent_identity` envelope is the Specora cert format `specora-aid-cert-v1`. 
 }
 ```
 
-The envelope carries two distinct identity blocks. `subject` identifies the **agent** (within an org). `principal` identifies the **owner** that the agent acts on behalf of, including the owner's Ed25519 public key — used by runtime authorization networks (HonorNet) to verify owner-signed mandates per the three-part authorization presentation (HonorNet ADR-009 / Specora [ADR-PLATFORM-009](https://github.com/SpecoraAI/specora-platform/blob/staging/docs/platform/adr/ADR-PLATFORM-009-AGENT-IDENTITY-OWNER-PUBLIC-KEY.md)). Specora attests the principal public key; Specora does not custody it and never sees or evaluates mandates.
+The envelope carries two distinct identity blocks. `subject` identifies the **agent** (within an org). `principal` identifies the **owner** that the agent acts on behalf of, including the owner's Ed25519 public key, which runtime authorization systems can use to verify what the owner signs. Specora attests the principal public key; Specora does not custody it and never sees or evaluates mandates.
 
 Every envelope MUST carry the `format = "specora-aid-cert-v1"` discriminator. The wire identifier is the same in both the prelaunch (DEMO-ROOT) and the future production (C01-rooted) issuance lanes; lane separation is enforced by the pinned `issuer_key_fingerprint`, not by the format string. Relying parties pin the issuer key they trust and reject envelopes signed by any other.
 
@@ -77,7 +77,8 @@ The v1.1 validator at [`specora_verify/wire_spec.py:validate_bundle_v1_1`](../sp
 1. **Iterate** `bundle["records"]`. For each record:
    - If `agent_identity` is absent → record verdict = `absent` (legal, not a failure).
    - If `agent_identity` is present → call [`specora_verify.agent_identity.validate_agent_identity_certificate`](../specora_verify/agent_identity.py) with the out-of-band issuer pubkey.
-2. **Aggregate** per-record verdicts. The bundle is `valid` iff every record's verdict is `absent` or `valid`. A single `invalid` verdict flips the whole bundle to `valid=False`.
+2. **Aggregate** per-record verdicts into `identities_valid`: true iff the bundle has at least one record and every record's verdict is `absent` or `valid`. A single `invalid` verdict makes it false.
+3. **Check the outer signature.** The caller supplies the bundle's detached signature and the producer public key ([wire spec v1.0 §2.8](wire-spec-v1.0.md#28-signed-artifact-envelope)). The bundle is `valid` only when `identities_valid` is true and this signature verifies over the hex SHA-256 of the canonical bundle. Without a signature and key, `valid` is false and `signature_checked` is false. A certificate does not bind the record it sits on, so the outer signature is what ties each certificate to its record.
 
 The underlying cert validator (Phase 1) checks five things:
 
@@ -129,4 +130,5 @@ The Frozen Canonicalizer remains at v1.0.0. SHA-256 byte-equality of v1.0 vector
 
 ## 7. Change log
 
-- **v1.1.0 (2026-05-08)** — first demo-lane revision. Adds optional `agent_identity` field on records. Forward-compat with v1.0 ratified by `tests/test_wire_spec_schemas.py` running every v1.0 vector against the v1.1 schema. CSEA-SUPPRESS-2026-05-08-002.
+- **Verifier 2.0.0 (unreleased)**: the reference validator (§3.3) reports a bundle valid only when it has at least one record and its outer signature verifies. The wire format is unchanged.
+- **v1.1.0 (2026-05-08)**: first demo-lane revision. Adds optional `agent_identity` field on records. Forward-compat with v1.0 ratified by `tests/test_wire_spec_schemas.py` running every v1.0 vector against the v1.1 schema.

@@ -1,13 +1,26 @@
 """Manifest validation logic.
 
-Validates manifest structure, types, and optionally compares computed
-hash against an expected value.
+Validates manifest structure, types and internal consistency, and optionally
+compares the computed hash against an expected value.
+
+Consistency rules (from wire spec v1.0 section 2 and its schemas):
+
+- every timestamp is a real UTC calendar date and time;
+- ``period_end`` is not before ``period_start``;
+- a proof or attestation manifest is not finalized (``created_at``) before
+  its period starts;
+- an anchor payload's ``first_seq`` and ``last_seq`` are both set or both
+  null; when set, ``last_seq >= first_seq``, and ``leaf_count`` is at least 1
+  and at most the number of sequence positions in the range;
+- fields that name a format, contract or algorithm carry the value this
+  verifier implements (for example ``hash_algorithm`` is ``sha256``).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import Any, TypeGuard
 
 from specora_verify.contracts.registry import (
     HEX_HASH_PATTERN,
@@ -30,6 +43,7 @@ class ManifestValidationResult:
     expected_hash: str | None = None
     missing_fields: list[str] = field(default_factory=list)
     type_errors: list[str] = field(default_factory=list)
+    consistency_errors: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +56,7 @@ class ManifestValidationResult:
             "expected_hash": self.expected_hash,
             "missing_fields": self.missing_fields,
             "type_errors": self.type_errors,
+            "consistency_errors": self.consistency_errors,
             "errors": self.errors,
         }
 
@@ -106,7 +121,92 @@ def _validate_field_type(
             return f"'{field_name}' must be a string, got {type(value).__name__}"
         return None
 
+    if expected_type == "nonempty_string":
+        if not isinstance(value, str):
+            return f"'{field_name}' must be a string, got {type(value).__name__}"
+        if not value:
+            return f"'{field_name}' must not be empty"
+        return None
+
     return None
+
+
+_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_TIMESTAMP_FIELDS = ("period_start", "period_end", "created_at", "receipt_timestamp")
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    """Parse a ``YYYY-MM-DDTHH:MM:SSZ`` string; None if it is not one."""
+    if not isinstance(value, str) or not TIMESTAMP_PATTERN.match(value):
+        return None
+    try:
+        return datetime.strptime(value, _TIMESTAMP_FORMAT)
+    except ValueError:
+        return None
+
+
+def _is_int(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_consistency(spec_id: str, payload: dict[str, Any]) -> list[str]:
+    """Return the consistency rules the payload breaks (see module docstring)."""
+    errors: list[str] = []
+
+    parsed: dict[str, datetime] = {}
+    for name in _TIMESTAMP_FIELDS:
+        value = payload.get(name)
+        if isinstance(value, str) and TIMESTAMP_PATTERN.match(value):
+            ts = _parse_timestamp(value)
+            if ts is None:
+                errors.append(f"'{name}' is not a real calendar date and time: '{value}'")
+            else:
+                parsed[name] = ts
+
+    start = parsed.get("period_start")
+    end = parsed.get("period_end")
+    if start is not None and end is not None and end < start:
+        errors.append(
+            f"period_end ({payload['period_end']}) is before "
+            f"period_start ({payload['period_start']})"
+        )
+
+    created = parsed.get("created_at")
+    if (
+        spec_id in ("proof-manifest", "attestation-manifest")
+        and created is not None
+        and start is not None
+        and created < start
+    ):
+        errors.append(
+            f"created_at ({payload['created_at']}) is before "
+            f"period_start ({payload['period_start']}): a manifest cannot be "
+            "finalized before its period begins"
+        )
+
+    if spec_id == "anchor-payload":
+        first = payload.get("first_seq")
+        last = payload.get("last_seq")
+        leaf_count = payload.get("leaf_count")
+        if (first is None) != (last is None):
+            errors.append("first_seq and last_seq must both be set or both be null")
+        elif _is_int(first) and _is_int(last):
+            if last < first:
+                errors.append(f"last_seq ({last}) is less than first_seq ({first})")
+            elif _is_int(leaf_count):
+                span = last - first + 1
+                if leaf_count < 1:
+                    errors.append(
+                        f"leaf_count is {leaf_count} but the sequence range "
+                        f"{first}..{last} is not empty"
+                    )
+                elif leaf_count > span:
+                    errors.append(
+                        f"leaf_count ({leaf_count}) exceeds the {span} sequence "
+                        f"positions in {first}..{last}"
+                    )
+
+    return errors
 
 
 def _check_no_floats(data: dict[str, Any], path: str = "") -> list[str]:
@@ -202,11 +302,18 @@ def validate_manifest(
                 result.type_errors.append(error)
                 result.errors.append(error)
 
+    # Internal consistency
+    consistency = _check_consistency(result.spec_id, payload)
+    if consistency:
+        result.valid = False
+        result.consistency_errors.extend(consistency)
+        result.errors.extend(consistency)
+
     # Compute hash
     result.computed_hash = compute_manifest_hash(payload)
 
     # Compare with expected hash if provided
-    if expected_hash:
+    if expected_hash is not None:
         if result.computed_hash != expected_hash:
             result.valid = False
             result.errors.append(

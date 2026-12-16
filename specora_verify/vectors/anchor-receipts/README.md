@@ -28,6 +28,7 @@ For each specification version, three files are provided:
 
 ```python
 import json
+
 payload = json.loads(open("anchor-receipt-1.0.0.json").read())
 ```
 
@@ -53,6 +54,7 @@ assert canonical == expected, "Canonical bytes mismatch"
 
 ```python
 import hashlib
+
 computed_hash = hashlib.sha256(canonical).hexdigest()
 expected_hash = open("anchor-receipt-1.0.0.sha256.txt").read().strip()
 assert computed_hash == expected_hash, "Hash mismatch"
@@ -65,10 +67,10 @@ assert computed_hash == expected_hash, "Hash mismatch"
 specora-verify receipt vectors verify
 
 # Compute hash of a receipt file
-specora-verify receipt hash anchor-receipt.json
+specora-verify receipt hash anchor-receipt-1.0.0.json
 
 # Verify a receipt against expected hash
-specora-verify receipt verify anchor-receipt.json --expected $HASH
+specora-verify receipt verify anchor-receipt-1.0.0.json --expected $HASH
 ```
 
 ## Available Vectors
@@ -89,6 +91,6 @@ This matches the golden vector hash in `../vectors/anchor-payload-1.0.0.sha256.t
 
 ## Related Documents
 
-- [Anchor Receipt Specification](../anchor-receipt-1.0.0.md)
-- [Anchor Payload Vectors](../../vectors/README.md)
-- [Manifest Canonical JSON Rules](../../../manifest/manifest-canonical-json.md)
+- [Anchor Receipt Specification](../../../docs/wire-spec-v1.0.md#25-anchor-receipt-anchor-receipt)
+- [Anchor Payload Vectors](../anchor/README.md)
+- [Manifest Canonical JSON Rules](../../../docs/wire-spec-v1.0.md#3-canonicalization)

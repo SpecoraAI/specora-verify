@@ -8,13 +8,14 @@ is referenced from §6 of [`wire-spec-v1.0.md`](wire-spec-v1.0.md).
 
 ## 1. What this policy governs
 
-This policy governs **five artifacts that MUST evolve in lock-step**:
+This policy governs **four artifacts that MUST evolve in lock-step**:
 
 1. [`docs/wire-spec-v1.0.md`](wire-spec-v1.0.md) — the normative prose.
 2. [`docs/schemas/*.json`](schemas/) — the machine-readable JSON Schemas.
 3. [`specora_verify/canonical.py`](../specora_verify/canonical.py) — the verifier-side canonicalization reference.
-4. [`services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py`](https://github.com/SpecoraAI/specora-platform/blob/main/services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py) — the producer-side **Frozen Canonicalizer** (v1.0.0, ratified 2026-03-04, commit `a0b1af5e`).
-5. [`formal/lean/Specora/Canonicalizer.lean`](https://github.com/SpecoraAI/specora-platform/blob/main/formal/lean/Specora/Canonicalizer.lean) — the formal proof.
+4. The producer-side **Frozen Canonicalizer** (v1.0.0, ratified 2026-03-04), identified by `CANONICALIZER_VERSION`. Its source is not published.
+
+Earlier versions of this policy listed a Lean proof as a fifth artifact. No machine-checked proof covers canonicalization (see [wire spec §3.5](wire-spec-v1.0.md#35-formal-proof-status)), so it is no longer listed.
 
 Drift between any two of these is a **process failure**, not a bug.
 The versioning policy exists to make drift structurally hard.
@@ -39,7 +40,7 @@ The wire spec follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0
 
 **What it MUST NOT change:** remove a field; narrow a field's type; change canonicalization rules in a way that alters byte output for any existing v1.0 payload; change the signing algorithm; change the hash algorithm; break a previously-valid v1.0.x vector.
 
-**Review requirement:** Engineering lead + CEO sign-off. Formal methods reviewer sign-off is REQUIRED if the change touches canonicalization (§3 of the spec) or signing (§4 of the spec). The Lean proof MUST be re-run and any failing lemmas MUST be updated before merge.
+**Review requirement:** Engineering lead + CEO sign-off. Formal methods reviewer sign-off is REQUIRED if the change touches canonicalization (§3 of the spec) or signing (§4 of the spec).
 
 **Backward compatibility gate:** Every existing v1.0 golden vector MUST still validate under the v1.1 schemas. The existing `tests/test_wire_spec_schemas.py` test is the automated gate — the test MUST continue to pass with v1.1 schemas checked in.
 
@@ -51,7 +52,7 @@ The wire spec follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0
 
 **What it MUST still provide:** a documented migration path for existing v1.x bundles. "Drop support" is not a migration path.
 
-**Review requirement:** CEO + Formal methods reviewer sign-off. Engineering lead sign-off is necessary but not sufficient. A new Lean proof MUST exist for the new canonicalization before merge.
+**Review requirement:** CEO + Formal methods reviewer sign-off. Engineering lead sign-off is necessary but not sufficient.
 
 **Backward compatibility gate:** None. v1.x vectors are NOT required to validate under v2.0 schemas. v1.x verifiers are NOT required to handle v2.0 bundles.
 
@@ -62,9 +63,10 @@ The wire spec follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0
 The Frozen Canonicalizer (§1 item 4 above) is load-bearing for this
 policy. It is **frozen** in the sense that:
 
-- Its file content at commit `a0b1af5e` is the normative v1.0.0 reference.
-- Any change to that file in the monorepo is, by definition, a
-  canonicalizer version bump.
+- Its source as ratified on 2026-03-04, identified by
+  `CANONICALIZER_VERSION` 1.0.0, is the normative v1.0.0 reference.
+- Any change to that source is, by definition, a canonicalizer
+  version bump.
 - A canonicalizer version bump that does not correspond to a wire-spec
   version bump is a **process violation** and MUST be reverted before
   the next commit window.
@@ -73,7 +75,7 @@ policy. It is **frozen** in the sense that:
 
 This rule is enforced at two layers:
 
-1. **CLAUDE.md** ["CRITICAL: Mandatory Dual Audit Before Commit"](../../../Users/chosone/Documents/CVC/Projects/software-automate/CLAUDE.md) block — IAP Stage 1 flags any canonicalizer delta; CSEA Stage 5 flags any wire-spec delta without a matching canonicalizer delta.
+1. **Maintainer review checks:** a change to the canonicalizer, or a wire-spec change without a matching canonicalizer change, is flagged before merge.
 2. **This document** — human review under the Review Requirement clause above.
 
 ## 4. Schema evolution

@@ -24,6 +24,7 @@ from specora_verify import __version__
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.fingerprint import compute_key_fingerprint, derive_key_id
 from specora_verify.hash import sha256_hex
+from specora_verify.verdict import LIMIT_KEY_RETIRED, LIMIT_KEY_TRUST_UNKNOWN
 
 # Canonicalization policy (must match canonical.py implementation)
 CANONICALIZATION_POLICY = {
@@ -87,25 +88,45 @@ class PublicKeyInfo:
     format: str | None = None
     fingerprint_sha256: str | None = None
     derived_key_id: str | None = None
+    # Set when the key was supplied by the caller (see specora_verify.key_source).
+    key_source: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "format": self.format,
             "fingerprint_sha256": self.fingerprint_sha256,
             "derived_key_id": self.derived_key_id,
         }
+        if self.key_source is not None:
+            data["key_source"] = self.key_source
+        return data
 
 
 @dataclass
 class TrustInfo:
-    """Key trust verification information."""
+    """Key trust verification information.
+
+    ``trusted`` is true only when a revocation list names the key as active.
+    ``rejected`` is true when the key must not be accepted at all: it is
+    revoked, or --require-trusted-key refuses it. A key that is neither is
+    accepted with a named limitation (``key_trust_unknown`` or
+    ``key_retired``).
+    """
 
     revocation_list_provided: bool = False
     key_status: str = "unknown"  # active, retired, revoked, unknown
     require_trusted_key: bool = False
-    trusted: bool = True
+    trusted: bool = False
+    rejected: bool = False
     warning: str | None = None
     error: str | None = None
+
+    @property
+    def limitation(self) -> str | None:
+        """The limitation an accepted but not positively trusted key carries."""
+        if self.rejected or self.trusted:
+            return None
+        return LIMIT_KEY_RETIRED if self.key_status == "retired" else LIMIT_KEY_TRUST_UNKNOWN
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -113,6 +134,7 @@ class TrustInfo:
             "key_status": self.key_status,
             "require_trusted_key": self.require_trusted_key,
             "trusted": self.trusted,
+            "rejected": self.rejected,
         }
         if self.warning:
             result["warning"] = self.warning
@@ -133,6 +155,13 @@ class VerificationInfo:
     trust: TrustInfo | None = None
     result: str = "FAIL"  # "PASS", "WARN", or "FAIL"
     errors: list[dict[str, str]] = field(default_factory=list)
+    # Named checks that did not run (see specora_verify.verdict).
+    limitations: list[str] = field(default_factory=list)
+
+    @property
+    def verdict(self) -> str:
+        """The verdict this result stands for: PASS, WARN and FAIL map one to one."""
+        return {"PASS": "VERIFIED", "WARN": "VERIFIED_LIMITED"}.get(self.result, "FAILED")
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -142,6 +171,8 @@ class VerificationInfo:
             "signature": self.signature.to_dict() if self.signature else None,
             "public_key": self.public_key.to_dict() if self.public_key else None,
             "result": self.result,
+            "verdict": self.verdict,
+            "limitations": self.limitations,
             "errors": self.errors,
         }
         if self.trust:
@@ -229,17 +260,7 @@ def generate_artifact_receipt(
     canonical_bytes = canonical_json_bytes(artifact)
     artifact_hash = sha256_hex(canonical_bytes)
 
-    # Convert trust_result to TrustInfo if provided
-    trust_info = None
-    if trust_result:
-        trust_info = TrustInfo(
-            revocation_list_provided=trust_result.revocation_list_provided,
-            key_status=trust_result.key_status,
-            require_trusted_key=trust_result.require_trusted_key,
-            trusted=trust_result.trusted,
-            warning=trust_result.warning,
-            error=trust_result.error,
-        )
+    trust_info = _trust_info(trust_result)
 
     verification = VerificationInfo(
         type="artifact",
@@ -306,12 +327,17 @@ def generate_artifact_receipt(
 
                 if result.valid:
                     # Determine result based on signature and trust
-                    if trust_info and not trust_info.trusted:
+                    if trust_info and trust_info.rejected:
                         verification.result = "FAIL"
-                        if trust_info.error:
-                            errors.append({"code": "KEY_TRUST_FAILED", "message": trust_info.error})
-                    elif trust_info and trust_info.warning:
+                        errors.append(
+                            {
+                                "code": "KEY_TRUST_FAILED",
+                                "message": trust_info.error or "Signing key is not trusted",
+                            }
+                        )
+                    elif trust_info and trust_info.limitation:
                         verification.result = "WARN"
+                        verification.limitations = [trust_info.limitation]
                     else:
                         verification.result = "PASS"
                 else:
@@ -324,7 +350,9 @@ def generate_artifact_receipt(
     else:
         # Hash-only verification
         if allow_hash_only:
-            verification.result = "PASS"
+            # Accepted by --allow-hash-only, but nothing was authenticated.
+            verification.result = "WARN"
+            verification.limitations = ["signatures_not_checked"]
             verification.signature = None
             verification.public_key = None
         else:
@@ -346,10 +374,26 @@ def generate_artifact_receipt(
     )
 
 
+def _trust_info(trust_result: Any) -> TrustInfo | None:
+    """Convert a TrustCheckResult into the receipt's TrustInfo."""
+    if not trust_result:
+        return None
+    return TrustInfo(
+        revocation_list_provided=trust_result.revocation_list_provided,
+        key_status=trust_result.key_status,
+        require_trusted_key=trust_result.require_trusted_key,
+        trusted=bool(trust_result.trusted) and trust_result.key_status == "active",
+        rejected=not trust_result.trusted,
+        warning=trust_result.warning,
+        error=trust_result.error,
+    )
+
+
 def generate_bundle_receipt(
     manifest: dict[str, Any],
     public_key_data: str | bytes | None = None,
     public_key_format: str = "auto",
+    trust_result: Any = None,
 ) -> VerificationReceipt:
     """Generate a verification receipt for a bundle manifest.
 
@@ -360,6 +404,9 @@ def generate_bundle_receipt(
         manifest: The manifest dictionary
         public_key_data: Optional public key data for signature verification
         public_key_format: Key format hint
+        trust_result: Optional TrustCheckResult from revocation check. A key
+            that is not trusted makes the result FAIL; a trust warning makes
+            it WARN.
 
     Returns:
         VerificationReceipt with complete verification details
@@ -371,10 +418,13 @@ def generate_bundle_receipt(
     canonical_bytes = canonical_json_bytes(manifest)
     manifest_hash = sha256_hex(canonical_bytes)
 
+    trust_info = _trust_info(trust_result)
     verification = VerificationInfo(
         type="bundle",
         hash=HashInfo(sha256=manifest_hash),
+        trust=trust_info,
     )
+    signature_verified = False
 
     # Check manifest structure
     if "signing" in manifest:
@@ -453,7 +503,9 @@ def generate_bundle_receipt(
                         valid=result.valid,
                     )
 
-                    if not result.valid:
+                    if result.valid:
+                        signature_verified = True
+                    else:
                         for err in result.errors:
                             errors.append({"code": "SIGNATURE_INVALID", "message": err})
 
@@ -461,11 +513,36 @@ def generate_bundle_receipt(
                 verification.signature = SignatureInfo(valid=False)
                 errors.append({"code": "VERIFICATION_ERROR", "message": str(e)})
 
-    # Determine overall result
-    if not errors:
-        verification.result = "PASS"
-    else:
+    # Determine overall result. PASS requires a verified signature: without
+    # one, the receipt only records a hash the tool computed itself.
+    # A refused key fails the receipt whether or not a signature was checked,
+    # as verify refuses it.
+    if trust_info and trust_info.rejected:
+        errors.append(
+            {
+                "code": "KEY_TRUST_FAILED",
+                "message": trust_info.error or "Signing key is not trusted",
+            }
+        )
+    if errors:
         verification.result = "FAIL"
+    elif not signature_verified:
+        verification.result = "WARN"
+        verification.limitations = ["not_authenticated"]
+        errors.append(
+            {
+                "code": "SIGNATURE_NOT_VERIFIED",
+                "message": (
+                    "No manifest signature was verified (no signing block, no "
+                    "signature, or no public key). The manifest is not authenticated."
+                ),
+            }
+        )
+    elif trust_info and trust_info.limitation:
+        verification.result = "WARN"
+        verification.limitations = [trust_info.limitation]
+    else:
+        verification.result = "PASS"
 
     verification.errors = errors
 

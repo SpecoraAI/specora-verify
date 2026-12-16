@@ -179,20 +179,13 @@ specora-verify read cloudtrail \
 `--non-strict` drops malformed records (missing `eventID`, invalid
 `proofHash`, etc.) with a warning instead of failing the whole read.
 
-### `--public-key` is accepted but ignored
+### `--public-key` is refused
 
-```bash
-specora-verify read cloudtrail \
-    --input cloudtrail-export.json \
-    --key-id spk-abcd1234 \
-    --public-key some-key.hex \
-    --out bundle.json
-```
-
-The flag exists for interface symmetry with other readers. CloudTrail
-has no per-event signatures, so the key material is not used. Integrity
-comes from pre-processing the export with
-`aws cloudtrail validate-logs`.
+CloudTrail events carry no per-event signatures, so this reader has no key
+to check. If you pass `--public-key`, the command stops with `USAGE_ERROR`
+(exit 3) and reads nothing, so it can never look as if a key was checked.
+Leave the option out. Integrity of the export comes from running
+`aws cloudtrail validate-logs` on it before you read it.
 
 ## 6. Common errors
 

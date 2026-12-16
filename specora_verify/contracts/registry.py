@@ -70,7 +70,7 @@ class ManifestContract:
             }
         elif self.spec_id == "anchor-payload":
             return {
-                "payload_schema_version": ("string", None),
+                "payload_schema_version": ("enum:1.0.0", None),
                 "root_hash": ("hex64", HEX_HASH_PATTERN),
                 "root_type": ("enum:daily|hourly|monthly", None),
                 "period_start": ("iso8601_utc", TIMESTAMP_PATTERN),
@@ -79,25 +79,26 @@ class ManifestContract:
                 "first_seq": ("integer_or_null", None),
                 "last_seq": ("integer_or_null", None),
                 "manifest_hash": ("hex64", HEX_HASH_PATTERN),
-                "manifest_spec_id": ("string", None),
-                "manifest_schema_version": ("string", None),
-                "hash_algorithm": ("string", None),
+                "manifest_spec_id": ("enum:proof-manifest", None),
+                "manifest_schema_version": ("enum:1.0.0", None),
+                "hash_algorithm": ("enum:sha256", None),
                 "hash_algorithm_version": ("string", None),
-                "ledger_hash_algorithm": ("string", None),
+                "ledger_hash_algorithm": ("enum:sha256", None),
                 "ledger_hash_algorithm_version": ("string", None),
                 "org_id": ("uuid", UUID_PATTERN),  # Optional but validated if present
             }
         elif self.spec_id == "anchor-receipt":
             return {
-                "spec_id": ("string", None),
-                "schema_version": ("string", None),
+                "spec_id": ("enum:anchor-receipt", None),
+                "schema_version": ("enum:1.0.0", None),
                 "org_id": ("uuid", UUID_PATTERN),
-                "anchor_backend": ("string", None),
+                "anchor_backend": ("nonempty_string", None),
+                "transparency_log_index": ("integer", None),
                 "payload_hash": ("hex64", HEX_HASH_PATTERN),
-                "receipt_id": ("string", None),
+                "receipt_id": ("nonempty_string", None),
                 "receipt_timestamp": ("iso8601_utc", TIMESTAMP_PATTERN),
-                "receipt_signature": ("string", None),
-                "hash_algorithm": ("string", None),
+                "receipt_signature": ("nonempty_string", None),
+                "hash_algorithm": ("enum:sha256", None),
                 "hash_algorithm_version": ("string", None),
             }
         return {}
@@ -165,6 +166,7 @@ ANCHOR_RECEIPT_V1 = ManifestContract(
         "schema_version",
         "org_id",
         "anchor_backend",
+        "transparency_log_index",
         "payload_hash",
         "receipt_id",
         "receipt_timestamp",

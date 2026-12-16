@@ -65,13 +65,16 @@ jobs:
       - name: Install specora-verify
         run: pip install specora-verify
 
+      # certify check tests artifact presence and structure only. It never
+      # reports a requirement as met; --allow-unverified-requirements accepts
+      # that limitation so the step passes when every artifact check passes.
       - name: Check certification bundle
-        run: specora-verify certify check --tier ${{ env.CERTIFICATION_TIER }} --bundle ${{ env.BUNDLE_PATH }}
+        run: specora-verify certify check --tier ${{ env.CERTIFICATION_TIER }} --bundle ${{ env.BUNDLE_PATH }} --allow-unverified-requirements
 
       - name: Upload verification report
         if: always()
         run: |
-          specora-verify certify check --tier ${{ env.CERTIFICATION_TIER }} --bundle ${{ env.BUNDLE_PATH }} --format json > verification-report.json || true
+          specora-verify --format json certify check --tier ${{ env.CERTIFICATION_TIER }} --bundle ${{ env.BUNDLE_PATH }} > verification-report.json || true
 
       - name: Upload artifact
         if: always()

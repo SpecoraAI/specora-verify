@@ -162,22 +162,14 @@ specora-verify read azure-cl \
 `contents.record` fields, bad `context_hash`, etc.) with a warning
 instead of failing the whole read.
 
-### `--public-key` is accepted but ignored
+### `--public-key` is refused
 
-```bash
-specora-verify read azure-cl \
-    --input azure-cl-export.json \
-    --key-id spk-abcd1234 \
-    --public-key some-key.hex \
-    --out bundle.json
-```
-
-The flag exists for interface symmetry with other readers. Azure
-Confidential Ledger receipts are consortium-signed (ECDSA P-384), not
-ed25519 per-record, so the key material is not used. The reader
-surfaces an explicit warning via `ReadResult.warnings` whenever the
-flag is set, so a user expecting verification sees it instead of a
-silent ignore.
+Azure Confidential Ledger receipts are signed by the ledger's consortium
+(ECDSA P-384), not with a per-record Ed25519 key, so this reader has no key
+to check. If you pass `--public-key`, the command stops with `USAGE_ERROR`
+(exit 3) and reads nothing, so it can never look as if a key was checked.
+Leave the option out. The full inclusion proof from each receipt is kept in
+the bundle.
 
 ## 5. Common errors
 

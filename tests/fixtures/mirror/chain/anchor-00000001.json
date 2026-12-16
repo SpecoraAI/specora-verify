@@ -1,11 +1,12 @@
 {
-  "spec_id": "external-anchor",
-  "schema_version": "1.0.0",
-  "chain_head_index": 1,
-  "anchor_hash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
-  "previous_anchor_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "schema_version": 1,
   "timestamp": "2026-02-01T00:00:00Z",
-  "manifest_hashes": {
-    "manifest_hash": "111abc456def789012345678901234567890123456789012345678901234abcd"
-  }
+  "chain_head_index": 1,
+  "chain_head_hash": "bca8bf016ab3e996d0ed642c65483676b934d6db51abf58b175071016fb5715d",
+  "chain_head_signature": "dW5zaWduZWQgZml4dHVyZQ==",
+  "chain_head_key_id": "fixture-key",
+  "previous_external_anchor_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "anchor_hash": "4cd12d5c096268111d1e6518c96234465dcc257949736b721b4048f32a368176",
+  "anchor_signature": "dW5zaWduZWQgZml4dHVyZQ==",
+  "anchor_key_id": "fixture-key"
 }

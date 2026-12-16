@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from specora_verify.errors import VerificationError
+from specora_verify.jsonload import loads_strict
 
 # Error codes for revocation operations
 ERR_REVOCATION_PARSE = "REVOCATION_LIST_PARSE_ERROR"
@@ -56,6 +57,16 @@ KEY_STATUS_UNKNOWN = "unknown"
 
 # Valid status values
 VALID_KEY_STATUSES = {KEY_STATUS_ACTIVE, KEY_STATUS_RETIRED, KEY_STATUS_REVOKED}
+
+# When a list names one key more than once, the most restrictive entry wins,
+# whatever the order: revoked over retired over active.
+_STATUS_SEVERITY = {KEY_STATUS_ACTIVE: 0, KEY_STATUS_RETIRED: 1, KEY_STATUS_REVOKED: 2}
+
+
+def _severity(status: str) -> int:
+    # A status the parser would have refused ranks above revoked.
+    return _STATUS_SEVERITY.get(status, len(_STATUS_SEVERITY))
+
 
 # Regex patterns for validation
 HEX64_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -81,13 +92,12 @@ class KeyEntry:
             fingerprint: Full SHA-256 fingerprint
 
         Returns:
-            True if either identifier matches
+            True if the fingerprints are equal. The 64-bit key id is compared
+            only when no fingerprint is given: two keys can share a key id.
         """
-        if key_id and self.derived_key_id == key_id:
-            return True
-        if fingerprint and self.fingerprint_sha256 == fingerprint:
-            return True
-        return False
+        if fingerprint:
+            return self.fingerprint_sha256 == fingerprint
+        return bool(key_id) and self.derived_key_id == key_id
 
 
 @dataclass
@@ -98,6 +108,8 @@ class RevocationList:
     generated_at: str
     authority: str
     keys: list[KeyEntry] = field(default_factory=list)
+    # One message per key the list names more than once with different statuses.
+    conflicts: list[str] = field(default_factory=list)
 
     def lookup(
         self,
@@ -111,12 +123,22 @@ class RevocationList:
             fingerprint: Full SHA-256 fingerprint
 
         Returns:
-            KeyEntry if found, None otherwise
+            The matching entry with the most restrictive status (revoked, then
+            retired, then active), whatever the order of the list; None if no
+            entry matches.
         """
+        found: KeyEntry | None = None
         for entry in self.keys:
-            if entry.matches(key_id, fingerprint):
-                return entry
-        return None
+            if entry.matches(key_id, fingerprint) and (
+                found is None or _severity(entry.status) > _severity(found.status)
+            ):
+                found = entry
+        return found
+
+    def conflict_for(self, key_id: str | None = None, fingerprint: str | None = None) -> bool:
+        """True when the entries matching this key do not all carry one status."""
+        statuses = {e.status for e in self.keys if e.matches(key_id, fingerprint)}
+        return len(statuses) > 1
 
     def get_status(
         self,
@@ -191,7 +213,7 @@ def load_revocation_list(path: Path | str) -> RevocationList:
 
     try:
         content = path.read_text(encoding="utf-8")
-        data = json.loads(content)
+        data = loads_strict(content)
     except json.JSONDecodeError as e:
         raise VerificationError(
             ERR_REVOCATION_PARSE,
@@ -298,7 +320,7 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
 
         # Validate status
         status = key_data["status"]
-        if status not in VALID_KEY_STATUSES:
+        if not isinstance(status, str) or status not in VALID_KEY_STATUSES:
             raise VerificationError(
                 ERR_REVOCATION_SCHEMA,
                 f"keys[{i}].status invalid: {status} (expected: {', '.join(VALID_KEY_STATUSES)})",
@@ -323,11 +345,22 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
             )
         )
 
+    statuses_by_fp: dict[str, set[str]] = {}
+    for entry in keys:
+        statuses_by_fp.setdefault(entry.fingerprint_sha256, set()).add(entry.status)
+    conflicts = [
+        f"revocation list names key spk-{fp[:16]} more than once with different "
+        f"statuses ({', '.join(sorted(st))}); the most restrictive status applies"
+        for fp, st in statuses_by_fp.items()
+        if len(st) > 1
+    ]
+
     return RevocationList(
         version=version,
         generated_at=generated_at,
         authority=authority,
         keys=keys,
+        conflicts=conflicts,
     )
 
 
@@ -368,6 +401,17 @@ def check_key_trust(
     # Look up the key
     entry = revocation_list.lookup(key_id, fingerprint)
     status = entry.status if entry else KEY_STATUS_UNKNOWN
+    if status == KEY_STATUS_ACTIVE and not fingerprint:
+        # Only a full fingerprint ties an entry to this key; a key id alone
+        # can refuse a key (revoked, retired) but never make it trusted.
+        entry = None
+        status = KEY_STATUS_UNKNOWN
+    conflict_note = (
+        " (the revocation list names this key more than once with different "
+        "statuses; the most restrictive one applies)"
+        if revocation_list.conflict_for(key_id, fingerprint)
+        else ""
+    )
 
     # Determine trust based on status
     if status == KEY_STATUS_ACTIVE:
@@ -386,7 +430,7 @@ def check_key_trust(
                 revocation_list_provided=True,
                 require_trusted_key=require_trusted_key,
                 trusted=False,
-                error="Key is retired and --require-trusted-key is set",
+                error="Key is retired and --require-trusted-key is set" + conflict_note,
                 entry=entry,
             )
         return TrustCheckResult(
@@ -394,7 +438,8 @@ def check_key_trust(
             revocation_list_provided=True,
             require_trusted_key=require_trusted_key,
             trusted=True,
-            warning="Key is retired - consider using a newer key for new signatures",
+            warning="Key is retired - consider using a newer key for new signatures"
+            + conflict_note,
             entry=entry,
         )
 
@@ -405,7 +450,7 @@ def check_key_trust(
             revocation_list_provided=True,
             require_trusted_key=require_trusted_key,
             trusted=False,
-            error=f"Key has been revoked: {reason}",
+            error=f"Key has been revoked: {reason}{conflict_note}",
             entry=entry,
         )
 

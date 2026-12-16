@@ -8,8 +8,8 @@ customer-edge probe at release time, not in unit CI, so the suite never flakes
 on network.
 
 If DEMO-ROOT rotates, this test fails loudly: regenerate the sample with
-``services/prspec-api/scripts/gen_aid_sample_credential.py`` in the platform
-repo and update the pinned constants below together.
+the issuer's generator (not part of this repository) and update the pinned
+constants below together.
 """
 
 from __future__ import annotations

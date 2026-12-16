@@ -1,15 +1,15 @@
 # Reader-side agent identity pass-through (AID-940)
 
 **Wire Spec:** [v1.1](../wire-spec-v1.1.md) (the additive revision that introduced the optional `agent_identity` field on each record).
-**Envelope format:** `specora-aid-cert-v1`. The envelope carries two identity blocks — `subject` (the AGENT) and `principal` (the OWNER, with the owner's Ed25519 public key sealed in). The principal block is what runtime authorization networks (HonorNet) use to verify owner-signed mandates per the three-part authorization presentation (HonorNet ADR-009 / Specora ADR-PLATFORM-009).
+**Envelope format:** `specora-aid-cert-v1`. The envelope carries two identity blocks: `subject` (the AGENT) and `principal` (the OWNER, with the owner's Ed25519 public key sealed in). Runtime authorization systems can use the principal block to verify what the owner signs.
 
-This page is the integration guide for **provider audit-log readers** that need to preserve a Specora-issued agent-identity certificate as the bundle is normalized. It is the closure for the Phase 1 CSEA Stage 4 pairing on [`specora_verify/agent_identity.py`](../../specora_verify/agent_identity.py) — the verifier-side cert validator now ships with a working reader-side companion.
+This page is the integration guide for **provider audit-log readers** that need to preserve a Specora-issued agent-identity certificate as the bundle is normalized. The verifier-side certificate validator is [`specora_verify/agent_identity.py`](../../specora_verify/agent_identity.py).
 
 ---
 
 ## 1. Why a reader has to think about this
 
-The verifier's [`validate_bundle_v1_1`](../../specora_verify/wire_spec.py) only validates an `agent_identity` envelope if a reader actually puts one on the record. Without reader pass-through, every cert issued by Specora's demo-lane DEMO-ROOT would be lost between the agent and the verifier, and the bundle would always validate `agent_identity = absent` — defeating the entire AID-9xx investor pitch.
+The verifier's [`validate_bundle_v1_1`](../../specora_verify/wire_spec.py) only validates an `agent_identity` envelope if a reader actually puts one on the record. Without reader pass-through, every cert issued by Specora's demo-lane DEMO-ROOT would be lost between the agent and the verifier, and the bundle would always validate `agent_identity = absent`, and the field would never be checked.
 
 The reader is the bridge. Its job is small: **lift any embedded cert envelope from the upstream record into the canonical bundle, and never fabricate one if the upstream record didn't ship one.**
 
@@ -134,7 +134,7 @@ The Anthropic reference reader's tests are at [`tests/readers/test_anthropic_ide
 | Reader | Status | Fixture | Test |
 |---|---|---|---|
 | `anthropic` | **shipped (AID-940 reference)** | `tests/fixtures/anthropic/with-identity-direct.jsonl`, `with-identity-header.jsonl` | [`tests/readers/test_anthropic_identity.py`](../../tests/readers/test_anthropic_identity.py) |
-| `cloudtrail` | deferred to post-demo per [freeze-exception §3.3](https://github.com/SpecoraAI/specora-platform) |  |  |
+| `cloudtrail` | deferred; not yet supported |  |  |
 | `azure_cl` | deferred to post-demo |  |  |
 | `openai_compliance` | deferred to post-demo |  |  |
 | `langsmith` | deferred to post-demo |  |  |
@@ -146,5 +146,5 @@ Adding pass-through to a deferred reader is a one-PR change that follows §4 abo
 ## 6. Out-of-scope this page
 
 - The AID-910 cert format itself (see [`agent-identity.md` schema reference](../../docs/schemas/canonical-bundle-v1.1.json) `$defs/agent_identity_envelope`).
-- The AID-930 SDK helpers that emit the cert (see [`sdk/python/examples/agent-identity-quickstart.py`](https://github.com/SpecoraAI/specora-platform) in the platform repo).
+- The SDK helpers that emit the certificate are not part of this repository.
 - Production format. The `-demo` suffix is load-bearing throughout the demo lane; production will revise it.

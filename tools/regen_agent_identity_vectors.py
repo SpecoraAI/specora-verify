@@ -2,7 +2,7 @@
 
 Deterministic generator: seeded Ed25519 keypairs produce stable
 public keys + signatures across runs. Run after the AID-910 envelope
-shape changes (e.g. ADR-PLATFORM-009).
+shape changes.
 
 Usage:
     python tools/regen_agent_identity_vectors.py

@@ -1,7 +1,5 @@
 """AID-980 transparency log tests.
 
-CSEA-SUPPRESS-2026-05-08-002 / archive 2026-06-05.
-
 Covers:
 
 * Append / read / read-back round trip

@@ -4,13 +4,13 @@ Pairs with ``specora_verify/agent_identity.py``. Round-trips the three
 golden vectors under ``vectors/agent-identity/`` and exercises the
 tampering / format / expiry / principal-block edge cases.
 
-The envelope shape is governed by ADR-PLATFORM-009 (Specora) and
-HonorNet ADR-009: ``subject`` is the AGENT block, ``principal`` is the
+The envelope shape: ``subject`` is the AGENT block, ``principal`` is the
 OWNER block ({id, public_key}). Both are sealed in the cert signature.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +22,13 @@ from specora_verify.agent_identity import (
     AgentIdentityValidationResult,
     public_key_fingerprint,
     validate_agent_identity_certificate,
+)
+
+# These tests check Ed25519 signatures and need the [crypto] extra. The
+# library itself fails closed without it (CRYPTO_MISSING, exit 3).
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("cryptography") is None,
+    reason="needs the cryptography package ([crypto] extra)",
 )
 
 VECTORS_DIR = Path(__file__).resolve().parents[1] / "specora_verify" / "vectors" / "agent-identity"
@@ -144,7 +151,7 @@ class TestTampering:
 
 
 class TestPrincipalBlock:
-    """The principal block (ADR-PLATFORM-009) is sealed into the cert."""
+    """The principal block is sealed into the cert."""
 
     def test_tampered_principal_id_fails_signature(self, issuer_pubkey_hex, evaluate_at):
         vec = _load("valid.json")

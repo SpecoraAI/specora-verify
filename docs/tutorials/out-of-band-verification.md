@@ -24,7 +24,7 @@ Out-of-band verification is the bootstrap: you keep running your provider stack 
 provider export  ─►  reader  ─►  canonical bundle  ─►  Ed25519 sign  ─►  signed bundle dir
                                                                                 │
                                                                                 ▼
-                                                                   specora-verify verify  ─►  PASS
+                                                                   specora-verify verify  ─►  WARN (exit 1)
 ```
 
 The shipped readers today are:
@@ -47,7 +47,7 @@ OpenAI Compliance Platform and LangSmith Fleet are on the B01 landing schedule a
 pip install "specora-verify[crypto]"
 ```
 
-The core verifier is stdlib-only, but signing needs `cryptography`. That is why the `run` subcommand requires the `crypto` extra and `verify` does not.
+The structural checks are stdlib-only, but Ed25519 signing and signature checks need `cryptography`. Both `run` (which signs) and `verify` (which checks the signature) need the `crypto` extra. Without it they stop with `NOT_VERIFIED` (`CRYPTO_MISSING`, exit 3) instead of reporting a result.
 
 ### 2. Export your provider's audit log
 
@@ -93,7 +93,7 @@ specora-verify verify \
     --public-key ./bundle-2026-q2/signing-key.pub
 ```
 
-`Status: PASS` (or `WARN` with a trust-list advisory) means the signature is cryptographically valid. `Status: FAIL` means the bundle has been tampered with, full stop — hand it to your security team.
+Run as written, this prints `Status: WARN` and exits `1`: the signature is valid, but no revocation list was given, so the key's trust status is unknown. Add `--revocation-list` with a list that names the key as active to get `Status: PASS` (exit 0). `Status: FAIL` (exit 2) means the bundle does not match its signature: it was changed after signing, or it was signed with another key. Hand it to your security team.
 
 ### 6. Send it to your auditor
 

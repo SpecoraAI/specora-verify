@@ -25,6 +25,7 @@ from specora_verify.contracts.registry import (
     ATTESTATION_MANIFEST_V1,
     PROOF_MANIFEST_V1,
 )
+from specora_verify.jsonload import loads_strict
 
 # Templates directory (embedded in package)
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -161,20 +162,23 @@ def _get_tier_artifacts(tier: str) -> list[str]:
     return artifacts
 
 
+# Placeholder hash in templates: schema-valid, and never a real SHA-256 output
+# anyone would publish. Replace it with your own value.
+PLACEHOLDER_HASH = "0" * 64
+
+
 def _create_proof_manifest_template(
     manifest_id: str,
     org_id: str,
     timestamp: str,
 ) -> dict[str, Any]:
-    """Create proof-manifest.json template."""
+    """Create proof-manifest.json template (Wire Spec v1.0 section 2.2)."""
     return {
-        "spec_id": "proof-manifest",
-        "schema_version": "1.0.0",
         "id": manifest_id,
         "org_id": org_id,
-        "root_type": "merkle_sha256",
-        "root_hash": "REPLACE_WITH_YOUR_MERKLE_ROOT_HASH",
-        "leaf_count": 0,
+        "root_type": "daily",
+        "root_hash": PLACEHOLDER_HASH,
+        "leaf_count": 1,
         "period_start": timestamp,
         "period_end": timestamp,
         "created_at": timestamp,
@@ -186,39 +190,66 @@ def _create_attestation_manifest_template(
     org_id: str,
     timestamp: str,
 ) -> dict[str, Any]:
-    """Create attestation-manifest.json template."""
+    """Create attestation-manifest.json template (Wire Spec v1.0 section 2.1)."""
     return {
-        "spec_id": "attestation-manifest",
-        "schema_version": "1.0.0",
         "id": manifest_id,
         "org_id": org_id,
-        "snapshot_type": "governance_attestation",
+        "snapshot_type": "window",
         "period_start": timestamp,
         "period_end": timestamp,
         "created_at": timestamp,
     }
 
 
-def _create_anchor_payload_template(timestamp: str) -> dict[str, Any]:
-    """Create anchor-payload.json template for Enterprise/Regulated tiers."""
+def _create_anchor_payload_template(proof_manifest: dict[str, Any], org_id: str) -> dict[str, Any]:
+    """Create anchor-payload.json template (Wire Spec v1.0 section 2.3).
+
+    Bound to the proof manifest template: manifest_hash is its hash and the
+    period, leaf count and root are copied from it.
+    """
+    from specora_verify.hash import compute_manifest_hash
+
     return {
-        "spec_id": "anchor-payload",
-        "schema_version": "1.0.0",
-        "manifest_hash": "REPLACE_WITH_MANIFEST_HASH",
-        "anchor_backend": "specora",
-        "submitted_at": timestamp,
+        "payload_schema_version": "1.0.0",
+        "org_id": org_id,
+        "period_start": proof_manifest["period_start"],
+        "period_end": proof_manifest["period_end"],
+        "first_seq": 0,
+        "last_seq": 0,
+        "leaf_count": proof_manifest["leaf_count"],
+        "manifest_spec_id": "proof-manifest",
+        "manifest_schema_version": "1.0.0",
+        "manifest_hash": compute_manifest_hash(proof_manifest),
+        "root_hash": proof_manifest["root_hash"],
+        "root_type": proof_manifest["root_type"],
+        "hash_algorithm": "sha256",
+        "hash_algorithm_version": "1",
+        "ledger_hash_algorithm": "sha256",
+        "ledger_hash_algorithm_version": "1",
     }
 
 
-def _create_anchor_receipt_template(timestamp: str) -> dict[str, Any]:
-    """Create anchor-receipt.json template for Enterprise/Regulated tiers."""
+def _create_anchor_receipt_template(
+    anchor_payload: dict[str, Any], org_id: str, timestamp: str
+) -> dict[str, Any]:
+    """Create anchor-receipt.json template (Wire Spec v1.0 section 2.4).
+
+    Bound to the anchor payload template: payload_hash is its hash.
+    """
+    from specora_verify.hash import compute_manifest_hash
+
     return {
-        "spec_id": "anchor-receipt",
         "schema_version": "1.0.0",
-        "payload_hash": "REPLACE_WITH_PAYLOAD_HASH",
-        "backend": "specora",
-        "backend_id": "REPLACE_WITH_BACKEND_REFERENCE",
-        "anchored_at": timestamp,
+        "spec_id": "anchor-receipt",
+        "org_id": org_id,
+        "receipt_id": "REPLACE_WITH_RECEIPT_ID",
+        "anchor_backend": "REPLACE_WITH_ANCHOR_BACKEND",
+        "transparency_log_index": 0,
+        "payload_hash": compute_manifest_hash(anchor_payload),
+        "receipt_signature": "REPLACE_WITH_RECEIPT_SIGNATURE",
+        "receipt_timestamp": timestamp,
+        "hash_algorithm": "sha256",
+        "hash_algorithm_version": "1",
     }
 
 
@@ -472,7 +503,7 @@ def generate_scaffold(
         policy_dst = output_dir / "policy" / "baseline-policy.json"
         if policy_src.exists():
             # Update tier in template
-            policy_content = json.loads(policy_src.read_text(encoding="utf-8"))
+            policy_content = loads_strict(policy_src.read_text(encoding="utf-8"))
             policy_content["tier"] = tier
 
             # Adjust policy for higher tiers
@@ -489,13 +520,13 @@ def generate_scaffold(
         if tier in ("enterprise", "regulated"):
             # Anchor payload
             anchor_payload_path = output_dir / "proofs" / "anchor-payload.json"
-            anchor_payload = _create_anchor_payload_template(timestamp)
+            anchor_payload = _create_anchor_payload_template(proof_manifest, org_id)
             anchor_payload_path.write_text(json.dumps(anchor_payload, indent=2), encoding="utf-8")
             result.files_created.append("proofs/anchor-payload.json")
 
             # Anchor receipt
             anchor_receipt_path = output_dir / "proofs" / "anchor-receipt.json"
-            anchor_receipt = _create_anchor_receipt_template(timestamp)
+            anchor_receipt = _create_anchor_receipt_template(anchor_payload, org_id, timestamp)
             anchor_receipt_path.write_text(json.dumps(anchor_receipt, indent=2), encoding="utf-8")
             result.files_created.append("proofs/anchor-receipt.json")
 

@@ -69,6 +69,7 @@ from typing import Any
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import ReaderIOError, ReaderSchemaError
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
 
 _SUPPORTED_VERSIONS: tuple[str, ...] = ("1.0",)
@@ -160,7 +161,7 @@ class AzureConfidentialLedgerReader:
             raise ReaderIOError(str(input_path), f"read failed: {exc}") from exc
 
         try:
-            parsed = json.loads(raw) if raw.strip() else {"entries": []}
+            parsed = loads_strict(raw) if raw.strip() else {"entries": []}
         except json.JSONDecodeError as exc:
             raise ReaderSchemaError(_PROVIDER, f"input is not valid JSON: {exc.msg}") from exc
 

@@ -483,9 +483,25 @@ def bundle_suite():
     now = datetime(2026, 5, 15, 12, 0, 0, tzinfo=UTC)
     cert = mint_cert(ISSUER, issued_at="2026-05-08T12:00:00Z", not_after="2026-06-07T12:00:00Z")
 
-    def bundle_valid(bundle, issuer_hex):
+    producer = Ed25519PrivateKey.generate()
+    producer_pub = base64.b64encode(
+        producer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).decode()
+
+    def sign_bundle(bundle):
+        digest = compute_manifest_hash(bundle)
+        return base64.b64encode(producer.sign(digest.encode("utf-8"))).decode()
+
+    def bundle_valid(bundle, issuer_hex, signature=None, signed=True):
         try:
-            return validate_bundle_v1_1(bundle, issuer_public_key_hex=issuer_hex, now=now).valid
+            sig = signature if signature is not None else (sign_bundle(bundle) if signed else None)
+            return validate_bundle_v1_1(
+                bundle,
+                issuer_public_key_hex=issuer_hex,
+                signature_b64=sig,
+                producer_public_key=producer_pub if sig is not None else None,
+                now=now,
+            ).valid
         except Exception:
             return False
 
@@ -528,16 +544,34 @@ def bundle_suite():
         bundle_valid({"records": {"oops": 1}}, iss_hex),
     )
 
-    # BUNDLE-05 empty records -> vacuously valid
-    empty_accepted = bundle_valid({"records": []}, iss_hex)
+    # BUNDLE-05 empty records: nothing to verify
     record(
         "BUNDLE-05",
         "bundle",
-        "empty records list (vacuous PASS)",
-        FLAG,
-        empty_accepted,
-        note="a bundle with zero records validates true. An evidence bundle "
-        "that lost all its records is indistinguishable from a clean one.",
+        "empty records list",
+        MUST_FAIL,
+        bundle_valid({"records": []}, iss_hex),
+    )
+
+    # BUNDLE-06 valid certificate, no outer signature
+    record(
+        "BUNDLE-06",
+        "bundle",
+        "valid identity, bundle not signed",
+        MUST_FAIL,
+        bundle_valid(b, iss_hex, signed=False),
+    )
+
+    # BUNDLE-07 certificate kept, record content changed after signing
+    sig = sign_bundle(b)
+    moved = copy.deepcopy(b)
+    moved["records"][0]["event"] = "changed after signing"
+    record(
+        "BUNDLE-07",
+        "bundle",
+        "record edited after signing, certificate unchanged",
+        MUST_FAIL,
+        bundle_valid(moved, iss_hex, signature=sig),
     )
 
 

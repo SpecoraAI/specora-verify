@@ -29,6 +29,7 @@ from typing import Any, cast
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import VerificationError
+from specora_verify.jsonload import loads_strict
 
 # Error codes
 ERR_SNAPSHOT_PARSE = "REGISTRY_SNAPSHOT_PARSE_ERROR"
@@ -136,6 +137,9 @@ class RegistrySnapshot:
     registry_hash: str
     registry_key_id: str
     registry_signature: str
+    # The object as read. registry_hash covers this, so fields the parser
+    # does not model are still covered by the hash and the signature.
+    source: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -457,6 +461,7 @@ def parse_registry_snapshot(data: dict[str, Any]) -> RegistrySnapshot:
         registry_hash=registry_hash,
         registry_key_id=registry_key_id,
         registry_signature=registry_signature,
+        source=data,
     )
 
 
@@ -501,7 +506,7 @@ def _parse_registry_witness(data: dict[str, Any], index: int) -> RegistryWitness
 
     # Validate trust_level
     trust_level = data["trust_level"]
-    if trust_level not in VALID_TRUST_LEVELS:
+    if not isinstance(trust_level, str) or trust_level not in VALID_TRUST_LEVELS:
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"witnesses[{index}].trust_level invalid: {trust_level}",
@@ -509,7 +514,7 @@ def _parse_registry_witness(data: dict[str, Any], index: int) -> RegistryWitness
 
     # Validate status
     status = data["status"]
-    if status not in VALID_WITNESS_STATUSES:
+    if not isinstance(status, str) or status not in VALID_WITNESS_STATUSES:
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"witnesses[{index}].status invalid: {status}",
@@ -608,7 +613,7 @@ def _parse_registry_key(data: dict[str, Any], witness_index: int, key_index: int
 
     # Validate status
     status = data["status"]
-    if status not in VALID_KEY_STATUSES:
+    if not isinstance(status, str) or status not in VALID_KEY_STATUSES:
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"{prefix}.status invalid: {status}",
@@ -658,7 +663,7 @@ def load_registry_snapshot(path: Path | str) -> RegistrySnapshot:
         raise VerificationError(ERR_SNAPSHOT_PARSE, f"File not found: {path}")
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = loads_strict(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise VerificationError(ERR_SNAPSHOT_PARSE, f"Invalid JSON: {e}") from e
 
@@ -707,7 +712,7 @@ def validate_registry_snapshot(
             return result
     else:
         parsed = snapshot
-        snapshot_dict = parsed.to_dict()
+        snapshot_dict = parsed.source if parsed.source is not None else parsed.to_dict()
 
     result.registry_version = parsed.registry_version
     result.registry_hash = parsed.registry_hash
@@ -730,29 +735,45 @@ def validate_registry_snapshot(
         if not public_key:
             warnings.append("No public key provided - signature verification skipped")
         else:
+            from specora_verify.signature import require_crypto, verify_signature
+
+            # A missing crypto backend raises; it never yields a passing result.
+            require_crypto()
             try:
-                from specora_verify.signature import is_crypto_available, verify_signature
+                # Verify signature over the registry_hash hex string
+                sig_result = verify_signature(
+                    manifest_hash=parsed.registry_hash,
+                    signature_b64=parsed.registry_signature,
+                    public_key=public_key,
+                    key_format=key_format,
+                )
 
-                if not is_crypto_available():
-                    warnings.append(
-                        "cryptography package not available - signature verification skipped"
-                    )
-                else:
-                    # Verify signature over the registry_hash hex string
-                    sig_result = verify_signature(
-                        manifest_hash=parsed.registry_hash,
-                        signature_b64=parsed.registry_signature,
-                        public_key=public_key,
-                        key_format=key_format,
+                if sig_result.valid:
+                    result.signature_valid = True
+                    # registry_key_id is signed, so it must name the key that
+                    # verified the signature.
+                    from cryptography.hazmat.primitives.serialization import (
+                        Encoding,
+                        PublicFormat,
                     )
 
-                    if sig_result.valid:
-                        result.signature_valid = True
-                    else:
+                    from specora_verify.signature import load_public_key
+
+                    raw_key = load_public_key(public_key, key_format).public_bytes(
+                        Encoding.Raw, PublicFormat.Raw
+                    )
+                    supplied_id = derive_registry_key_id(raw_key)
+                    if supplied_id != parsed.registry_key_id:
+                        result.signature_valid = False
                         errors.append(
-                            f"Signature verification failed (INV-REG-001): "
-                            f"{'; '.join(sig_result.errors)}"
+                            f"registry_key_id {parsed.registry_key_id} names a different key "
+                            f"than the one supplied ({supplied_id}) (INV-REG-001)"
                         )
+                else:
+                    errors.append(
+                        f"Signature verification failed (INV-REG-001): "
+                        f"{'; '.join(sig_result.errors)}"
+                    )
             except Exception as e:
                 errors.append(f"Signature verification error: {e}")
     else:
@@ -815,6 +836,27 @@ def enforce_revocation_monotonicity(
                     f"Key {key.public_key_id} was revoked, cannot become {key.status} (INV-REG-003)"
                 )
 
+    return violations
+
+
+def _revocation_history_violations(
+    revoked_witnesses: set[str],
+    revoked_keys: set[str],
+    current: RegistrySnapshot,
+) -> list[str]:
+    """INV-REG-003 against every witness and key revoked in any earlier snapshot."""
+    violations: list[str] = []
+    for witness in current.witnesses:
+        if witness.witness_org_id in revoked_witnesses and witness.status != "revoked":
+            violations.append(
+                f"Witness {witness.witness_org_id} was revoked, "
+                f"cannot become {witness.status} (INV-REG-003)"
+            )
+        for key in witness.keys:
+            if key.public_key_id in revoked_keys and key.status != "revoked":
+                violations.append(
+                    f"Key {key.public_key_id} was revoked, cannot become {key.status} (INV-REG-003)"
+                )
     return violations
 
 
@@ -881,7 +923,13 @@ def verify_registry_chain(
 
     # Validate each snapshot and check chain links
     prev_snapshot: RegistrySnapshot | None = None
+    revoked_witnesses: set[str] = set()
+    revoked_keys: set[str] = set()
     chain_valid = True
+
+    if not skip_signature and not public_key:
+        # Signatures cannot be checked without a key; never report a bare PASS.
+        warnings.append("No public key provided - snapshot signatures were not checked")
 
     for snapshot in parsed_snapshots:
         # Validate snapshot
@@ -922,13 +970,21 @@ def verify_registry_chain(
                 )
                 chain_valid = False
 
-            # Check revocation monotonicity (INV-REG-003)
-            violations = enforce_revocation_monotonicity(prev_snapshot, snapshot)
+            # Check revocation monotonicity (INV-REG-003) against every
+            # earlier snapshot, not only the previous one: a witness revoked
+            # in v3, left out of v4 and listed as active in v5 is a violation.
+            violations = _revocation_history_violations(revoked_witnesses, revoked_keys, snapshot)
             if violations:
                 revocation_violations.extend(violations)
                 errors.extend(violations)
                 chain_valid = False
 
+        for witness in snapshot.witnesses:
+            if witness.status == "revoked":
+                revoked_witnesses.add(witness.witness_org_id)
+            for key in witness.keys:
+                if key.status == "revoked":
+                    revoked_keys.add(key.public_key_id)
         prev_snapshot = snapshot
 
     # Determine status

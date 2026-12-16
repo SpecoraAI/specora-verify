@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -461,3 +462,41 @@ class TestDataClasses:
 
         result_fail = ChainVerificationResult(status=RegistryVerificationStatus.FAIL)
         assert not result_fail.valid
+
+
+# =============================================================================
+# A revoked witness or key stays revoked even if a snapshot leaves it out
+# =============================================================================
+
+
+def _next_snapshot(prev: dict, witnesses: list[dict], version: int) -> dict:
+    snap = json.loads(json.dumps(prev))
+    snap["registry_version"] = version
+    snap["generated_at"] = f"2026-0{version}-01T00:00:00Z"
+    snap["previous_registry_hash"] = prev["registry_hash"]
+    snap["witnesses"] = witnesses
+    snap["registry_hash"] = compute_registry_hash(snap)
+    snap["registry_signature"] = base64.b64encode(bytes(64)).decode()  # not checked below
+    return snap
+
+
+class TestRevocationAcrossOmission:
+    def _chain(self) -> list[dict]:
+        return [json.loads((CHAIN_DIR / f"snapshot-v000{n}.json").read_text()) for n in (1, 2, 3)]
+
+    def test_revoked_then_omitted_then_active_fails(self):
+        v1, v2, v3 = self._chain()
+        beta_active = next(w for w in v2["witnesses"] if w["witness_org_id"] == "witness-org-beta")
+        others = [w for w in v3["witnesses"] if w["witness_org_id"] != "witness-org-beta"]
+        v4 = _next_snapshot(v3, others, 4)
+        v5 = _next_snapshot(v4, [*others, beta_active], 5)
+        result = verify_registry_chain([v1, v2, v3, v4, v5], skip_signature=True)
+        assert not result.valid
+        assert any("witness-org-beta" in v for v in result.revocation_violations), result.errors
+
+    def test_revoked_then_omitted_stays_valid(self):
+        v1, v2, v3 = self._chain()
+        others = [w for w in v3["witnesses"] if w["witness_org_id"] != "witness-org-beta"]
+        v4 = _next_snapshot(v3, others, 4)
+        result = verify_registry_chain([v1, v2, v3, v4], skip_signature=True)
+        assert result.valid, result.errors

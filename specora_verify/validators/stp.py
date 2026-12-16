@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 from specora_verify.stp_contracts import (
     STP_ACTION_TYPES,
     STP_CAPABILITIES,
@@ -418,9 +419,23 @@ def validate_stp_message(
     errors: list[str] = []
     warnings: list[str] = []
 
-    # Detect message type
+    if not isinstance(payload, dict):
+        result.valid = False
+        result.schema_valid = False
+        result.errors = [f"STP message must be a JSON object, got {type(payload).__name__}"]
+        return result
+
+    # Detect message type. A message with no recognisable type has nothing to
+    # check against and never passes.
     detected_type = payload.get("message_type")
+    if not isinstance(detected_type, str):
+        detected_type = None
     result.message_type = detected_type
+
+    if detected_type is None:
+        errors.append(
+            "Missing required field: message_type (a string naming a known STP message type)"
+        )
 
     if message_type and detected_type != message_type:
         errors.append(f"Message type mismatch: expected '{message_type}', got '{detected_type}'")
@@ -454,6 +469,9 @@ def validate_stp_message(
     # Validate payload/result fields
     if detected_type in STP_MESSAGE_TYPES:
         payload_data = payload.get("payload", {})
+        if not isinstance(payload_data, dict):
+            errors.append(f"Field 'payload' must be an object, got {type(payload_data).__name__}")
+            payload_data = {}
         if detected_type in STP_PAYLOAD_REQUIRED_FIELDS:
             for field_name in STP_PAYLOAD_REQUIRED_FIELDS[detected_type]:
                 if field_name not in payload_data:
@@ -464,6 +482,9 @@ def validate_stp_message(
 
     elif detected_type in STP_RESPONSE_TYPES:
         result_data = payload.get("result", {})
+        if not isinstance(result_data, dict):
+            errors.append(f"Field 'result' must be an object, got {type(result_data).__name__}")
+            result_data = {}
         base_type = detected_type  # e.g., "agent.identity.response"
         if base_type in STP_RESULT_REQUIRED_FIELDS:
             for field_name in STP_RESULT_REQUIRED_FIELDS[base_type]:
@@ -475,13 +496,15 @@ def validate_stp_message(
         computed_seal = sha256_hex(canonical_json_bytes(payload))
         result.computed_seal = computed_seal
 
-        if expected_seal:
+        if expected_seal is not None:
             result.expected_seal = expected_seal
             result.seal_valid = computed_seal == expected_seal
             if not result.seal_valid:
                 errors.append(f"Seal mismatch: computed {computed_seal}, expected {expected_seal}")
         else:
-            result.seal_valid = True
+            # A seal computed and compared with nothing is not a seal check.
+            result.seal_valid = False
+            errors.append("Seal check requested without an expected seal; nothing was compared")
 
     result.schema_valid = len(errors) == 0
     result.valid = len(errors) == 0
@@ -506,6 +529,9 @@ def _validate_payload_values(
             )
 
         capabilities = payload.get("capabilities_requested", [])
+        if not isinstance(capabilities, list):
+            errors.append("Field 'capabilities_requested' must be an array")
+            capabilities = []
         for cap in capabilities:
             if cap not in STP_CAPABILITIES:
                 warnings.append(
@@ -557,7 +583,7 @@ def simulate_stp_decision(
     if policy_path:
         policy_path_str = str(policy_path)
         try:
-            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy = loads_strict(policy_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             return STPSimulateResult(
                 decision="block",
@@ -721,7 +747,7 @@ def _load_stp_vector_files(
     payload = None
     if json_file.exists():
         try:
-            payload = json.loads(json_file.read_text(encoding="utf-8"))
+            payload = loads_strict(json_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             errors.append(f"Failed to parse {json_file.name}: {e}")
     else:

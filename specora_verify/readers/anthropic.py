@@ -38,11 +38,13 @@ from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import (
+    CryptoUnavailableError,
     ReaderCryptoError,
     ReaderIOError,
     ReaderSchemaError,
 )
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
 
 _SUPPORTED_VERSIONS: tuple[str, ...] = ("1.0",)
@@ -72,6 +74,52 @@ class _RecordOutcome:
 
     mapped: dict[str, Any] | None
     warning: str | None
+
+
+def _ed25519_verify(public_key_bytes: bytes, message: bytes, signature: bytes) -> bool:
+    """Verify an Ed25519 signature with whichever backend is installed.
+
+    Raises CryptoUnavailableError when no backend is available. A small-order
+    or malformed public key never verifies.
+    """
+    from specora_verify.weak_keys import weak_ed25519_key_reason
+
+    if weak_ed25519_key_reason(public_key_bytes) is not None:
+        _require_any_backend()
+        return False
+    try:
+        from nacl.exceptions import BadSignatureError
+        from nacl.signing import VerifyKey
+    except ImportError:
+        pass
+    else:
+        try:
+            VerifyKey(public_key_bytes).verify(message, signature)
+            return True
+        except (BadSignatureError, ValueError):
+            return False
+
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise CryptoUnavailableError("Upstream signature verification") from exc
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key_bytes).verify(signature, message)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def _require_any_backend() -> None:
+    """Raise CryptoUnavailableError unless PyNaCl or cryptography is importable."""
+    import importlib.util
+
+    if (
+        importlib.util.find_spec("nacl") is None
+        and importlib.util.find_spec("cryptography") is None
+    ):
+        raise CryptoUnavailableError("Upstream signature verification")
 
 
 @reader(_PROVIDER)
@@ -200,7 +248,7 @@ class AnthropicReader:
         forced_schema_version: str | None,
     ) -> _RecordOutcome:
         try:
-            record = json.loads(line)
+            record = loads_strict(line)
         except json.JSONDecodeError as exc:
             if strict:
                 raise ReaderSchemaError(_PROVIDER, f"invalid JSON: {exc.msg}", line=lineno) from exc
@@ -394,20 +442,13 @@ class AnthropicReader:
     def _verify_upstream_signature(
         self, record: dict[str, Any], signature: dict[str, Any], public_key_bytes: bytes
     ) -> None:
-        """Best-effort upstream Ed25519 signature check.
+        """Upstream Ed25519 signature check, run when a public key is supplied.
 
-        If PyNaCl is not installed, we do not block — the reader still
-        preserves the signature verbatim in the mapped record, and the
-        Specora bundle wraps it in a second signature tier that the
-        verifier checks offline. We only raise ReaderCryptoError when we
-        have the capability AND the check fails.
+        Uses PyNaCl when installed, otherwise ``cryptography``. If neither is
+        installed the check cannot run, so it raises
+        :class:`~specora_verify.errors.CryptoUnavailableError` instead of
+        letting the record through as if it had been verified.
         """
-        try:
-            from nacl.exceptions import BadSignatureError
-            from nacl.signing import VerifyKey
-        except ImportError:
-            return
-
         sig_value = signature.get("value")
         if not isinstance(sig_value, str) or not sig_value:
             raise ReaderCryptoError(_PROVIDER, "upstream signature value is empty")
@@ -424,14 +465,12 @@ class AnthropicReader:
                 _PROVIDER, f"upstream signature is not valid base64: {exc}"
             ) from exc
 
-        try:
-            VerifyKey(public_key_bytes).verify(message, sig_bytes)
-        except BadSignatureError as exc:
+        if not _ed25519_verify(public_key_bytes, message, sig_bytes):
             raise ReaderCryptoError(
                 _PROVIDER,
                 f"upstream signature did not verify against the provided public key "
                 f"(record_id={record.get('record_id')!r})",
-            ) from exc
+            )
 
     @staticmethod
     def _load_public_key(path: Path) -> bytes:

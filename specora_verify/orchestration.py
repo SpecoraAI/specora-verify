@@ -50,6 +50,7 @@ from specora_verify.hash import compute_manifest_hash
 from specora_verify.readers import ReadResult, available_readers, get_reader
 
 __all__ = [
+    "EmptyInputError",
     "OrchestrationError",
     "RunResult",
     "run_pipeline",
@@ -64,6 +65,10 @@ class OrchestrationError(Exception):
     can tell reader failure (bad input) from orchestration failure (bad
     key material, unwritable output, etc.).
     """
+
+
+class EmptyInputError(OrchestrationError):
+    """The provider export contained zero records and empty output was not allowed."""
 
 
 @dataclass(frozen=True)
@@ -211,6 +216,7 @@ def run_pipeline(
     public_key_path: Path | None = None,
     schema_version: str | None = None,
     strict: bool = True,
+    allow_empty: bool = False,
 ) -> RunResult:
     """Run the full out-of-band verification pipeline.
 
@@ -226,7 +232,12 @@ def run_pipeline(
     caller (CLI, e2e test, tutorial) can immediately invoke
     ``specora-verify verify`` against them.
 
+    A zero-record export is refused (``EmptyInputError``) unless
+    ``allow_empty`` is true, so the pipeline never signs an empty bundle
+    by default.
+
     Raises:
+        EmptyInputError: the export had zero records and ``allow_empty`` is false.
         OrchestrationError: on orchestration-layer failure.
         ReaderError: on provider-reader failure (passed through).
     """
@@ -240,6 +251,12 @@ def run_pipeline(
         schema_version=schema_version,
         strict=strict,
     )
+
+    if result.record_count == 0 and not allow_empty:
+        raise EmptyInputError(
+            f"'{provider}' export contains zero records; nothing was signed or written. "
+            "Pass --allow-empty to sign an empty bundle anyway."
+        )
 
     payload = result.bundle_payload
     payload_sha256, signature_b64, public_key_b64 = _sign_payload(payload, signing_key)

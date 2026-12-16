@@ -1,6 +1,6 @@
 # Specora transparency log (AID-980, demo lane)
 
-**Status:** Investor-demo lane. Authorized via [`docs/strategy/freeze-exceptions/2026-05-08-aid-investor-demo-build.md`](https://github.com/SpecoraAI/specora-platform) in the platform repo. CSEA-SUPPRESS-2026-05-08-002. Archive 2026-06-05.
+**Status:** Demonstration. The format below is what this repository's library and tests implement; no production log is published yet.
 
 A public, append-only Merkle-tree-backed log of every issuance / rotation / revocation event for the AID-9xx investor-demo lane. The model is Sigstore Rekor; this is a stripped-down filesystem-only variant suitable for the demo window. Production (`transparency.specora.ai`) is post-K14 work.
 
@@ -95,7 +95,7 @@ If the recomputed root matches, the entry is provably included in the epoch's lo
 
 ## 4. Operational model (demo lane)
 
-The platform-side writer publishes events synchronously inside the AID-960 transaction so the log entry hits disk before the lifecycle event commits — same audit-before-action ordering as the issuance-events table. See [`platform repo`](https://github.com/SpecoraAI/specora-platform) `services/prspec-api/src/prspec_api/ai_agent_identity/transparency_log.py` for the writer.
+The issuer's log writer publishes each event in the same transaction that records the lifecycle event, so the log entry is written before the lifecycle event commits. The writer is not part of this repository.
 
 The demo deployment serves the log as static assets from `demo.specora.ai/transparency-log/`. Production (`transparency.specora.ai`) replaces the static-asset path with an HTTP-fronted append-only blob store and adds a Sigstore-style witness gossip protocol — both post-K14.
 

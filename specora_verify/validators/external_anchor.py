@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
+from specora_verify.errors import CryptoUnavailableError
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 
 # Error codes for external anchor verification
 ERR_ANCHOR_PARSE = "EXTERNAL_ANCHOR_PARSE_ERROR"
@@ -71,7 +73,10 @@ class ExternalAnchorVerificationResult:
     anchor_hash: str = ""
     previous_anchor_hash: str = ""
     hash_valid: bool = True
+    # False only when a signature check ran and failed; see signature_checked.
     signature_valid: bool = True
+    # True only when the anchor signature was actually verified.
+    signature_checked: bool = False
     schema_valid: bool = True
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -84,6 +89,7 @@ class ExternalAnchorVerificationResult:
             "previous_anchor_hash": self.previous_anchor_hash,
             "hash_valid": self.hash_valid,
             "signature_valid": self.signature_valid,
+            "signature_checked": self.signature_checked,
             "schema_valid": self.schema_valid,
             "errors": self.errors,
             "warnings": self.warnings,
@@ -104,11 +110,16 @@ class ExternalAnchorChainResult:
     errors: list[str] = field(default_factory=list)
     anchor_results: list[ExternalAnchorVerificationResult] = field(default_factory=list)
 
+    @property
+    def signatures_checked(self) -> int:
+        return sum(1 for r in self.anchor_results if r.signature_checked)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "valid": self.valid,
             "total_anchors": self.total_anchors,
             "verified_count": self.verified_count,
+            "signatures_checked": self.signatures_checked,
             "first_anchor_hash": self.first_anchor_hash,
             "last_anchor_hash": self.last_anchor_hash,
             "first_chain_index": self.first_chain_index,
@@ -217,22 +228,30 @@ def verify_external_anchor(
         )
 
     # Verify signature if requested and key provided
+    signature_checked = False
     if verify_signature and public_key_bytes is not None:
         try:
             from cryptography.exceptions import InvalidSignature
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        except ImportError as exc:
+            # Never skip: a missing backend means no verdict, not a pass.
+            raise CryptoUnavailableError("Anchor signature verification") from exc
+        try:
+            from specora_verify.weak_keys import weak_ed25519_key_reason
 
+            weak = weak_ed25519_key_reason(public_key_bytes)
+            if weak is not None:
+                raise ValueError(weak)
             public_key = Ed25519PublicKey.from_public_bytes(public_key_bytes)
             signature_bytes = base64.b64decode(anchor["anchor_signature"])
 
             try:
                 public_key.verify(signature_bytes, anchor["anchor_hash"].encode("utf-8"))
+                signature_checked = True
             except InvalidSignature:
                 signature_valid = False
                 errors.append("Anchor signature verification failed")
 
-        except ImportError:
-            warnings.append("Signature verification skipped: cryptography not installed")
         except Exception as e:
             signature_valid = False
             errors.append(f"Signature verification error: {e}")
@@ -247,6 +266,7 @@ def verify_external_anchor(
         previous_anchor_hash=anchor.get("previous_external_anchor_hash", ""),
         hash_valid=hash_valid,
         signature_valid=signature_valid if verify_signature else True,
+        signature_checked=signature_checked,
         schema_valid=schema_valid,
         errors=errors,
         warnings=warnings,
@@ -279,8 +299,9 @@ def verify_external_anchor_chain(
     anchor_results: list[ExternalAnchorVerificationResult] = []
 
     if not anchors:
+        # Zero anchors means nothing was verified; never a pass.
         return ExternalAnchorChainResult(
-            valid=True,
+            valid=False,
             total_anchors=0,
             verified_count=0,
             errors=["No anchors to verify"],
@@ -351,7 +372,7 @@ def verify_external_anchor_file(
     # Load anchor file
     try:
         content = path.read_text(encoding="utf-8")
-        anchor = json.loads(content)
+        anchor = loads_strict(content)
     except json.JSONDecodeError as e:
         return ExternalAnchorVerificationResult(
             valid=False,
@@ -377,8 +398,10 @@ def verify_external_anchor_file(
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
             public_key_bytes = public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
-        except ImportError:
-            pass  # cryptography not installed
+        except ImportError as exc:
+            raise CryptoUnavailableError("Anchor signature verification") from exc
+        except CryptoUnavailableError:
+            raise
         except Exception as e:
             return ExternalAnchorVerificationResult(
                 valid=False,
@@ -430,7 +453,7 @@ def verify_external_anchor_chain_dir(
     for anchor_file in anchor_files:
         try:
             content = anchor_file.read_text(encoding="utf-8")
-            anchor = json.loads(content)
+            anchor = loads_strict(content)
             anchors.append(anchor)
         except Exception as e:
             load_errors.append(f"Failed to load {anchor_file.name}: {e}")
@@ -454,8 +477,10 @@ def verify_external_anchor_chain_dir(
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
             public_key_bytes = public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
-        except ImportError:
-            pass  # cryptography not installed
+        except ImportError as exc:
+            raise CryptoUnavailableError("Anchor signature verification") from exc
+        except CryptoUnavailableError:
+            raise
         except Exception as e:
             return ExternalAnchorChainResult(
                 valid=False,

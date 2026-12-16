@@ -1,8 +1,7 @@
-# Quickstart — Produce and verify an evidence bundle in 5 minutes
+# Quickstart: produce and verify an evidence bundle in 5 minutes
 
 This quickstart walks the full producer-to-verifier loop for a real
-provider audit log, using the Anthropic Compliance API reader shipped
-in [EPIC-A03](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/category-switch-epic-suite.md#epic-a03--first-provider-audit-log-reader-anthropic-compliance-api----done-2026-04-15).
+provider audit log, using the Anthropic Compliance API reader.
 
 You will:
 
@@ -10,9 +9,11 @@ You will:
 2. Run the `specora-verify read anthropic` CLI to produce a canonical
    bundle payload.
 3. Verify the bundle is deterministic (byte-identical across runs).
-4. Confirm the canonical round-trip — canonicalizing the bundle again
+4. Confirm the canonical round-trip: canonicalizing the bundle again
    produces the same bytes.
-5. Understand what just happened in terms of the wire spec.
+5. Validate the bundle against its published schema.
+6. Sign the bundle and verify the signature.
+7. Understand what just happened in terms of the wire spec.
 
 **Time:** ≤5 minutes if you already have Python 3.11+ installed.
 **No network calls. No API keys. No accounts.**
@@ -75,10 +76,15 @@ specora-verify read anthropic \
   --out    /tmp/bundle.json
 ```
 
-The output `/tmp/bundle.json` is a **canonical JSON payload** — sorted
-keys, compact separators, ASCII-escaped, no trailing newline. See
+The output `/tmp/bundle.json` is a **canonical JSON payload**: sorted
+keys, compact separators, ASCII-escaped. The file ends with a single
+newline after the canonical bytes; the newline is not part of the
+canonical form. See
 [wire-spec-v1.0.md §3](wire-spec-v1.0.md#3-canonicalization) for the
 exact rule.
+
+The payload is not signed and is not a ZIP, so `specora-verify bundle
+verify` does not apply to it. Step 7 signs and verifies it.
 
 This is the payload that a Signed Artifact Envelope
 ([§2.8](wire-spec-v1.0.md#28-signed-artifact-envelope)) would wrap.
@@ -105,7 +111,7 @@ cmp -s /tmp/bundle-run-1.json /tmp/bundle-run-2.json && echo "DETERMINISTIC ✓"
 If the `cmp -s` check fails, your Python environment has introduced
 non-determinism somewhere (most likely a non-frozen dict ordering in
 an older Python, or locale-dependent float formatting). File an
-issue — this is a showstopper, not a warning.
+issue. This is a showstopper, not a warning.
 
 ## 5. Canonical round-trip
 
@@ -115,38 +121,82 @@ bytes:
 ```sh
 python3 - <<'PY'
 import json
-from specora_verify.canonical import canonicalize
-payload = json.loads(open("/tmp/bundle-run-1.json").read())
-roundtripped = canonicalize(payload)
+from specora_verify.canonical import canonical_json_bytes
 with open("/tmp/bundle-run-1.json", "rb") as f:
-    assert f.read() == roundtripped, "ROUND-TRIP FAILED"
-print("ROUND-TRIP PASS ✓")
+    on_disk = f.read()
+assert on_disk.endswith(b"\n") and not on_disk.endswith(b"\n\n")
+roundtripped = canonical_json_bytes(json.loads(on_disk))
+assert on_disk[:-1] == roundtripped, "ROUND-TRIP FAILED"
+print("ROUND-TRIP PASS")
 PY
 ```
 
 A failing round-trip means the reader produced a payload that is not
-a fixed point of the canonicalizer — that is a reader bug, not a
+a fixed point of the canonicalizer. That is a reader bug, not a
 spec bug.
 
-## 6. Verify against the wire-spec schema
+## 6. Validate against the published schema
+
+This step needs `jsonschema` (`pip install jsonschema`, or the `dev` extra).
 
 ```sh
 python3 - <<'PY'
-import json, jsonschema
-schema = json.loads(open("docs/schemas/governance-attestation-v1.0.json").read())
-# Replace with the schema matching your bundle's spec_id; for readers
-# that emit custom bundle.records shapes, see the reader doc.
-print("Schema loaded:", schema["title"])
+import json
+import jsonschema
+payload = json.loads(open("/tmp/bundle.json").read())
+# `read` records whether upstream signatures were checked in
+# metadata.upstream_signatures. The v1.x schema does not list that field yet,
+# so it is removed before validation.
+payload["metadata"].pop("upstream_signatures", None)
+schema = json.loads(open("docs/schemas/canonical-bundle-v1.1.json").read())
+jsonschema.validate(payload, schema)
+print("SCHEMA PASS")
 PY
 ```
 
 Each canonical payload type in the wire spec has a schema under
 [`docs/schemas/`](schemas/). The shipped test
 [`tests/test_wire_spec_schemas.py`](../tests/test_wire_spec_schemas.py)
-is the executable form of this step — it loads every schema and
-validates every golden vector in `vectors/` in CI on every commit.
+loads every schema and validates every golden vector against it.
 
-## 7. What just happened — wire-spec framing
+## 7. Sign and verify
+
+`specora-verify run` reads the export, signs the canonical bundle with an
+Ed25519 private key you hold, and writes a bundle directory. `verify` then
+checks the signature.
+
+```sh
+python3 - <<'PY'
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+key = Ed25519PrivateKey.generate()
+pem = key.private_bytes(
+    serialization.Encoding.PEM,
+    serialization.PrivateFormat.PKCS8,
+    serialization.NoEncryption(),
+)
+open("/tmp/quickstart-key.pem", "wb").write(pem)
+PY
+
+specora-verify run --provider anthropic \
+  --input tests/fixtures/anthropic/minimal-valid.jsonl \
+  --key-id spk-e1c8139bffc31826 \
+  --private-key /tmp/quickstart-key.pem \
+  --out /tmp/quickstart-bundle
+
+specora-verify verify \
+  --artifact  /tmp/quickstart-bundle/payload.json \
+  --signature /tmp/quickstart-bundle/payload.sig \
+  --public-key /tmp/quickstart-bundle/signing-key.pub
+```
+
+`verify` prints `Status: WARN` and exits `1` because no revocation list was
+given. The key it checked is the one `run` wrote from your own private key, so
+the result shows that the bundle has not changed since you signed it. It says
+nothing about who produced the export; the output states that the key was
+supplied by the caller and not checked against a pinned trust anchor.
+
+## 8. What just happened: wire-spec framing
 
 | Step | Wire-spec reference |
 |---|---|
@@ -154,21 +204,20 @@ validates every golden vector in `vectors/` in CI on every commit.
 | Bit-identical across runs | [§3.1 Normative rule](wire-spec-v1.0.md#31-normative-rule) + [§8.2 Verifier conformance](wire-spec-v1.0.md#82-verifier-conformance) |
 | Round-trip fixed point | [§3.2 Field-level rules](wire-spec-v1.0.md#32-field-level-rules) |
 | Schema validation | [§2 Data model](wire-spec-v1.0.md#2-data-model) + [`docs/schemas/`](schemas/) |
-| Signing (not shown here) | [§4 Signing](wire-spec-v1.0.md#4-signing) — use the `--sign` flag with a real Ed25519 private key. |
+| Signing and verification | [§4 Signing](wire-spec-v1.0.md#4-signing): `specora-verify run --private-key`, then `specora-verify verify`. |
 
-## 8. Running the shipped end-to-end example
+## 9. Running the shipped end-to-end example
 
-There is a one-command runnable version of this quickstart at
+There is a one-command runnable version of steps 3 to 5 at
 [`examples/anthropic-quickstart.sh`](../examples/anthropic-quickstart.sh):
 
 ```sh
 ./examples/anthropic-quickstart.sh
 ```
 
-It runs steps 3–5 in sequence and prints `PASS` on success. This is
-the same example that [EPIC-A03 §Deliverables](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/category-switch-epic-suite.md#epic-a03--first-provider-audit-log-reader-anthropic-compliance-api----done-2026-04-15) ships.
+It prints `PASS` on success.
 
-## 9. Next steps
+## 10. Next steps
 
 - Read [wire-spec-v1.0.md](wire-spec-v1.0.md) end-to-end (~20 min).
 - Read [readers/anthropic.md](readers/anthropic.md) for the full

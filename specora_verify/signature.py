@@ -21,7 +21,7 @@ import base64
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from specora_verify.errors import VerificationError
+from specora_verify.errors import CryptoUnavailableError, VerificationError
 
 # Error codes for signature verification
 ERR_CRYPTO_MISSING = "CRYPTO_MISSING"
@@ -53,11 +53,7 @@ def is_crypto_available() -> bool:
 def require_crypto() -> None:
     """Raise error if cryptography is not available."""
     if not _CRYPTO_AVAILABLE:
-        raise VerificationError(
-            ERR_CRYPTO_MISSING,
-            "Signature verification requires the 'cryptography' package. "
-            "Install with: pip install specora-verify[crypto]",
-        )
+        raise CryptoUnavailableError()
 
 
 @dataclass
@@ -137,9 +133,6 @@ def load_public_key(
     """
     require_crypto()
 
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    from cryptography.hazmat.primitives.serialization import load_pem_public_key
-
     # Normalize to bytes if string
     if isinstance(key_data, str):
         key_bytes = key_data.encode("utf-8")
@@ -157,43 +150,62 @@ def load_public_key(
             key_format = "base64"
 
     try:
-        if key_format == "pem":
-            loaded_key = load_pem_public_key(key_bytes)
-            if not isinstance(loaded_key, Ed25519PublicKey):
-                raise VerificationError(
-                    ERR_KEY_LOAD,
-                    f"Expected Ed25519 public key, got {type(loaded_key).__name__}",
-                )
-            return loaded_key
-
-        elif key_format == "base64":
-            try:
-                raw_bytes = base64.b64decode(key_bytes)
-            except Exception as e:
-                raise VerificationError(ERR_KEY_LOAD, f"Invalid base64 encoding: {e}") from e
-
-            if len(raw_bytes) != 32:
-                raise VerificationError(
-                    ERR_KEY_LOAD,
-                    f"Ed25519 public key must be 32 bytes, got {len(raw_bytes)}",
-                )
-            return Ed25519PublicKey.from_public_bytes(raw_bytes)
-
-        elif key_format == "raw":
-            if len(key_bytes) != 32:
-                raise VerificationError(
-                    ERR_KEY_LOAD,
-                    f"Ed25519 public key must be 32 bytes, got {len(key_bytes)}",
-                )
-            return Ed25519PublicKey.from_public_bytes(key_bytes)
-
-        else:
-            raise VerificationError(ERR_KEY_LOAD, f"Unknown key format: {key_format}")
-
+        return _refuse_weak_key(_load_public_key(key_bytes, key_format))
     except VerificationError:
         raise
     except Exception as e:
         raise VerificationError(ERR_KEY_LOAD, f"Failed to load public key: {e}") from e
+
+
+def _refuse_weak_key(key: Ed25519PublicKey) -> Ed25519PublicKey:
+    """Refuse a small-order or malformed key before it verifies anything."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from specora_verify.weak_keys import weak_ed25519_key_reason
+
+    reason = weak_ed25519_key_reason(key.public_bytes(Encoding.Raw, PublicFormat.Raw))
+    if reason is not None:
+        raise VerificationError(ERR_KEY_LOAD, reason)
+    return key
+
+
+def _load_public_key(key_bytes: bytes, key_format: str) -> Ed25519PublicKey:
+    """Decode a public key in the given format; no strength check."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    if key_format == "pem":
+        loaded_key = load_pem_public_key(key_bytes)
+        if not isinstance(loaded_key, Ed25519PublicKey):
+            raise VerificationError(
+                ERR_KEY_LOAD,
+                f"Expected Ed25519 public key, got {type(loaded_key).__name__}",
+            )
+        return loaded_key
+
+    elif key_format == "base64":
+        try:
+            raw_bytes = base64.b64decode(key_bytes)
+        except Exception as e:
+            raise VerificationError(ERR_KEY_LOAD, f"Invalid base64 encoding: {e}") from e
+
+        if len(raw_bytes) != 32:
+            raise VerificationError(
+                ERR_KEY_LOAD,
+                f"Ed25519 public key must be 32 bytes, got {len(raw_bytes)}",
+            )
+        return Ed25519PublicKey.from_public_bytes(raw_bytes)
+
+    elif key_format == "raw":
+        if len(key_bytes) != 32:
+            raise VerificationError(
+                ERR_KEY_LOAD,
+                f"Ed25519 public key must be 32 bytes, got {len(key_bytes)}",
+            )
+        return Ed25519PublicKey.from_public_bytes(key_bytes)
+
+    else:
+        raise VerificationError(ERR_KEY_LOAD, f"Unknown key format: {key_format}")
 
 
 def get_key_info(key_data: str | bytes, key_format: str = "auto") -> KeyInfo:
@@ -295,7 +307,7 @@ def verify_signature(
         if isinstance(public_key, (str, bytes)):
             pub_key = load_public_key(public_key, key_format)
         else:
-            pub_key = public_key
+            pub_key = _refuse_weak_key(public_key)
 
         # Compute fingerprint
         raw_bytes = pub_key.public_bytes(Encoding.Raw, PublicFormat.Raw)

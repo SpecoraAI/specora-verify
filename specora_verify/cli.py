@@ -50,10 +50,15 @@ Global Options:
     --require-trusted-key       Fail if key is not explicitly active in revocation list
 
 Exit codes:
-    0 - PASS (verification succeeded)
-    1 - WARN (retired key, unknown key trust, some sources unreachable)
-    2 - FAIL (verification failed, revoked key, hash mismatch)
-    3 - ERROR (operational error: file not found, parse error, quorum failure)
+    0 - PASS (every check ran and passed, over at least one item)
+    1 - WARN (a check did not run, e.g. no key supplied or bundle not
+        authenticated; retired key, unknown key trust, some sources unreachable)
+    2 - FAIL (verification failed, revoked key, hash mismatch, or zero items)
+    3 - ERROR (no verdict: bad arguments, file not found, parse error,
+        cryptography missing, quorum failure, internal error)
+
+Verdicts (see specora_verify.verdict): VERIFIED, VERIFIED_LIMITED, FAILED,
+NO_EVIDENCE, NOT_VERIFIED, ERROR.
 
 CI Mode:
     With --ci, WARN (1) is mapped to FAIL (2) for pipeline compatibility.
@@ -63,6 +68,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
@@ -78,6 +84,7 @@ from specora_verify.errors import (
     map_exit_code_for_ci,
 )
 from specora_verify.hash import compute_manifest_hash
+from specora_verify.jsonload import DuplicateKeyError, loads_strict
 from specora_verify.output import (
     format_anchor_result,
     format_anchor_vectors_result,
@@ -132,9 +139,40 @@ from specora_verify.validators.stp_certification import (
 from specora_verify.validators.vectors import verify_vectors
 
 
+class _Parser(argparse.ArgumentParser):
+    """ArgumentParser whose usage errors exit 3 (ERROR), not 2 (FAIL).
+
+    Exit 2 means a verification ran and failed. A malformed command line
+    is not a verification result, so it must not share that code.
+    """
+
+    # Set by main() when the command line asks for JSON output, so a usage
+    # error is still reported as one JSON document on stdout.
+    json_requested = False
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        if _Parser.json_requested:
+            from specora_verify.verdict import ERROR
+
+            print(
+                json.dumps(
+                    {
+                        "valid": False,
+                        "verdict": ERROR,
+                        "limitations": [],
+                        "exit_code": EXIT_ERROR,
+                        "error": {"status": "error", "code": "USAGE_ERROR", "message": message},
+                    },
+                    indent=2,
+                )
+            )
+        self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with all subcommands."""
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="specora-verify",
         description=(
             "Specora Public Manifest Verifier CLI - Verify proof manifests and bundles offline"
@@ -347,12 +385,49 @@ def build_parser() -> argparse.ArgumentParser:
 
     bundle_verify = bundle_sub.add_parser(
         "verify",
-        help="Verify proof bundle ZIP integrity",
+        help=(
+            "Check proof bundle ZIP integrity (hashes, listed and unlisted files). "
+            "No signature is verified, so the result is never authenticated."
+        ),
     )
     bundle_verify.add_argument(
         "file",
         type=Path,
         help="Bundle ZIP file",
+    )
+    bundle_verify.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help=(
+            "Exit 0 for a bundle that passes every integrity check even though no "
+            "signature was verified. The verdict still reports it as NOT authenticated."
+        ),
+    )
+    bundle_verify.add_argument(
+        "--max-uncompressed-bytes",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Refuse an archive larger than N bytes, or whose entries declare more than "
+            "N bytes in total uncompressed (default 1073741824, which is 1 GiB)."
+        ),
+    )
+    bundle_verify.add_argument(
+        "--extract-to",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "When every integrity check passes, create DIR and write into it exactly "
+            "the file bytes that were checked (regular files and folders only, modes "
+            "0644 and 0755). DIR must not exist. Nothing is written if a check fails."
+        ),
+    )
+    bundle_verify.add_argument(
+        "--extract-into-empty-dir",
+        action="store_true",
+        help="Allow --extract-to to name an existing folder, if it is empty.",
     )
 
     # anchor command
@@ -503,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     # certify check
     certify_check = certify_sub.add_parser(
         "check",
-        help="Check certification bundle against tier requirements",
+        help=("Check a certification bundle's artifacts for a tier (requirements are not tested)"),
     )
     certify_check.add_argument(
         "--tier",
@@ -517,11 +592,25 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Path to certification bundle directory",
     )
+    certify_check.add_argument(
+        "--allow-unverified-requirements",
+        action="store_true",
+        help=(
+            "Exit 0 when every artifact check passes. Requirements are still "
+            "reported as present but not verified, never as met."
+        ),
+    )
 
     # certify attest
     certify_attest = certify_sub.add_parser(
         "attest",
-        help="Generate certification attestation for a bundle",
+        help="Write a draft certification attestation for a bundle",
+        description=(
+            "Write a draft certification attestation for a bundle. This tool does "
+            "not test requirements, so the draft lists every requirement as missing "
+            "and has no verified_by.node_verifier_commit; certify verify reports it "
+            "FAILED until the issuer completes and signs it."
+        ),
     )
     certify_attest.add_argument(
         "--tier",
@@ -608,6 +697,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--expected",
         help="Expected SHA-256 hash to verify against",
     )
+    certify_verify.add_argument(
+        "--bundle",
+        type=Path,
+        help=(
+            "Certification bundle directory. Each evidence hash in the attestation "
+            "is recomputed from the bundle's files and compared. Without it the "
+            "verdict is VERIFIED_LIMITED: only the attestation's own fields are checked."
+        ),
+    )
+    certify_verify.add_argument(
+        "--signature",
+        type=Path,
+        help=(
+            "Detached base64 Ed25519 signature over the attestation's canonical "
+            "SHA-256 hash (the signed artifact layout of wire spec section 2.8). "
+            "Requires --public-key. Without a checked signature the verdict is at "
+            "most VERIFIED_LIMITED: nothing shows who issued the attestation."
+        ),
+    )
+    certify_verify.add_argument(
+        "--public-key",
+        type=Path,
+        help="Ed25519 public key (PEM, raw or base64) of the attestation's issuer.",
+    )
 
     # verify-external-anchor command
     verify_external_anchor_parser = subparsers.add_parser(
@@ -692,7 +805,20 @@ def build_parser() -> argparse.ArgumentParser:
     mirror_verify_latest.add_argument(
         "--public-key",
         type=Path,
-        help="Path to public key for signature verification",
+        help=(
+            "Ed25519 public key (PEM or base64). Each published anchor's hash and "
+            "signature are verified with it. Without it the result is "
+            "VERIFIED_LIMITED: sources are compared but nothing is authenticated."
+        ),
+    )
+    mirror_verify_latest.add_argument(
+        "--skip-signatures",
+        action="store_true",
+        help=(
+            "Accept that no anchor signature is checked. The verdict still says "
+            "VERIFIED_LIMITED, but a passing comparison exits 0. Cannot be "
+            "combined with --public-key."
+        ),
     )
     mirror_verify_latest.add_argument(
         "--emit-receipt",
@@ -750,7 +876,20 @@ def build_parser() -> argparse.ArgumentParser:
     mirror_verify_anchors.add_argument(
         "--public-key",
         type=Path,
-        help="Path to public key for signature verification",
+        help=(
+            "Ed25519 public key (PEM or base64). Each published anchor's hash and "
+            "signature are verified with it. Without it the result is "
+            "VERIFIED_LIMITED: sources are compared but nothing is authenticated."
+        ),
+    )
+    mirror_verify_anchors.add_argument(
+        "--skip-signatures",
+        action="store_true",
+        help=(
+            "Accept that no anchor signature is checked. The verdict still says "
+            "VERIFIED_LIMITED, but a passing comparison exits 0. Cannot be "
+            "combined with --public-key."
+        ),
     )
     mirror_verify_anchors.add_argument(
         "--emit-receipt",
@@ -1016,11 +1155,11 @@ def build_parser() -> argparse.ArgumentParser:
     stp_verify.add_argument(
         "--check-seal",
         action="store_true",
-        help="Verify seal integrity",
+        help="Verify seal integrity against --expected-seal (required with this flag)",
     )
     stp_verify.add_argument(
         "--expected-seal",
-        help="Expected seal hash to verify against",
+        help="Expected seal hash to verify against (implies --check-seal)",
     )
 
     # stp simulate <file>
@@ -1085,7 +1224,10 @@ def build_parser() -> argparse.ArgumentParser:
     stp_vectors_verify.add_argument(
         "--vectors-dir",
         type=Path,
-        help="Path to STP vectors directory (default: bundled)",
+        help=(
+            "Path to a directory of STP vectors. This release ships none, so "
+            "without this option the command reports that nothing was verified."
+        ),
     )
 
     # stp hash <file>
@@ -1147,7 +1289,9 @@ def build_parser() -> argparse.ArgumentParser:
     # stp certify check
     stp_certify_check = stp_certify_sub.add_parser(
         "check",
-        help="Check STP certification bundle against tier requirements",
+        help=(
+            "Check an STP certification bundle's artifacts for a tier (requirements are not tested)"
+        ),
     )
     stp_certify_check.add_argument(
         "--tier",
@@ -1160,6 +1304,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Path to certification bundle directory",
+    )
+    stp_certify_check.add_argument(
+        "--allow-unverified-requirements",
+        action="store_true",
+        help=(
+            "Exit 0 when every artifact check passes. Requirements are still "
+            "reported as present but not verified, never as met."
+        ),
     )
 
     # stp certify attest
@@ -1290,9 +1442,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "Accepted for interface compatibility with other readers. Azure "
-            "Confidential Ledger receipts are consortium-signed (ECDSA P-384), "
-            "not ed25519; the full inclusion proof is preserved in the bundle."
+            "Refused (exit 3): Azure Confidential Ledger receipts are "
+            "consortium-signed (ECDSA P-384), not ed25519, so there is no key to "
+            "check. The full inclusion proof is preserved in the bundle."
         ),
     )
     read_azure_cl.add_argument(
@@ -1332,9 +1484,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "Accepted for interface compatibility with other readers. CloudTrail "
-            "has no per-event signatures; integrity is anchored at the log file "
-            "validation level (aws cloudtrail validate-logs)."
+            "Refused (exit 3): CloudTrail has no per-event signatures; integrity "
+            "is anchored at the log file validation level (aws cloudtrail "
+            "validate-logs)."
         ),
     )
     read_cloudtrail.add_argument(
@@ -1383,10 +1535,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "Accepted for interface compatibility with other readers. OpenAI "
-            "Compliance Platform does not emit per-event signatures; integrity "
-            "is anchored at the TLS transport layer and by the enterprise "
-            "admin console's tamper-evident audit log."
+            "Refused (exit 3): OpenAI Compliance Platform does not emit "
+            "per-event signatures; integrity is anchored at the TLS transport "
+            "layer and by the enterprise admin console's tamper-evident audit log."
         ),
     )
     read_openai.add_argument(
@@ -1432,9 +1583,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "Accepted for interface compatibility with other readers. LangSmith "
-            "Fleet does not emit per-trace signatures; integrity is anchored at "
-            "the TLS transport layer and by the Fleet tenant's audit log."
+            "Refused (exit 3): LangSmith Fleet does not emit per-trace "
+            "signatures; integrity is anchored at the TLS transport layer and by "
+            "the Fleet tenant's audit log."
         ),
     )
     read_langsmith.add_argument(
@@ -1453,6 +1604,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
+
+    # Every reader refuses a zero-record export unless the caller opts in.
+    for reader_parser in read_sub.choices.values():
+        reader_parser.add_argument(
+            "--allow-empty",
+            action="store_true",
+            help=(
+                "Emit a bundle even when the export contains zero records "
+                "(default: refuse with NO_EVIDENCE, exit 2)"
+            ),
+        )
 
     # run command (EPIC-B03: end-to-end out-of-band flow)
     # Note: `_dispatch_read` stays read-only. `run` is deliberately a
@@ -1505,7 +1667,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--public-key",
         type=Path,
         default=None,
-        help="Optional upstream provider public key (forwarded to the reader)",
+        help=(
+            "Optional upstream provider public key, used to verify per-record "
+            "signatures. Only the anthropic provider uses it; for every other "
+            "provider it is refused (exit 3)."
+        ),
     )
     run_parser.add_argument(
         "--schema-version",
@@ -1516,6 +1682,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--non-strict",
         action="store_true",
         help="Drop malformed records with warnings instead of failing the read",
+    )
+    run_parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help=(
+            "Sign and write a bundle even when the export contains zero records "
+            "(default: refuse with NO_EVIDENCE, exit 2)"
+        ),
     )
 
     # agent-identity command — verify a Specora agent-identity certificate
@@ -1557,32 +1731,434 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # Commands that verify with a caller-supplied key accept a fingerprint pin.
+    for key_parser in (
+        verify_parser,
+        verify_log_parser,
+        emit_receipt_parser,
+        verify_external_anchor_parser,
+        verify_external_chain_parser,
+        registry_verify,
+        registry_verify_chain,
+        mirror_verify_latest,
+        mirror_verify_anchors,
+        read_anthropic,
+        read_azure_cl,
+        read_cloudtrail,
+        read_openai,
+        read_langsmith,
+        run_parser,
+    ):
+        _add_expect_fingerprint(key_parser, "--public-key")
+    _add_expect_fingerprint(aid_verify, "--issuer-key-hex, --issuer-key-file or --issuer-url")
+    _add_expect_fingerprint(certify_verify, "--public-key")
+
     return parser
 
 
-def _check_skip_signature_in_ci(args: argparse.Namespace) -> int | None:
-    """Check if skip_signature is used in CI mode and return error if so.
+def _check_skip_signature_in_ci(
+    args: argparse.Namespace, flag_name: str = "--dangerously-skip-signature"
+) -> int | None:
+    """Refuse any signature-skipping flag in CI mode.
+
+    Covers --dangerously-skip-signature (registry, witness), --skip-signature
+    (verify-external-anchor, which passes ``flag_name``) and --skip-signatures
+    (verify-log, verify-external-anchor-chain, mirror).
 
     Returns:
-        EXIT_ERROR if skip_signature is used in CI mode, None otherwise.
+        EXIT_ERROR if a skip flag is used in CI mode, None otherwise.
     """
-    if getattr(args, "ci", False) and getattr(args, "skip_signature", False):
+    if not getattr(args, "ci", False):
+        return None
+    if getattr(args, "skip_signature", False):
+        flag = flag_name
+    elif getattr(args, "skip_signatures", False):
+        flag = "--skip-signatures"
+    else:
+        return None
+    print(
+        format_error(
+            f"{flag} cannot be used with --ci mode. "
+            "CI pipelines must verify cryptographic signatures for institutional trust. "
+            "If you need to skip signatures during development, run without --ci.",
+            output_format=getattr(args, "format", "text"),
+            code="SKIP_SIGNATURE_IN_CI",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
+
+
+def _add_expect_fingerprint(subparser: argparse.ArgumentParser, key_option: str) -> None:
+    """Add --expect-fingerprint to a command that takes a caller-supplied key."""
+    subparser.add_argument(
+        "--expect-fingerprint",
+        metavar="SHA256",
+        help=(
+            f"Fail unless the key given with {key_option} has this SHA-256 "
+            "fingerprint (64 hex characters). Without it the key is used as "
+            "supplied and is not checked against any pinned trust anchor."
+        ),
+    )
+
+
+def _caller_key_source(
+    args: argparse.Namespace,
+    key_data: str | bytes | None,
+    supplied_via: str,
+    detail: str | None = None,
+    *,
+    pin_required: bool = False,
+) -> Any:
+    """Describe a caller-supplied key and enforce --expect-fingerprint.
+
+    With ``pin_required``, a passing result under a key the caller did not pin
+    becomes VERIFIED_LIMITED with ``key_not_pinned`` (exit 1): ``main`` applies
+    this to the exit code through ``args.pin_key_source``.
+
+    Returns a KeySource, or an exit code when the expected fingerprint is
+    malformed (ERROR) or does not match the supplied key (FAILED).
+    """
+    from specora_verify.key_source import KeySource, normalize_fingerprint
+    from specora_verify.verdict import FAILED
+
+    expected = None
+    raw_expected = getattr(args, "expect_fingerprint", None)
+    if raw_expected is not None:
+        try:
+            expected = normalize_fingerprint(raw_expected)
+        except ValueError as exc:
+            print(
+                format_error(str(exc), output_format=args.format, code="BAD_FINGERPRINT"),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+    key_source = KeySource.from_key_data(
+        key_data, supplied_via=supplied_via, expected_fingerprint=expected, detail=detail
+    )
+    if expected is not None and not key_source.expected_fingerprint_match:
         print(
             format_error(
-                "--dangerously-skip-signature cannot be used with --ci mode. "
-                "CI pipelines must verify cryptographic signatures for institutional trust. "
-                "If you need to skip signatures during development, run without --ci.",
-                output_format=getattr(args, "format", "text"),
-                code="SKIP_SIGNATURE_IN_CI",
+                f"The key supplied with {supplied_via} has fingerprint "
+                f"{key_source.fingerprint or 'unreadable'}, not the expected {expected}. "
+                "Nothing was verified.",
+                output_format=args.format,
+                code="KEY_FINGERPRINT_MISMATCH",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    if pin_required:
+        key_source.pin_required = True
+        args.pin_key_source = key_source
+    return key_source
+
+
+def _unpinned_key_exit(args: argparse.Namespace, exit_code: int) -> int:
+    """Turn a pass under an unpinned caller key into VERIFIED_LIMITED, exit 1.
+
+    Commands that verify only with a caller-supplied key report VERIFIED
+    only when the caller pinned that key with --expect-fingerprint, as
+    ``verify`` reports VERIFIED only for a key a revocation list names as
+    active.
+    """
+    key_source = getattr(args, "pin_key_source", None)
+    if exit_code != EXIT_PASS or key_source is None or not key_source.limits_verdict:
+        return exit_code
+    from specora_verify.verdict import LIMIT_KEY_NOT_PINNED, VERIFIED_LIMITED, describe
+
+    if args.format == "text":
+        print(f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_KEY_NOT_PINNED])}", file=sys.stderr)
+    return EXIT_WARN
+
+
+def _skip_limitation(args: argparse.Namespace) -> list[str]:
+    """``signatures_not_checked`` when the run was told not to check signatures."""
+    from specora_verify.verdict import LIMIT_SIGNATURES_NOT_CHECKED
+
+    skipped = getattr(args, "skip_signature", False) or getattr(args, "skip_signatures", False)
+    return [LIMIT_SIGNATURES_NOT_CHECKED] if skipped else []
+
+
+def _note_limitations(args: argparse.Namespace, *limitations: str) -> None:
+    """Record checks that did not run, for the verdict main() reports."""
+    noted = getattr(args, "verdict_limitations", None)
+    if noted is None:
+        noted = []
+        args.verdict_limitations = noted
+    noted.extend(limitations)
+
+
+def _final_verdict(
+    args: argparse.Namespace,
+    exit_code: int,
+    given: str | None,
+    limitations: list[str],
+    key_source: Any = None,
+) -> tuple[str, list[str]]:
+    """The verdict and limitations that agree with ``exit_code``.
+
+    ``exit_code`` is the code after the key pin rule and before ``--ci``
+    mapping. Receipts and JSON output both use this, so neither can state a
+    verdict the exit code contradicts.
+    """
+    from specora_verify.verdict import (
+        ERROR,
+        FAILED,
+        LIMIT_EVIDENCE_NOT_CHECKED,
+        LIMIT_KEY_NOT_PINNED,
+        NO_EVIDENCE,
+        NOT_VERIFIED,
+        VERIFIED,
+        VERIFIED_LIMITED,
+    )
+
+    hint = getattr(args, "verdict_hint", None)
+    if hint is not None:
+        given = hint
+    noted = [*limitations, *getattr(args, "verdict_limitations", []), *_skip_limitation(args)]
+    if exit_code == EXIT_PASS:
+        verdict = VERIFIED_LIMITED if noted else VERIFIED
+    elif exit_code == EXIT_WARN:
+        verdict = VERIFIED_LIMITED
+        if key_source is not None and getattr(key_source, "limits_verdict", False):
+            noted.append(LIMIT_KEY_NOT_PINNED)
+        if not noted:
+            noted = [LIMIT_EVIDENCE_NOT_CHECKED]
+    elif exit_code == EXIT_FAIL:
+        verdict = given if given in (FAILED, NO_EVIDENCE) else FAILED
+        noted = []
+    else:
+        verdict = given if given in (NOT_VERIFIED, ERROR) else NOT_VERIFIED
+        noted = []
+    return verdict, list(dict.fromkeys(noted))
+
+
+# Commands whose stdout under --format json is one result document carrying
+# the run's verdict. main() captures what they print and writes exactly one
+# JSON document whose verdict and limitations agree with the exit code.
+_VERDICT_COMMANDS = frozenset(
+    {
+        "verify",
+        "verify-log",
+        "vectors verify",
+        "manifest verify",
+        "bundle verify",
+        "anchor verify",
+        "anchor vectors verify",
+        "receipt verify",
+        "receipt vectors verify",
+        "certify check",
+        "certify verify",
+        "certify vectors verify",
+        "verify-external-anchor",
+        "verify-external-anchor-chain",
+        "mirror verify-latest",
+        "mirror verify-anchors",
+        "witness verify",
+        "witness verify-network",
+        "registry verify",
+        "registry verify-chain",
+        "stp verify",
+        "stp vectors verify",
+        "stp certify check",
+        "stp certify verify",
+        "stp certify vectors verify",
+        "agent-identity verify",
+    }
+)
+
+
+def _command_path(args: argparse.Namespace) -> str:
+    """The command words, for example ``stp certify verify``."""
+    command = getattr(args, "command", None)
+    if not command:
+        return ""
+    parts = [command]
+    while True:
+        key = "_".join(p.replace("-", "_") for p in parts) + "_command"
+        value = getattr(args, key, None)
+        if not isinstance(value, str) or not value:
+            return " ".join(parts)
+        parts.append(value)
+
+
+def _json_documents(text: str) -> tuple[list[Any], str]:
+    """The JSON values in ``text``, in order, and the text between them."""
+    decoder = json.JSONDecoder()
+    docs: list[Any] = []
+    rest: list[str] = []
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+            continue
+        if text[pos] in "{[":
+            try:
+                value, pos = decoder.raw_decode(text, pos)
+            except json.JSONDecodeError:
+                pass
+            else:
+                docs.append(value)
+                continue
+        end = text.find("\n", pos)
+        end = len(text) if end == -1 else end + 1
+        rest.append(text[pos:end])
+        pos = end
+    return docs, "".join(rest)
+
+
+def _finish_json(
+    args: argparse.Namespace, captured: str, errors: str, exit_code: int, final_code: int
+) -> tuple[str, str]:
+    """One JSON document for a verification command, and its other stderr text.
+
+    ``captured`` is what the command wrote to stdout and ``errors`` what it
+    wrote to stderr. JSON error documents from stderr go into the result
+    document under ``error``, so the run prints exactly one JSON document.
+    ``exit_code`` is the code before ``--ci`` mapping and ``final_code`` the
+    code the process exits with.
+    """
+    docs, stray = _json_documents(captured)
+    error_docs, other_errors = _json_documents(errors)
+    if len(docs) == 1 and isinstance(docs[0], dict):
+        doc: dict[str, Any] = docs[0]
+    else:
+        doc = {"valid": False}
+        if docs or stray.strip():
+            doc["output"] = [*docs, *([stray.strip()] if stray.strip() else [])]
+    if error_docs:
+        doc["error"] = error_docs[0] if len(error_docs) == 1 else error_docs
+    given = doc.get("verdict")
+    if not isinstance(given, str):
+        for item in error_docs:
+            if isinstance(item, dict) and isinstance(item.get("verdict"), str):
+                given = item["verdict"]
+    listed = doc.get("limitations")
+    limitations = [x for x in listed if isinstance(x, str)] if isinstance(listed, list) else []
+    verdict, limitations = _final_verdict(
+        args,
+        exit_code,
+        given if isinstance(given, str) else None,
+        limitations,
+        getattr(args, "pin_key_source", None),
+    )
+    doc["verdict"] = verdict
+    doc["limitations"] = limitations
+    doc["exit_code"] = final_code
+    if final_code != exit_code:
+        doc["ci_mode"] = {
+            "original_status": exit_code_name(exit_code),
+            "mapped_status": exit_code_name(final_code),
+        }
+    # Keep the command's own layout: one line stays one line.
+    indent = 2 if "\n" in captured.strip() or not captured.strip() else None
+    return json.dumps(doc, indent=indent), other_errors
+
+
+def _queue_receipt(
+    args: argparse.Namespace,
+    receipt: dict[str, Any],
+    *,
+    verdict: str | None,
+    limitations: list[str],
+    key_source: Any = None,
+) -> None:
+    """Hold a receipt until main() knows the run's final verdict and exit code."""
+    args.pending_receipt = (receipt, verdict, list(limitations), key_source)
+
+
+def _write_pending_receipt(args: argparse.Namespace, exit_code: int) -> int:
+    """Write a queued receipt whose verdict matches ``exit_code``.
+
+    ``exit_code`` is the code after the key pin rule and before ``--ci``
+    mapping. The receipt gains a top-level ``verdict`` and ``limitations``
+    and, when a caller-supplied key was used, ``key_source``; a nested
+    result that has a verdict gets the same one.
+    """
+    pending = getattr(args, "pending_receipt", None)
+    if pending is None:
+        return exit_code
+    receipt, given, limitations, key_source = pending
+    if key_source is None:
+        key_source = getattr(args, "pin_key_source", None)
+    verdict, limitations = _final_verdict(args, exit_code, given, limitations, key_source)
+    receipt["verdict"] = verdict
+    receipt["limitations"] = limitations
+    if key_source is not None:
+        receipt["key_source"] = key_source.to_dict()
+    nested = receipt.get("result")
+    if isinstance(nested, dict) and "verdict" in nested:
+        nested["verdict"] = verdict
+        nested["limitations"] = limitations
+    try:
+        args.emit_receipt.write_text(
+            json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8"
+        )
+    except OSError as e:
+        print(
+            format_error(
+                f"Failed to write receipt: {e}", output_format=args.format, code="WRITE_ERROR"
             ),
             file=sys.stderr,
         )
         return EXIT_ERROR
-    return None
+    if args.format == "text":
+        print(f"\nReceipt written to: {args.emit_receipt}")
+    return exit_code
 
 
-def _load_json_file(path: Path, output_format: str) -> dict[str, Any] | None:
-    """Load and parse a JSON file, printing errors as needed."""
+def _registry_key_source(registry_path: Path) -> Any:
+    """Key-source record for witness keys taken from a caller-supplied registry."""
+    import hashlib
+
+    from specora_verify.key_source import KeySource
+
+    return KeySource(
+        supplied_via="--registry",
+        key_file_sha256=hashlib.sha256(Path(registry_path).read_bytes()).hexdigest(),
+        detail="Witness keys are taken from the registry file as given.",
+    )
+
+
+def _expect_fingerprint_without_key(args: argparse.Namespace, key_option: str) -> int | None:
+    """--expect-fingerprint with no key to compare is a usage error."""
+    if getattr(args, "expect_fingerprint", None) is None:
+        return None
+    print(
+        format_error(
+            f"--expect-fingerprint needs {key_option}: there is no key to compare.",
+            output_format=args.format,
+            code="USAGE_ERROR",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
+
+
+class InputRejectedError(Exception):
+    """An input was read and refused before any check ran.
+
+    Carries the exit code; the message has already been printed.
+    """
+
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.exit_code = exit_code
+
+
+def _load_json_file(
+    path: Path, output_format: str, *, require_object: bool = True
+) -> dict[str, Any] | None:
+    """Load a JSON input file strictly, printing errors as needed.
+
+    Returns None when the file is missing or is not JSON (the caller exits
+    with ERROR). Raises InputRejectedError (FAILED, exit 2) when the JSON repeats a
+    key, or, with ``require_object``, when it is not a JSON object.
+    """
+    from specora_verify.verdict import FAILED
+
     if not path.exists():
         print(
             format_error(
@@ -1593,9 +2169,19 @@ def _load_json_file(path: Path, output_format: str) -> dict[str, Any] | None:
         return None
 
     try:
-        data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-        return data
-    except json.JSONDecodeError as e:
+        data: Any = loads_strict(path.read_text(encoding="utf-8"))
+    except DuplicateKeyError as e:
+        print(
+            format_error(
+                f"{path}: {e}. The input is ambiguous and was not checked.",
+                output_format=output_format,
+                code="DUPLICATE_KEY",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        raise InputRejectedError(EXIT_FAIL) from e
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
         print(
             format_error(
                 f"Failed to parse {path}: {e}", output_format=output_format, code="PARSE_ERROR"
@@ -1603,6 +2189,18 @@ def _load_json_file(path: Path, output_format: str) -> dict[str, Any] | None:
             file=sys.stderr,
         )
         return None
+    if require_object and not isinstance(data, dict):
+        print(
+            format_error(
+                f"{path}: must be a JSON object, got {type(data).__name__}. Nothing was checked.",
+                output_format=output_format,
+                code="NOT_AN_OBJECT",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        raise InputRejectedError(EXIT_FAIL)
+    return data  # type: ignore[no-any-return]
 
 
 # GAP-15: upstream per-record signature verification status. Recorded in bundle
@@ -1682,6 +2280,29 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             file=sys.stderr,
         )
 
+    unused_key = _unused_reader_key_error(args, provider)
+    if unused_key is not None:
+        return unused_key
+
+    key_source = None
+    if args.public_key is not None:
+        try:
+            upstream_key_data: bytes | None = Path(args.public_key).read_bytes()
+        except OSError:
+            upstream_key_data = None  # the reader reports the unreadable file
+        key_source = _caller_key_source(
+            args,
+            upstream_key_data,
+            "--public-key",
+            detail="Used only for upstream per-record signatures.",
+        )
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key")
+        if usage is not None:
+            return usage
+
     try:
         reader_impl = get_reader(provider)
         result = reader_impl.read(
@@ -1701,6 +2322,21 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
+
+    if result.record_count == 0 and not getattr(args, "allow_empty", False):
+        from specora_verify.verdict import NO_EVIDENCE
+
+        print(
+            format_error(
+                f"'{provider}' export contains zero records; no bundle was written. "
+                "Pass --allow-empty to emit an empty bundle anyway.",
+                output_format=args.format,
+                code="EMPTY_INPUT",
+                verdict=NO_EVIDENCE,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
 
     # GAP-15: record the upstream-signature verification status in bundle
     # metadata. The bundle's content_hash covers {"records": ...} only, so
@@ -1738,6 +2374,8 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             "warnings": list(result.warnings),
             "out": str(args.out) if args.out else None,
         }
+        if key_source is not None and sig_status == UPSTREAM_SIG_VERIFIED:
+            summary["key_source"] = key_source.to_dict()
         print(json.dumps(summary), file=sys.stderr)
     else:
         print(
@@ -1746,10 +2384,33 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             f"{len(result.warnings)} warnings",
             file=sys.stderr,
         )
+        if key_source is not None and sig_status == UPSTREAM_SIG_VERIFIED:
+            for line in key_source.text_lines():
+                if line.strip():
+                    print(f"  {line.strip()}", file=sys.stderr)
         for warning in result.warnings:
             print(f"  warning: {warning}", file=sys.stderr)
 
     return EXIT_PASS
+
+
+def _unused_reader_key_error(args: argparse.Namespace, provider: str) -> int | None:
+    """Refuse --public-key for a reader that has no upstream signatures to check."""
+    from specora_verify.readers import READERS_THAT_USE_PUBLIC_KEY
+
+    if getattr(args, "public_key", None) is None or provider in READERS_THAT_USE_PUBLIC_KEY:
+        return None
+    print(
+        format_error(
+            f"--public-key cannot be used with the '{provider}' reader: its exports carry "
+            "no per-record signatures, so there is nothing to check the key against. "
+            "Remove the option. Nothing was read.",
+            output_format=args.format,
+            code="USAGE_ERROR",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
 
 
 def cmd_read_anthropic(args: argparse.Namespace) -> int:
@@ -1786,7 +2447,31 @@ def cmd_run(args: argparse.Namespace) -> int:
     stdlib-only verification does not).
     """
     from specora_verify.errors import ReaderError
-    from specora_verify.orchestration import OrchestrationError, run_pipeline
+    from specora_verify.orchestration import EmptyInputError, OrchestrationError, run_pipeline
+    from specora_verify.verdict import NO_EVIDENCE
+
+    unused_key = _unused_reader_key_error(args, args.provider)
+    if unused_key is not None:
+        return unused_key
+
+    key_source = None
+    if args.public_key is not None:
+        try:
+            upstream_key_data: bytes | None = Path(args.public_key).read_bytes()
+        except OSError:
+            upstream_key_data = None
+        key_source = _caller_key_source(
+            args,
+            upstream_key_data,
+            "--public-key",
+            detail="Used only for upstream per-record signatures.",
+        )
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key")
+        if usage is not None:
+            return usage
 
     try:
         result = run_pipeline(
@@ -1798,7 +2483,19 @@ def cmd_run(args: argparse.Namespace) -> int:
             public_key_path=args.public_key,
             schema_version=args.schema_version,
             strict=not args.non_strict,
+            allow_empty=getattr(args, "allow_empty", False),
         )
+    except EmptyInputError as exc:
+        print(
+            format_error(
+                str(exc),
+                output_format=args.format,
+                code="EMPTY_INPUT",
+                verdict=NO_EVIDENCE,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
     except ReaderError as exc:
         print(
             format_error(
@@ -1832,6 +2529,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             "public_key": str(result.public_key_path),
             "metadata": str(result.metadata_path),
         }
+        if key_source is not None:
+            summary["upstream_key_source"] = key_source.to_dict()
         print(json.dumps(summary))
     else:
         print(
@@ -1844,11 +2543,21 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"  metadata:   {result.metadata_path}", file=sys.stderr)
         for warning in result.warnings:
             print(f"  warning: {warning}", file=sys.stderr)
+        if key_source is not None:
+            for line in key_source.text_lines():
+                if line.strip():
+                    print(f"  upstream {line.strip()}", file=sys.stderr)
         print(
             "verify with: specora-verify verify "
             f"--artifact {result.payload_path} "
             f"--signature {result.signature_path} "
             f"--public-key {result.public_key_path}",
+            file=sys.stderr,
+        )
+        print(
+            "  note: this run wrote that public key from your --private-key. Verifying "
+            "with it shows the payload is unchanged since this run signed it; it does "
+            "not show who produced the provider export.",
             file=sys.stderr,
         )
 
@@ -1875,6 +2584,8 @@ def cmd_manifest_hash(args: argparse.Namespace) -> int:
 
 def cmd_manifest_verify(args: argparse.Namespace) -> int:
     """Handle: specora-verify manifest verify <file>"""
+    # A repeated key makes the manifest ambiguous: other tools may read the
+    # first value where this one reads the last. _load_json_file refuses it.
     payload = _load_json_file(args.file, args.format)
     if payload is None:
         return EXIT_ERROR
@@ -1902,9 +2613,79 @@ def cmd_bundle_verify(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
-    result = verify_bundle(args.file)
+    from specora_verify.validators.bundle import DEFAULT_MAX_UNCOMPRESSED_BYTES
+    from specora_verify.verdict import exit_code_for
+
+    limit = getattr(args, "max_uncompressed_bytes", None)
+    if limit is None:
+        limit = DEFAULT_MAX_UNCOMPRESSED_BYTES
+    elif limit < 1:
+        print(
+            format_error(
+                f"--max-uncompressed-bytes must be a positive number of bytes, got {limit}. "
+                "Nothing was verified.",
+                output_format=args.format,
+                code="USAGE_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    extract_to = getattr(args, "extract_to", None)
+    into_empty = getattr(args, "extract_into_empty_dir", False)
+    if into_empty and extract_to is None:
+        print(
+            format_error(
+                "--extract-into-empty-dir needs --extract-to. Nothing was verified.",
+                output_format=args.format,
+                code="USAGE_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    result = verify_bundle(
+        args.file,
+        max_uncompressed_bytes=limit,
+        extract_to=extract_to,
+        extract_into_empty_dir=into_empty,
+    )
     print(format_bundle_result(result, output_format=args.format))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if result.valid and result.extraction_error is not None:
+        # The bundle passed, but the requested extraction did not happen.
+        from specora_verify.verdict import ERROR
+
+        args.verdict_hint = ERROR
+        return EXIT_ERROR
+    return exit_code_for(
+        result.verdict,
+        limitation_accepted=getattr(args, "allow_unauthenticated", False),
+    )
+
+
+def _conflicting_options(args: argparse.Namespace, options: dict[str, str]) -> int | None:
+    """Refuse a command given two options that contradict each other.
+
+    ``options`` maps argparse attribute names to the option names shown to
+    the user. At most one may be set; otherwise the command would have to
+    ignore one of them silently.
+    """
+    # An option given an empty value still counts as given.
+    given = [
+        flag for attr, flag in options.items() if getattr(args, attr, None) not in (None, False)
+    ]
+    if len(given) < 2:
+        return None
+    print(
+        format_error(
+            f"{' and '.join(given)} cannot be used together; the command would have to "
+            "ignore one of them. Give only one.",
+            output_format=getattr(args, "format", "text"),
+            code="CONFLICTING_OPTIONS",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
 
 
 def _resolve_issuer_key_hex(args: argparse.Namespace) -> str:
@@ -1942,14 +2723,14 @@ def _fetch_issuer_key_hex(url: str) -> str:
 
     # Send an explicit User-Agent. The default urllib UA ("Python-urllib/X") is
     # rejected (HTTP 403) by the published-root endpoint's edge, whereas a named
-    # client UA is allowed — the GAP-01 sample script sets one for the same
-    # reason. Without this, the convenience --issuer-url path fails for users.
+    # client UA is allowed (the sample bundle script sets one for the same
+    # reason). Without this, the convenience --issuer-url path fails for users.
     request = urllib.request.Request(  # noqa: S310 — scheme validated above
         url, headers={"User-Agent": f"specora-verify/{__version__}"}
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as resp:  # noqa: S310 # nosec B310
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = loads_strict(resp.read().decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"failed to fetch issuer root from {url}: {exc}") from exc
     key = payload.get("public_key_hex")
@@ -1962,18 +2743,53 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
     """Handle: specora-verify agent-identity verify <cert.json> --issuer-*"""
     from specora_verify.agent_identity import validate_agent_identity_certificate
 
+    conflict = _conflicting_options(
+        args,
+        {
+            "issuer_key_hex": "--issuer-key-hex",
+            "issuer_key_file": "--issuer-key-file",
+            "issuer_url": "--issuer-url",
+        },
+    )
+    if conflict is not None:
+        return conflict
+
     cert = _load_json_file(args.file, args.format)
     if cert is None:
         return EXIT_ERROR
 
     try:
         issuer_hex = _resolve_issuer_key_hex(args)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(
             format_error(str(exc), output_format=args.format, code="ISSUER_KEY_ERROR"),
             file=sys.stderr,
         )
         return EXIT_ERROR
+
+    if len(issuer_hex) != 64 or any(c not in "0123456789abcdefABCDEF" for c in issuer_hex):
+        print(
+            format_error(
+                "issuer public key must be 64 hex characters (raw Ed25519 public key)",
+                output_format=args.format,
+                code="ISSUER_KEY_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    if getattr(args, "issuer_key_hex", None):
+        supplied_via, detail = "--issuer-key-hex", None
+    elif getattr(args, "issuer_key_file", None):
+        supplied_via, detail = "--issuer-key-file", None
+    else:
+        supplied_via = "--issuer-url"
+        detail = "The key was fetched from a URL the caller named; the URL is not a pin."
+    key_source = _caller_key_source(
+        args, issuer_hex, supplied_via, detail=detail, pin_required=True
+    )
+    if isinstance(key_source, int):
+        return key_source
 
     result = validate_agent_identity_certificate(cert, issuer_public_key_hex=issuer_hex)
     if args.format == "json":
@@ -1981,8 +2797,19 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
             json.dumps(
                 {
                     "verification": "PASS" if result.valid else "FAIL",
+                    "verdict": (
+                        "FAILED"
+                        if not result.valid
+                        else "VERIFIED_LIMITED"
+                        if key_source.limits_verdict
+                        else "VERIFIED"
+                    ),
+                    "limitations": (
+                        ["key_not_pinned"] if result.valid and key_source.limits_verdict else []
+                    ),
                     "reason": result.reason,
                     "issuer_key_fingerprint": result.issuer_key_fingerprint,
+                    "key_source": key_source.to_dict(),
                 }
             )
         )
@@ -1993,6 +2820,8 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
             print(f"  agent_id:    {subject.get('agent_id')}")
             print(f"  org_id:      {subject.get('org_id')}")
             print(f"  fingerprint: {result.issuer_key_fingerprint}")
+            for line in key_source.text_lines():
+                print(line)
         else:
             print(f"verification: FAIL ({result.reason})", file=sys.stderr)
     return EXIT_PASS if result.valid else EXIT_FAIL
@@ -2053,7 +2882,37 @@ def cmd_receipt_verify(args: argparse.Namespace) -> int:
 
     result = validate_receipt(payload, expected_hash=args.expected)
     print(format_receipt_result(result, output_format=args.format, file_path=str(args.file)))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if not result.valid:
+        return EXIT_FAIL
+    from specora_verify.verdict import LIMIT_SIGNATURES_NOT_CHECKED
+
+    # The receipt's receipt_signature is only checked to be present; this
+    # tool has no key for the anchor backend that made it.
+    return _limited_pass(
+        LIMIT_SIGNATURES_NOT_CHECKED,
+        "receipt_signature is not verified (structure and hashes only)",
+        args,
+    )
+
+
+def _limited_pass(limitation: str, reason: str, args: argparse.Namespace) -> int:
+    """Report VERIFIED_LIMITED for a structurally valid input and return its exit code."""
+    from specora_verify.verdict import VERIFIED_LIMITED, describe, exit_code_for
+
+    _note_limitations(args, limitation)
+    if args.format == "text":
+        print(f"Verdict: {describe(VERIFIED_LIMITED, [limitation])} - {reason}", file=sys.stderr)
+    return exit_code_for(VERIFIED_LIMITED)
+
+
+def _is_empty_evidence_bundle(payload: Any) -> bool:
+    """True for a canonical evidence bundle (metadata + records) with zero records."""
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("metadata"), dict)
+        and isinstance(payload.get("records"), list)
+        and len(payload["records"]) == 0
+    )
 
 
 def cmd_verify_signature(args: argparse.Namespace) -> int:
@@ -2085,6 +2944,21 @@ def cmd_verify_signature(args: argparse.Namespace) -> int:
     if payload is None:
         return EXIT_ERROR
 
+    if _is_empty_evidence_bundle(payload):
+        from specora_verify.verdict import NO_EVIDENCE
+
+        print(
+            format_error(
+                "Artifact is an evidence bundle with zero records; there is nothing "
+                "to verify. A signature over an empty bundle proves no activity.",
+                output_format=args.format,
+                code="EMPTY_BUNDLE",
+                verdict=NO_EVIDENCE,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+
     # Compute hash
     artifact_hash = compute_manifest_hash(payload)
 
@@ -2109,6 +2983,9 @@ def cmd_verify_signature(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     public_key_data = args.public_key.read_text(encoding="utf-8")
+    key_source = _caller_key_source(args, public_key_data, "--public-key")
+    if isinstance(key_source, int):
+        return key_source
 
     # Verify signature
     result = verify_signature(
@@ -2131,12 +3008,18 @@ def cmd_verify_signature(args: argparse.Namespace) -> int:
         )
 
     # Output result with trust info
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_signature_result(
-            result,
-            output_format=args.format,
-            file_path=str(args.artifact),
-            trust_result=trust_result,
+        attach_key_source(
+            format_signature_result(
+                result,
+                output_format=args.format,
+                file_path=str(args.artifact),
+                trust_result=trust_result,
+            ),
+            key_source,
+            args.format,
         )
     )
 
@@ -2148,6 +3031,11 @@ def cmd_verify_signature(args: argparse.Namespace) -> int:
         return EXIT_FAIL
 
     if trust_result and trust_result.warning:
+        from specora_verify.revocation import KEY_STATUS_RETIRED
+        from specora_verify.verdict import LIMIT_KEY_RETIRED, LIMIT_KEY_TRUST_UNKNOWN
+
+        retired = trust_result.key_status == KEY_STATUS_RETIRED
+        _note_limitations(args, LIMIT_KEY_RETIRED if retired else LIMIT_KEY_TRUST_UNKNOWN)
         return EXIT_WARN
 
     return EXIT_PASS
@@ -2159,11 +3047,24 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
     Verifies transparency chain integrity offline.
 
     Exit codes:
-        0 (PASS): Chain fully valid
-        2 (FAIL): Chain integrity violation
-        3 (ERROR): File not found, parse error, etc.
+        0 (PASS): Chain valid and every entry signature checked (or
+            --skip-signatures given, which the verdict still reports)
+        1 (WARN): Chain integrity valid but no --public-key, so signatures
+            were not checked
+        2 (FAIL): Chain integrity violation, or zero entries
+        3 (ERROR): File not found, parse error, cryptography missing, etc.
     """
+    ci_error = _check_skip_signature_in_ci(args)
+    if ci_error is not None:
+        return ci_error
+
     from specora_verify.validators.chain import verify_chain_file
+
+    conflict = _conflicting_options(
+        args, {"public_key": "--public-key", "skip_signatures": "--skip-signatures"}
+    )
+    if conflict is not None:
+        return conflict
 
     # Verify log file exists
     if not args.log.exists():
@@ -2192,8 +3093,20 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         public_key_path = args.public_key
 
-    # Verify chain
     verify_signatures = not getattr(args, "skip_signatures", False)
+    key_source = None
+    if public_key_path is not None and verify_signatures:
+        key_source = _caller_key_source(
+            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+        )
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key (without --skip-signatures)")
+        if usage is not None:
+            return usage
+
+    # Verify chain
     result = verify_chain_file(
         path=args.log,
         public_key_path=public_key_path,
@@ -2201,14 +3114,29 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
     )
 
     # Output result
-    print(format_chain_result(result, output_format=args.format, file_path=str(args.log)))
+    from specora_verify.key_source import attach_key_source
 
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    print(
+        attach_key_source(
+            format_chain_result(result, output_format=args.format, file_path=str(args.log)),
+            key_source if result.signatures_checked else None,
+            args.format,
+        )
+    )
+
+    from specora_verify.validators.chain import SIG_CHECK_SKIPPED
+    from specora_verify.verdict import exit_code_for
+
+    # An explicit --skip-signatures accepts the limitation; a missing key does not.
+    return exit_code_for(
+        result.verdict,
+        limitation_accepted=result.signature_check == SIG_CHECK_SKIPPED,
+    )
 
 
 def cmd_canonicalize(args: argparse.Namespace) -> int:
     """Handle: specora-verify canonicalize <file>"""
-    payload = _load_json_file(args.file, args.format)
+    payload = _load_json_file(args.file, args.format, require_object=False)
     if payload is None:
         return EXIT_ERROR
 
@@ -2287,6 +3215,25 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
+    # Every key or signature option given must be used.
+    unused = None
+    if args.manifest and args.signature:
+        unused = "--signature is not used with --manifest (the manifest carries its signature)."
+    elif args.artifact and args.signature and not args.public_key:
+        unused = "--signature needs --public-key: the signature cannot be checked without it."
+    elif args.artifact and args.public_key and not args.signature:
+        unused = "--public-key needs --signature with --artifact: there is nothing to check."
+    if unused is not None:
+        print(format_error(unused, output_format=args.format, code="USAGE_ERROR"), file=sys.stderr)
+        return EXIT_ERROR
+
+    # A signature check that cannot run must stop here with NOT_VERIFIED,
+    # not be recorded as a failed or skipped check.
+    if args.public_key and (args.signature or args.manifest):
+        from specora_verify.signature import require_crypto
+
+        require_crypto()
+
     # Load signature if provided
     signature_b64 = None
     if args.signature:
@@ -2313,36 +3260,82 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         public_key_data = args.public_key.read_text(encoding="utf-8")
 
-    # Compute trust result if revocation list and public key provided
+    key_source = None
+    if public_key_data is not None:
+        key_source = _caller_key_source(args, public_key_data, "--public-key")
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key")
+        if usage is not None:
+            return usage
+
+    # Compute trust result if revocation list and public key provided. A
+    # revocation check that cannot run or that errors is NOT_VERIFIED: it must
+    # never be read as "not revoked", so no receipt is written.
+    # With a key but no revocation list, key trust is unknown, as in verify:
+    # the receipt says WARN and the exit code is 1, never a bare PASS.
     trust_result = None
+    if public_key_data and not getattr(args, "revocation_list_data", None):
+        from specora_verify.revocation import check_key_trust
+
+        trust_result = check_key_trust(revocation_list=None)
     if hasattr(args, "revocation_list_data") and args.revocation_list_data and public_key_data:
+        from specora_verify.signature import require_crypto
+
+        require_crypto()
         try:
+            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
             from specora_verify.fingerprint import compute_key_fingerprint, derive_key_id
             from specora_verify.revocation import check_key_trust
-            from specora_verify.signature import is_crypto_available, load_public_key
+            from specora_verify.signature import load_public_key
 
-            if is_crypto_available():
-                from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+            pub_key = load_public_key(public_key_data)
+            raw_bytes = pub_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+            fingerprint = compute_key_fingerprint(raw_bytes)
+            key_id = derive_key_id(fingerprint)
 
-                pub_key = load_public_key(public_key_data)
-                raw_bytes = pub_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
-                fingerprint = compute_key_fingerprint(raw_bytes)
-                key_id = derive_key_id(fingerprint)
+            trust_result = check_key_trust(
+                revocation_list=args.revocation_list_data,
+                key_id=key_id,
+                fingerprint=fingerprint,
+                require_trusted_key=getattr(args, "require_trusted_key", False),
+            )
+        except Exception as exc:  # any failure here leaves revocation unknown
+            from specora_verify.verdict import NOT_VERIFIED
 
-                trust_result = check_key_trust(
-                    revocation_list=args.revocation_list_data,
-                    key_id=key_id,
-                    fingerprint=fingerprint,
-                    require_trusted_key=getattr(args, "require_trusted_key", False),
-                )
-        except Exception:
-            pass  # Trust check is best-effort; signature verification is primary
+            print(
+                format_error(
+                    f"Revocation check could not be completed ({type(exc).__name__}: "
+                    f"{exc}). Revocation status is unknown, so no receipt was written.",
+                    output_format=args.format,
+                    code="REVOCATION_CHECK_ERROR",
+                    verdict=NOT_VERIFIED,
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
 
     # Generate receipt based on input type
     if args.artifact:
         payload = _load_json_file(args.artifact, args.format)
         if payload is None:
             return EXIT_ERROR
+        if _is_empty_evidence_bundle(payload):
+            from specora_verify.verdict import NO_EVIDENCE
+
+            print(
+                format_error(
+                    "Artifact is an evidence bundle with zero records; there is nothing "
+                    "to verify, so no receipt was written.",
+                    output_format=args.format,
+                    code="EMPTY_BUNDLE",
+                    verdict=NO_EVIDENCE,
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_FAIL
 
         receipt = generate_artifact_receipt(
             artifact=payload,
@@ -2359,7 +3352,12 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
         receipt = generate_bundle_receipt(
             manifest=payload,
             public_key_data=public_key_data,
+            trust_result=trust_result,
         )
+
+    # Record that the key came from the caller, wherever the receipt used it.
+    if key_source is not None and receipt.verification.public_key is not None:
+        receipt.verification.public_key.key_source = key_source.to_dict()
 
     # Output receipt
     receipt_json = receipt.to_json(indent=2)
@@ -2368,10 +3366,37 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
         args.out.write_text(receipt_json, encoding="utf-8")
         if args.format == "text":
             print(f"Receipt written to: {args.out}")
+            if receipt.verification.public_key is not None and key_source is not None:
+                for line in key_source.text_lines():
+                    print(line)
     else:
         print(receipt_json)
 
     # Determine exit code based on result
+    if (
+        receipt.verification.result == "WARN"
+        and receipt.verification.signature is None
+        and args.artifact
+        and args.allow_hash_only
+    ):
+        # Hash-only receipt: the limitation is accepted by --allow-hash-only
+        # (exit 0), and the receipt and this line both name it.
+        from specora_verify.verdict import LIMIT_SIGNATURES_NOT_CHECKED, VERIFIED_LIMITED, describe
+
+        if args.format == "text":
+            print(
+                f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_SIGNATURES_NOT_CHECKED])}"
+                " - hash-only receipt (--allow-hash-only)",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                json.dumps(
+                    {"verdict": VERIFIED_LIMITED, "limitations": [LIMIT_SIGNATURES_NOT_CHECKED]}
+                ),
+                file=sys.stderr,
+            )
+        return EXIT_PASS
     if receipt.verification.result == "PASS":
         return EXIT_PASS
     elif receipt.verification.result == "WARN":
@@ -2444,9 +3469,14 @@ def cmd_certify_check(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
+    from specora_verify.verdict import exit_code_for
+
     result = check_certification_bundle(args.bundle, args.tier)
     print(format_certification_check_result(result, output_format=args.format))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    return exit_code_for(
+        result.verdict,
+        limitation_accepted=getattr(args, "allow_unverified_requirements", False),
+    )
 
 
 def cmd_certify_attest(args: argparse.Namespace) -> int:
@@ -2477,6 +3507,9 @@ def cmd_certify_attest(args: argparse.Namespace) -> int:
     attestation_json = json.dumps(attestation, indent=2, sort_keys=True)
     args.out.write_text(attestation_json, encoding="utf-8")
 
+    from specora_verify.verdict import describe, exit_code_for
+
+    check = check_certification_bundle(args.bundle, args.tier)
     if args.format == "text":
         from specora_verify.canonical import canonical_json_bytes
         from specora_verify.hash import sha256_hex
@@ -2484,10 +3517,20 @@ def cmd_certify_attest(args: argparse.Namespace) -> int:
         attestation_hash = sha256_hex(canonical_json_bytes(attestation))
         print(f"Attestation written to: {args.out}")
         print(f"Attestation hash: {attestation_hash}")
+        print(f"Bundle check:     {describe(check.verdict, check.limitations)}")
+        print(
+            "Requirements met: 0 (this tool does not test requirements; the "
+            "attestation lists them as missing)"
+        )
+        print(
+            "Draft: certify verify reports this attestation FAILED until the issuer "
+            "records the requirements it tested, sets integration.vendor_id and "
+            "verified_by.node_verifier_commit, and signs it."
+        )
     else:
         print(attestation_json)
 
-    return EXIT_PASS
+    return exit_code_for(check.verdict)
 
 
 def cmd_certify_vectors_verify(args: argparse.Namespace) -> int:
@@ -2514,19 +3557,122 @@ def cmd_certify_verify(args: argparse.Namespace) -> int:
     if payload is None:
         return EXIT_ERROR
 
+    from specora_verify.validators.certification import check_attestation_evidence
+    from specora_verify.verdict import (
+        FAILED,
+        LIMIT_EVIDENCE_NOT_CHECKED,
+        LIMIT_SIGNATURES_NOT_CHECKED,
+        VERIFIED,
+        VERIFIED_LIMITED,
+        exit_code_for,
+    )
+
+    bundle = getattr(args, "bundle", None)
+    if bundle is not None and not bundle.is_dir():
+        print(
+            format_error(
+                f"Bundle directory not found: {bundle}",
+                output_format=args.format,
+                code="DIRECTORY_NOT_FOUND",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    signature_path = getattr(args, "signature", None)
+    public_key_path = getattr(args, "public_key", None)
+    if (signature_path is None) != (public_key_path is None):
+        print(
+            format_error(
+                "--signature and --public-key must be given together: a signature "
+                "cannot be checked without the key, and a key alone checks nothing.",
+                output_format=args.format,
+                code="USAGE",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    if signature_path is None:
+        usage = _expect_fingerprint_without_key(args, "--public-key")
+        if usage is not None:
+            return usage
+    for option, path in (("--signature", signature_path), ("--public-key", public_key_path)):
+        if path is not None and not path.is_file():
+            print(
+                format_error(
+                    f"File given with {option} not found: {path}",
+                    output_format=args.format,
+                    code="FILE_NOT_FOUND",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+
     result = validate_attestation(payload, expected_hash=args.expected)
+    if bundle is not None:
+        problems = check_attestation_evidence(payload, bundle)
+        result.evidence_checked = not problems
+        if problems:
+            result.valid = False
+            result.errors.extend(problems)
+
+    key_source = None
+    if signature_path is not None and public_key_path is not None:
+        from specora_verify.signature import verify_signature
+
+        public_key_data = public_key_path.read_text(encoding="utf-8")
+        key_source = _caller_key_source(args, public_key_data, "--public-key", pin_required=True)
+        if isinstance(key_source, int):
+            return key_source
+        sig_result = verify_signature(
+            manifest_hash=result.computed_hash or "",
+            signature_b64=signature_path.read_text(encoding="utf-8").strip(),
+            public_key=public_key_data,
+        )
+        result.signature_checked = sig_result.valid
+        if not sig_result.valid:
+            result.valid = False
+            result.errors.extend(sig_result.errors or ["Signature verification failed"])
+
+    if not result.valid:
+        result.verdict = FAILED
+    elif result.evidence_checked and result.signature_checked:
+        result.verdict = VERIFIED
+    else:
+        result.verdict = VERIFIED_LIMITED
+        if not result.signature_checked:
+            result.limitations.append(LIMIT_SIGNATURES_NOT_CHECKED)
+        if not result.evidence_checked:
+            result.limitations.append(LIMIT_EVIDENCE_NOT_CHECKED)
+
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_certification_attestation_result(
-            result, output_format=args.format, file_path=str(args.file)
+        attach_key_source(
+            format_certification_attestation_result(
+                result, output_format=args.format, file_path=str(args.file)
+            ),
+            key_source if result.signature_checked else None,
+            args.format,
         )
     )
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    return exit_code_for(result.verdict)
 
 
 def cmd_verify_external_anchor(args: argparse.Namespace) -> int:
     """Handle: specora-verify verify-external-anchor <file>"""
     from specora_verify.output import format_external_anchor_result
     from specora_verify.validators.external_anchor import verify_external_anchor_file
+
+    conflict = _conflicting_options(
+        args, {"public_key": "--public-key", "skip_signature": "--skip-signature"}
+    )
+    if conflict is not None:
+        return conflict
+
+    ci_error = _check_skip_signature_in_ci(args, flag_name="--skip-signature")
+    if ci_error is not None:
+        return ci_error
 
     # Verify file exists
     if not args.file.exists():
@@ -2555,8 +3701,20 @@ def cmd_verify_external_anchor(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         public_key_path = args.public_key
 
-    # Verify anchor
     verify_signature = not getattr(args, "skip_signature", False)
+    key_source = None
+    if public_key_path is not None and verify_signature:
+        key_source = _caller_key_source(
+            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+        )
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key (without --skip-signature)")
+        if usage is not None:
+            return usage
+
+    # Verify anchor
     result = verify_external_anchor_file(
         path=args.file,
         public_key_path=public_key_path,
@@ -2564,15 +3722,39 @@ def cmd_verify_external_anchor(args: argparse.Namespace) -> int:
     )
 
     # Output result
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_external_anchor_result(result, output_format=args.format, file_path=str(args.file))
+        attach_key_source(
+            format_external_anchor_result(
+                result, output_format=args.format, file_path=str(args.file)
+            ),
+            key_source if result.signature_checked else None,
+            args.format,
+        )
     )
 
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    return _signed_result_exit_code(
+        result.valid,
+        signature_checked=result.signature_checked,
+        skip_requested=not verify_signature,
+        args=args,
+        reason="no --public-key supplied",
+    )
 
 
 def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
     """Handle: specora-verify verify-external-anchor-chain <directory>"""
+    ci_error = _check_skip_signature_in_ci(args)
+    if ci_error is not None:
+        return ci_error
+
+    conflict = _conflicting_options(
+        args, {"public_key": "--public-key", "skip_signatures": "--skip-signatures"}
+    )
+    if conflict is not None:
+        return conflict
+
     from specora_verify.output import format_external_anchor_chain_result
     from specora_verify.validators.external_anchor import verify_external_anchor_chain_dir
 
@@ -2614,8 +3796,20 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         public_key_path = args.public_key
 
-    # Verify chain
     verify_signatures = not getattr(args, "skip_signatures", False)
+    key_source = None
+    if public_key_path is not None and verify_signatures:
+        key_source = _caller_key_source(
+            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+        )
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(args, "--public-key (without --skip-signatures)")
+        if usage is not None:
+            return usage
+
+    # Verify chain
     result = verify_external_anchor_chain_dir(
         directory=args.directory,
         public_key_path=public_key_path,
@@ -2623,13 +3817,26 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
     )
 
     # Output result
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_external_anchor_chain_result(
-            result, output_format=args.format, directory_path=str(args.directory)
+        attach_key_source(
+            format_external_anchor_chain_result(
+                result, output_format=args.format, directory_path=str(args.directory)
+            ),
+            key_source if result.signatures_checked else None,
+            args.format,
         )
     )
 
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    all_checked = result.total_anchors > 0 and result.signatures_checked == result.total_anchors
+    return _signed_result_exit_code(
+        result.valid and result.total_anchors > 0,
+        signature_checked=all_checked,
+        skip_requested=not verify_signatures,
+        args=args,
+        reason="no --public-key supplied",
+    )
 
 
 # =============================================================================
@@ -2637,19 +3844,151 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
 # =============================================================================
 
 
+def _mirror_key(args: argparse.Namespace) -> tuple[bytes | None, Any] | int:
+    """Read and check the mirror commands' --public-key.
+
+    Returns (raw key bytes or None, key source or None), or an exit code.
+    """
+    public_key_path = getattr(args, "public_key", None)
+    skip = getattr(args, "skip_signatures", False)
+    if public_key_path is None:
+        usage = _expect_fingerprint_without_key(args, "--public-key")
+        if usage is not None:
+            return usage
+        return None, None
+    if skip:
+        print(
+            format_error(
+                "--public-key and --skip-signatures contradict each other: "
+                "give a key to check signatures, or skip them, not both.",
+                output_format=args.format,
+                code="USAGE_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    try:
+        key_data = public_key_path.read_bytes()
+    except OSError as exc:
+        print(
+            format_error(
+                f"Cannot read public key {public_key_path}: {exc}",
+                output_format=args.format,
+                code="FILE_NOT_FOUND",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    key_source = _caller_key_source(args, key_data, "--public-key", pin_required=True)
+    if isinstance(key_source, int):
+        return key_source
+    try:
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        from specora_verify.signature import load_public_key
+
+        raw = load_public_key(key_data.decode("utf-8").strip()).public_bytes(
+            Encoding.Raw, PublicFormat.Raw
+        )
+    except ImportError as exc:
+        from specora_verify.errors import CryptoUnavailableError
+
+        raise CryptoUnavailableError("Anchor signature verification") from exc
+    except Exception as exc:  # unreadable key: no verdict
+        print(
+            format_error(
+                f"Cannot load public key {public_key_path}: {exc}",
+                output_format=args.format,
+                code="KEY_LOAD_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    return raw, key_source
+
+
+def _mirror_verdict(
+    result: Any,
+    *,
+    key_given: bool,
+    skip_requested: bool,
+) -> tuple[int, str | None]:
+    """Set the verdict on a mirror result and return (exit code, message).
+
+    The message, when set, is printed on stderr after the result.
+    """
+    from specora_verify.validators.mirror import MirrorStatus, status_to_exit_code
+    from specora_verify.verdict import (
+        ERROR,
+        FAILED,
+        LIMIT_SIGNATURES_NOT_CHECKED,
+        NOT_VERIFIED,
+        VERIFIED,
+        VERIFIED_LIMITED,
+        describe,
+        exit_code_for,
+    )
+
+    if result.status == MirrorStatus.FAIL:
+        result.verdict = FAILED
+        return status_to_exit_code(result.status), None
+    if result.status == MirrorStatus.ERROR:
+        result.verdict = ERROR
+        return status_to_exit_code(result.status), None
+    if key_given and result.signatures_checked == 0:
+        result.verdict = NOT_VERIFIED
+        return EXIT_ERROR, (
+            "NOT_VERIFIED: --public-key was given but no source carries a full "
+            "anchor to check it against (a DNS TXT record holds only a hash prefix)."
+        )
+    if key_given:
+        result.verdict = VERIFIED
+        return status_to_exit_code(result.status), None
+    result.verdict = VERIFIED_LIMITED
+    result.limitations = [LIMIT_SIGNATURES_NOT_CHECKED]
+    message = (
+        f"Verdict: {describe(VERIFIED_LIMITED, result.limitations)} - no --public-key "
+        "supplied; the sources were compared with each other but no anchor was "
+        "authenticated."
+    )
+    if result.status == MirrorStatus.WARN:
+        return status_to_exit_code(result.status), message
+    return exit_code_for(VERIFIED_LIMITED, limitation_accepted=skip_requested), message
+
+
+def _print_mirror_message(message: str | None, output_format: str) -> None:
+    if message is None:
+        return
+    if output_format == "json":
+        print(json.dumps({"message": message}), file=sys.stderr)
+    else:
+        print(message, file=sys.stderr)
+
+
 def cmd_mirror_verify_latest(args: argparse.Namespace) -> int:
     """Handle: specora-verify mirror verify-latest
 
     Verifies the latest external anchor across multiple surfaces.
     """
+    ci_error = _check_skip_signature_in_ci(args)
+    if ci_error is not None:
+        return ci_error
+
     from specora_verify.output import format_mirror_result
     from specora_verify.validators.mirror import (
         MirrorSource,
+        MirrorStatus,
         SourceResult,
+        authenticate_anchors,
+        check_anchor_hashes,
         create_mirror_receipt,
-        status_to_exit_code,
         verify_mirror_consistency,
     )
+
+    key = _mirror_key(args)
+    if isinstance(key, int):
+        return key
+    public_key_bytes, key_source = key
 
     source_results: dict[str, SourceResult] = {}
 
@@ -2701,34 +4040,64 @@ def cmd_mirror_verify_latest(args: argparse.Namespace) -> int:
 
     # Verify consistency
     quorum = getattr(args, "quorum", 2)
+    if quorum < 1:
+        print(
+            format_error(
+                f"--quorum must be at least 1, got {quorum}",
+                output_format=args.format,
+                code="INVALID_QUORUM",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     result = verify_mirror_consistency(source_results, quorum_required=quorum)
 
-    # Format and output
-    print(format_mirror_result(result, output_format=args.format))
+    if result.status != MirrorStatus.ERROR:
+        hash_errors = check_anchor_hashes(list(source_results.items()))
+        if hash_errors:
+            result.status = MirrorStatus.FAIL
+            result.errors.extend(hash_errors)
 
-    # Emit receipt if requested
-    if hasattr(args, "emit_receipt") and args.emit_receipt:
+    if public_key_bytes is not None and result.status != MirrorStatus.ERROR:
+        checked, auth_errors = authenticate_anchors(list(source_results.items()), public_key_bytes)
+        result.signatures_checked = checked
+        if auth_errors:
+            result.status = MirrorStatus.FAIL
+            result.errors.extend(auth_errors)
+
+    exit_code, message = _mirror_verdict(
+        result,
+        key_given=public_key_bytes is not None,
+        skip_requested=getattr(args, "skip_signatures", False),
+    )
+
+    # Format and output
+    from specora_verify.key_source import attach_key_source
+
+    print(
+        attach_key_source(
+            format_mirror_result(result, output_format=args.format),
+            key_source if result.signatures_checked else None,
+            args.format,
+        )
+    )
+    _print_mirror_message(message, args.format)
+
+    # Emit receipt if requested. main() writes it once the final verdict,
+    # after the key pin rule, is known, so it matches the exit code.
+    if getattr(args, "emit_receipt", None):
         from specora_verify import __version__
 
         receipt = create_mirror_receipt(
             result,
             verifier_version=__version__,
+            public_key_fingerprint=key_source.fingerprint if key_source else None,
         )
-        try:
-            args.emit_receipt.write_text(receipt.to_json(), encoding="utf-8")
-            if args.format == "text":
-                print(f"\nReceipt written to: {args.emit_receipt}")
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to write receipt: {e}",
-                    output_format=args.format,
-                    code="WRITE_ERROR",
-                ),
-                file=sys.stderr,
-            )
+        _queue_receipt(
+            args, receipt.to_dict(), verdict=result.verdict, limitations=result.limitations
+        )
 
-    return status_to_exit_code(result.status)
+    return exit_code
 
 
 def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
@@ -2737,16 +4106,27 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
     Verifies anchor history across surfaces starting from a given date.
     Supports both online (fetching from sources) and offline (local directory) modes.
     """
+    ci_error = _check_skip_signature_in_ci(args)
+    if ci_error is not None:
+        return ci_error
+
     from datetime import datetime
 
     from specora_verify.output import format_anchor_chain_result
     from specora_verify.validators.mirror import (
         MirrorSource,
+        MirrorStatus,
         SourceResult,
+        authenticate_anchors,
+        check_anchor_hashes,
         create_anchor_chain_receipt,
-        status_to_exit_code,
         verify_anchor_chain,
     )
+
+    key = _mirror_key(args)
+    if isinstance(key, int):
+        return key
+    public_key_bytes, key_source = key
 
     # Parse since date
     since_str = getattr(args, "since", None)
@@ -2782,6 +4162,16 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
 
     anchors_by_source: dict[str, list[SourceResult]] = {}
     quorum = getattr(args, "quorum", 2)
+    if quorum < 1:
+        print(
+            format_error(
+                f"--quorum must be at least 1, got {quorum}",
+                output_format=args.format,
+                code="INVALID_QUORUM",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
 
     # Offline mode: load anchors from local directories
     if getattr(args, "offline", False):
@@ -2802,35 +4192,53 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
             )
             return EXIT_ERROR
 
-        # Load anchors from local directories
-        from pathlib import Path
+        # Load anchors from local directories. A file that cannot be read as
+        # an anchor is reported, never skipped: a gap could hide a bad anchor.
+        load_errors: list[str] = []
+
+        def _load_dir(directory: Path, source: MirrorSource, name: str) -> None:
+            if not directory.is_dir():
+                load_errors.append(f"{directory}: not a directory")
+                return
+            anchors = []
+            for anchor_file in sorted(directory.glob("*.json")):
+                result = load_local_anchor(anchor_file, source)
+                if not (result.reachable and result.anchor_data):
+                    load_errors.append(f"{anchor_file.name}: {result.error or 'unreadable'}")
+                    continue
+                index = result.chain_head_index
+                if not isinstance(index, int) or isinstance(index, bool):
+                    load_errors.append(f"{anchor_file.name}: chain_head_index is not an integer")
+                    continue
+                # Filter by date if timestamp available
+                timestamp = result.anchor_data.get("timestamp", "")
+                if not isinstance(timestamp, str):
+                    load_errors.append(f"{anchor_file.name}: timestamp is not a string")
+                    continue
+                if timestamp >= since_date_str or not timestamp:
+                    anchors.append(result)
+            if anchors:
+                anchors_by_source[name] = anchors
 
         if local_github_dir:
-            github_dir = Path(local_github_dir)
-            if github_dir.exists() and github_dir.is_dir():
-                github_anchors = []
-                for anchor_file in sorted(github_dir.glob("*.json")):
-                    result = load_local_anchor(anchor_file, MirrorSource.GITHUB_RELEASE)
-                    if result.reachable and result.anchor_data:
-                        # Filter by date if timestamp available
-                        timestamp = result.anchor_data.get("timestamp", "")
-                        if timestamp >= since_date_str or not timestamp:
-                            github_anchors.append(result)
-                if github_anchors:
-                    anchors_by_source["github_release"] = github_anchors
-
+            _load_dir(Path(local_github_dir), MirrorSource.GITHUB_RELEASE, "github_release")
         if local_s3_dir:
-            s3_dir = Path(local_s3_dir)
-            if s3_dir.exists() and s3_dir.is_dir():
-                s3_anchors = []
-                for anchor_file in sorted(s3_dir.glob("*.json")):
-                    result = load_local_anchor(anchor_file, MirrorSource.S3_VERSIONED)
-                    if result.reachable and result.anchor_data:
-                        timestamp = result.anchor_data.get("timestamp", "")
-                        if timestamp >= since_date_str or not timestamp:
-                            s3_anchors.append(result)
-                if s3_anchors:
-                    anchors_by_source["s3_versioned"] = s3_anchors
+            _load_dir(Path(local_s3_dir), MirrorSource.S3_VERSIONED, "s3_versioned")
+
+        if load_errors:
+            from specora_verify.verdict import FAILED
+
+            print(
+                format_error(
+                    "Some anchor files could not be loaded; nothing was verified: "
+                    + "; ".join(load_errors),
+                    output_format=args.format,
+                    code="ANCHOR_LOAD_ERROR",
+                    verdict=FAILED,
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_FAIL
 
     else:
         # Online mode: fetch from remote sources
@@ -2869,15 +4277,18 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
 
     # Check if we have any anchors
     if not anchors_by_source:
+        from specora_verify.verdict import NO_EVIDENCE
+
         print(
             format_error(
-                f"No anchors found since {since_str}",
+                f"No anchors found since {since_str}; nothing was verified.",
                 output_format=args.format,
                 code="NO_ANCHORS",
+                verdict=NO_EVIDENCE,
             ),
             file=sys.stderr,
         )
-        return EXIT_ERROR
+        return EXIT_FAIL
 
     # Verify anchor chain
     chain_result = verify_anchor_chain(
@@ -2886,32 +4297,60 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
         verify_linkage=True,
     )
 
-    # Format and output
-    print(format_anchor_chain_result(chain_result, output_format=args.format))
+    labelled = [
+        (f"{name} #{r.chain_head_index}", r)
+        for name, results in anchors_by_source.items()
+        for r in results
+    ]
+    if chain_result.status != MirrorStatus.ERROR:
+        hash_errors = check_anchor_hashes(labelled)
+        if hash_errors:
+            chain_result.status = MirrorStatus.FAIL
+            chain_result.errors.extend(hash_errors)
 
-    # Emit receipt if requested
-    if hasattr(args, "emit_receipt") and args.emit_receipt:
+    if public_key_bytes is not None and chain_result.status != MirrorStatus.ERROR:
+        checked, auth_errors = authenticate_anchors(labelled, public_key_bytes)
+        chain_result.signatures_checked = checked
+        if auth_errors:
+            chain_result.status = MirrorStatus.FAIL
+            chain_result.errors.extend(auth_errors)
+
+    exit_code, message = _mirror_verdict(
+        chain_result,
+        key_given=public_key_bytes is not None,
+        skip_requested=getattr(args, "skip_signatures", False),
+    )
+
+    # Format and output
+    from specora_verify.key_source import attach_key_source
+
+    print(
+        attach_key_source(
+            format_anchor_chain_result(chain_result, output_format=args.format),
+            key_source if chain_result.signatures_checked else None,
+            args.format,
+        )
+    )
+    _print_mirror_message(message, args.format)
+
+    # Emit receipt if requested. main() writes it once the final verdict,
+    # after the key pin rule, is known, so it matches the exit code.
+    if getattr(args, "emit_receipt", None):
         from specora_verify import __version__
 
         receipt = create_anchor_chain_receipt(
             chain_result,
             verifier_version=__version__,
+            public_key_fingerprint=key_source.fingerprint if key_source else None,
         )
-        try:
-            args.emit_receipt.write_text(receipt.to_json(), encoding="utf-8")
-            if args.format == "text":
-                print(f"\nReceipt written to: {args.emit_receipt}")
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to write receipt: {e}",
-                    output_format=args.format,
-                    code="WRITE_ERROR",
-                ),
-                file=sys.stderr,
-            )
+        _queue_receipt(
+            args,
+            receipt.to_dict(),
+            verdict=chain_result.verdict,
+            limitations=chain_result.limitations,
+        )
 
-    return status_to_exit_code(chain_result.status)
+    return exit_code
 
 
 # =============================================================================
@@ -2980,10 +4419,10 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
 
     # Load anchor for hash comparison if provided
     expected_anchor_hash = None
-    if hasattr(args, "anchor") and args.anchor:
-        anchor_data = _load_json_file(args.anchor, args.format)
-        if anchor_data:
-            expected_anchor_hash = anchor_data.get("anchor_hash")
+    if getattr(args, "anchor", None):
+        expected_anchor_hash = _expected_anchor_hash(args)
+        if expected_anchor_hash is None:
+            return EXIT_ERROR
 
     # Validate statement
     result = validate_witness_statement(
@@ -2994,18 +4433,64 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
     )
 
     # Format and output
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_witness_statement_result(
-            result,
-            output_format=args.format,
-            file_path=str(args.statement),
+        attach_key_source(
+            format_witness_statement_result(
+                result,
+                output_format=args.format,
+                file_path=str(args.statement),
+            ),
+            _registry_key_source(args.registry) if registry is not None else None,
+            args.format,
         )
     )
 
-    if result.valid:
-        return EXIT_PASS
+    return _signed_result_exit_code(
+        result.valid,
+        signature_checked=result.signature_valid,
+        skip_requested=getattr(args, "skip_signature", False),
+        args=args,
+        reason="no --registry supplied",
+    )
+
+
+def _signed_result_exit_code(
+    valid: bool,
+    *,
+    signature_checked: bool,
+    skip_requested: bool,
+    args: argparse.Namespace,
+    reason: str,
+) -> int:
+    """Exit code for a single signed object whose other checks are done.
+
+    A passing result whose signature was not checked is VERIFIED_LIMITED:
+    exit 1, or exit 0 only when the caller explicitly asked to skip it.
+    """
+    from specora_verify.verdict import (
+        FAILED,
+        LIMIT_SIGNATURES_NOT_CHECKED,
+        VERIFIED,
+        VERIFIED_LIMITED,
+        describe,
+        exit_code_for,
+    )
+
+    if not valid:
+        verdict = FAILED
+    elif signature_checked:
+        verdict = VERIFIED
     else:
-        return EXIT_FAIL
+        verdict = VERIFIED_LIMITED
+        _note_limitations(args, LIMIT_SIGNATURES_NOT_CHECKED)
+        if args.format == "text":
+            print(
+                f"Verdict: {describe(verdict, [LIMIT_SIGNATURES_NOT_CHECKED])} - {reason}",
+                file=sys.stderr,
+            )
+    return exit_code_for(verdict, limitation_accepted=skip_requested)
 
 
 def cmd_witness_verify_network(args: argparse.Namespace) -> int:
@@ -3043,6 +4528,23 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
 
     # Load statements from directory
     fetch_results = load_local_witness_statements_dir(args.statements_dir)
+    load_failures = [r for r in fetch_results if not r.success or not r.statement]
+    if load_failures and any(r.success or r.statement for r in fetch_results):
+        # Every statement file in the directory must load; one that does not
+        # is not silently left out of the count.
+        from specora_verify.verdict import FAILED
+
+        print(
+            format_error(
+                "Witness statement file(s) could not be loaded: "
+                + "; ".join(f"{r.source_path}: {r.error}" for r in load_failures),
+                output_format=args.format,
+                code="STATEMENT_LOAD_ERROR",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
     statements = [r.statement for r in fetch_results if r.success and r.statement]
 
     if not statements:
@@ -3058,10 +4560,10 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
 
     # Load anchor for hash comparison if provided
     expected_anchor_hash = None
-    if hasattr(args, "anchor") and args.anchor:
-        anchor_data = _load_json_file(args.anchor, args.format)
-        if anchor_data:
-            expected_anchor_hash = anchor_data.get("anchor_hash")
+    if getattr(args, "anchor", None):
+        expected_anchor_hash = _expected_anchor_hash(args)
+        if expected_anchor_hash is None:
+            return EXIT_ERROR
 
     # Verify quorum
     quorum_required = getattr(args, "min_witnesses", 2)
@@ -3074,10 +4576,19 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
     )
 
     # Format and output
-    print(format_witness_quorum_result(result, output_format=args.format))
+    from specora_verify.key_source import attach_key_source
 
-    # Emit receipt if requested
-    if hasattr(args, "emit_receipt") and args.emit_receipt:
+    print(
+        attach_key_source(
+            format_witness_quorum_result(result, output_format=args.format),
+            _registry_key_source(args.registry),
+            args.format,
+        )
+    )
+
+    # Emit receipt if requested. main() writes it once the final verdict,
+    # after the key pin rule, is known, so it matches the exit code.
+    if getattr(args, "emit_receipt", None):
         from specora_verify import __version__
 
         receipt = create_witness_receipt(
@@ -3085,21 +4596,46 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
             registry=registry,
             verifier_version=__version__,
         )
-        try:
-            args.emit_receipt.write_text(receipt.to_json(), encoding="utf-8")
-            if args.format == "text":
-                print(f"\nReceipt written to: {args.emit_receipt}")
-        except Exception as e:
+        _queue_receipt(
+            args,
+            receipt.to_dict(),
+            verdict=None,
+            limitations=_skip_limitation(args),
+            key_source=None if args.skip_signature else _registry_key_source(args.registry),
+        )
+
+    if getattr(args, "skip_signature", False) and result.status.value in ("pass", "warn"):
+        from specora_verify.verdict import LIMIT_SIGNATURES_NOT_CHECKED, VERIFIED_LIMITED, describe
+
+        if args.format == "text":
             print(
-                format_error(
-                    f"Failed to write receipt: {e}",
-                    output_format=args.format,
-                    code="WRITE_ERROR",
-                ),
+                f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_SIGNATURES_NOT_CHECKED])}"
+                " - --dangerously-skip-signature given",
                 file=sys.stderr,
             )
+    if result.status.value == "warn":
+        from specora_verify.verdict import LIMIT_WITNESSES_NOT_ALL_VALID
 
+        _note_limitations(args, LIMIT_WITNESSES_NOT_ALL_VALID)
     return witness_status_to_exit_code(result.status)
+
+
+def _expected_anchor_hash(args: argparse.Namespace) -> str | None:
+    """Read anchor_hash from --anchor; print an error and return None if unusable."""
+    anchor_data = _load_json_file(args.anchor, args.format)
+    value = anchor_data.get("anchor_hash") if isinstance(anchor_data, dict) else None
+    if isinstance(value, str) and value:
+        return value
+    if anchor_data is not None:
+        print(
+            format_error(
+                f"--anchor file has no anchor_hash string: {args.anchor}",
+                output_format=args.format,
+                code="ANCHOR_ERROR",
+            ),
+            file=sys.stderr,
+        )
+    return None
 
 
 def cmd_witness_registry_info(args: argparse.Namespace) -> int:
@@ -3137,6 +4673,12 @@ def cmd_registry_verify(args: argparse.Namespace) -> int:
 
     Verifies a single registry snapshot signature and structure.
     """
+    conflict = _conflicting_options(
+        args, {"public_key": "--public-key", "skip_signature": "--dangerously-skip-signature"}
+    )
+    if conflict is not None:
+        return conflict
+
     # Block skip_signature in CI mode
     ci_error = _check_skip_signature_in_ci(args)
     if ci_error is not None:
@@ -3179,6 +4721,18 @@ def cmd_registry_verify(args: argparse.Namespace) -> int:
             )
             return EXIT_ERROR
 
+    key_source = None
+    if public_key is not None and not getattr(args, "skip_signature", False):
+        key_source = _caller_key_source(args, public_key, "--public-key", pin_required=True)
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(
+            args, "--public-key (without --dangerously-skip-signature)"
+        )
+        if usage is not None:
+            return usage
+
     # Validate snapshot
     result = validate_registry_snapshot(
         snapshot=snapshot,
@@ -3188,37 +4742,38 @@ def cmd_registry_verify(args: argparse.Namespace) -> int:
     )
 
     # Format and output
+    from specora_verify.key_source import attach_key_source
+
     print(
-        format_registry_snapshot_result(
-            result,
-            output_format=args.format,
-            file_path=str(args.snapshot),
+        attach_key_source(
+            format_registry_snapshot_result(
+                result,
+                output_format=args.format,
+                file_path=str(args.snapshot),
+            ),
+            key_source,
+            args.format,
         )
     )
 
-    # Emit receipt if requested
-    if hasattr(args, "emit_receipt") and args.emit_receipt:
+    # Emit receipt if requested. main() writes it once the final verdict,
+    # after the key pin rule, is known, so it matches the exit code.
+    if getattr(args, "emit_receipt", None):
         from specora_verify import __version__
 
         receipt = create_registry_receipt(
             result=result,
             verifier_version=__version__,
         )
-        try:
-            args.emit_receipt.write_text(receipt.to_json(), encoding="utf-8")
-            if args.format == "text":
-                print(f"\nReceipt written to: {args.emit_receipt}")
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to write receipt: {e}",
-                    output_format=args.format,
-                    code="WRITE_ERROR",
-                ),
-                file=sys.stderr,
-            )
+        _queue_receipt(args, receipt.to_dict(), verdict=None, limitations=_skip_limitation(args))
 
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    return _signed_result_exit_code(
+        result.valid,
+        signature_checked=result.signature_valid,
+        skip_requested=getattr(args, "skip_signature", False),
+        args=args,
+        reason="no --public-key supplied",
+    )
 
 
 def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
@@ -3226,6 +4781,12 @@ def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
 
     Verifies a chain of registry snapshots.
     """
+    conflict = _conflicting_options(
+        args, {"public_key": "--public-key", "skip_signature": "--dangerously-skip-signature"}
+    )
+    if conflict is not None:
+        return conflict
+
     # Block skip_signature in CI mode
     ci_error = _check_skip_signature_in_ci(args)
     if ci_error is not None:
@@ -3241,6 +4802,23 @@ def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
 
     # Load snapshots from directory
     snapshots, load_errors = load_registry_snapshots_sorted(args.snapshots_dir)
+
+    # A file that cannot be read as a snapshot is never dropped silently: the
+    # chain would be checked with a gap and could still pass.
+    if load_errors:
+        from specora_verify.verdict import FAILED
+
+        print(
+            format_error(
+                "Some files in the snapshot directory could not be loaded; the chain "
+                "was not checked: " + "; ".join(load_errors),
+                output_format=args.format,
+                code="SNAPSHOT_LOAD_ERROR",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
 
     if not snapshots:
         print(
@@ -3269,6 +4847,18 @@ def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
             )
             return EXIT_ERROR
 
+    key_source = None
+    if public_key is not None and not getattr(args, "skip_signature", False):
+        key_source = _caller_key_source(args, public_key, "--public-key", pin_required=True)
+        if isinstance(key_source, int):
+            return key_source
+    else:
+        usage = _expect_fingerprint_without_key(
+            args, "--public-key (without --dangerously-skip-signature)"
+        )
+        if usage is not None:
+            return usage
+
     # Verify chain
     result = verify_registry_chain(
         snapshots=snapshots,
@@ -3278,30 +4868,41 @@ def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
     )
 
     # Format and output
-    print(format_registry_chain_result(result, output_format=args.format))
+    from specora_verify.key_source import attach_key_source
 
-    # Emit receipt if requested
-    if hasattr(args, "emit_receipt") and args.emit_receipt:
+    print(
+        attach_key_source(
+            format_registry_chain_result(result, output_format=args.format),
+            key_source,
+            args.format,
+        )
+    )
+
+    # Emit receipt if requested. main() writes it once the final verdict,
+    # after the key pin rule, is known, so it matches the exit code.
+    if getattr(args, "emit_receipt", None):
         from specora_verify import __version__
 
         receipt = create_registry_receipt(
             result=result,
             verifier_version=__version__,
         )
-        try:
-            args.emit_receipt.write_text(receipt.to_json(), encoding="utf-8")
-            if args.format == "text":
-                print(f"\nReceipt written to: {args.emit_receipt}")
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to write receipt: {e}",
-                    output_format=args.format,
-                    code="WRITE_ERROR",
-                ),
-                file=sys.stderr,
-            )
+        _queue_receipt(args, receipt.to_dict(), verdict=None, limitations=_skip_limitation(args))
 
+    if getattr(args, "skip_signature", False) and result.status.value == "pass":
+        # Every other check passed, but no signature was checked: say so,
+        # as the other skip paths do. The skip flag accepts the limitation.
+        return _signed_result_exit_code(
+            True,
+            signature_checked=False,
+            skip_requested=True,
+            args=args,
+            reason="--dangerously-skip-signature",
+        )
+    if public_key is None and result.status.value == "warn":
+        from specora_verify.verdict import LIMIT_SIGNATURES_NOT_CHECKED
+
+        _note_limitations(args, LIMIT_SIGNATURES_NOT_CHECKED)
     return get_exit_code(result.status)
 
 
@@ -3355,6 +4956,16 @@ def cmd_stp_verify(args: argparse.Namespace) -> int:
 
     Verify STP message against protocol schema.
     """
+    if args.check_seal and not getattr(args, "expected_seal", None):
+        print(
+            format_error(
+                "--check-seal needs --expected-seal: a seal compared with nothing is not checked.",
+                output_format=args.format,
+                code="USAGE_ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     payload = _load_json_file(args.file, args.format)
     if payload is None:
         return EXIT_ERROR
@@ -3363,7 +4974,7 @@ def cmd_stp_verify(args: argparse.Namespace) -> int:
         payload,
         message_type=args.schema,
         strict=args.strict,
-        check_seal=args.check_seal,
+        check_seal=args.check_seal or bool(getattr(args, "expected_seal", None)),
         expected_seal=args.expected_seal if hasattr(args, "expected_seal") else None,
     )
     print(format_stp_verify_result(result, output_format=args.format, file_path=str(args.file)))
@@ -3386,11 +4997,20 @@ def cmd_stp_simulate(args: argparse.Namespace) -> int:
         if default_policy.exists():
             policy_path = default_policy
 
+    # A policy that cannot be read is an error, not a simulated block.
+    policy_data = None
+    if policy_path is not None:
+        policy_data = _load_json_file(Path(policy_path), args.format)
+        if policy_data is None:
+            return EXIT_ERROR
+
     result = simulate_stp_decision(
         payload,
-        policy_path=policy_path,
+        policy_data=policy_data,
         trust_score=args.trust_score,
     )
+    if policy_path is not None:
+        result.policy_path = str(policy_path)
     print(format_stp_simulate_result(result, output_format=args.format))
     return EXIT_PASS
 
@@ -3419,7 +5039,28 @@ def cmd_stp_vectors_verify(args: argparse.Namespace) -> int:
 
     Verify STP golden test vectors.
     """
-    result = verify_stp_vectors(args.vectors_dir)
+    from specora_verify.validators.stp import DEFAULT_STP_VECTORS_DIR
+    from specora_verify.verdict import NOT_VERIFIED
+
+    vectors_dir = args.vectors_dir or DEFAULT_STP_VECTORS_DIR
+    if not Path(vectors_dir).is_dir():
+        where = (
+            "This release ships no STP message vectors"
+            if args.vectors_dir is None
+            else f"STP vectors directory not found: {vectors_dir}"
+        )
+        print(
+            format_error(
+                f"{where}; nothing was verified. Give --vectors-dir with a directory "
+                "of STP vectors to check them.",
+                output_format=args.format,
+                code="NO_VECTORS",
+                verdict=NOT_VERIFIED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    result = verify_stp_vectors(vectors_dir)
     print(format_stp_vectors_result(result, output_format=args.format))
     return EXIT_PASS if result.valid else EXIT_FAIL
 
@@ -3465,12 +5106,17 @@ def cmd_stp_certify_check(args: argparse.Namespace) -> int:
 
     Check STP certification bundle against tier requirements.
     """
+    from specora_verify.verdict import exit_code_for
+
     result = check_stp_certification_bundle(
         bundle_path=args.bundle,
         tier=args.tier,
     )
     print(format_stp_certification_check_result(result, output_format=args.format))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    return exit_code_for(
+        result.verdict,
+        limitation_accepted=getattr(args, "allow_unverified_requirements", False),
+    )
 
 
 def cmd_stp_certify_attest(args: argparse.Namespace) -> int:
@@ -3499,13 +5145,26 @@ def cmd_stp_certify_attest(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     # Validate the generated attestation
+    from specora_verify.validators.stp_certification import check_stp_certification_bundle
+    from specora_verify.verdict import describe, exit_code_for
+
     result = validate_stp_certification_attestation(attestation)
     print(
         format_stp_certification_attestation_result(
             result, output_format=args.format, file_path=str(args.out)
         )
     )
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    check = check_stp_certification_bundle(args.bundle, args.tier)
+    if args.format == "text":
+        print(f"Bundle check:     {describe(check.verdict, check.limitations)}")
+        print(
+            "Requirements met: 0 (this tool does not test requirements; the "
+            "attestation lists them as missing, so it does not pass "
+            "`stp certify verify`)"
+        )
+    if not result.valid:
+        return EXIT_FAIL
+    return exit_code_for(check.verdict)
 
 
 def cmd_stp_certify_verify(args: argparse.Namespace) -> int:
@@ -3526,7 +5185,16 @@ def cmd_stp_certify_verify(args: argparse.Namespace) -> int:
             result, output_format=args.format, file_path=str(args.file)
         )
     )
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if not result.valid:
+        return EXIT_FAIL
+    from specora_verify.verdict import LIMIT_EVIDENCE_NOT_CHECKED
+
+    # Structure only: the evidence hashes are not compared with any bundle.
+    return _limited_pass(
+        LIMIT_EVIDENCE_NOT_CHECKED,
+        "structure only; the evidence hashes were not compared with any bundle",
+        args,
+    )
 
 
 def cmd_stp_certify_vectors_verify(args: argparse.Namespace) -> int:
@@ -3540,9 +5208,62 @@ def cmd_stp_certify_vectors_verify(args: argparse.Namespace) -> int:
     return EXIT_PASS if result.valid else EXIT_FAIL
 
 
+def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Check the global options, run the command and settle its exit code.
+
+    Returns the exit code after the key pin rule and before ``--ci`` mapping;
+    a queued receipt has been written by then.
+    """
+    # Load revocation list if provided
+    args.revocation_list_data = None
+    if hasattr(args, "revocation_list") and args.revocation_list:
+        try:
+            from specora_verify.revocation import load_revocation_list
+
+            args.revocation_list_data = load_revocation_list(args.revocation_list)
+            for conflict in args.revocation_list_data.conflicts:
+                print(f"Warning: {conflict}", file=sys.stderr)
+        except Exception as e:
+            print(
+                format_error(
+                    f"Failed to load revocation list: {e}",
+                    output_format=args.format,
+                    code="REVOCATION_LIST_ERROR",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+
+    # Default require_trusted_key if not set
+    if not hasattr(args, "require_trusted_key"):
+        args.require_trusted_key = False
+
+    trust_usage = _trust_option_usage_error(args)
+    if trust_usage is not None:
+        return trust_usage
+
+    expected_usage = _expected_value_usage_error(args)
+    if expected_usage is not None:
+        return expected_usage
+
+    file_usage = _file_option_usage_error(args)
+    if file_usage is not None:
+        return file_usage
+
+    exit_code = _run_command(args, parser)
+    exit_code = _unpinned_key_exit(args, exit_code)
+    return _write_pending_receipt(args, exit_code)
+
+
 def main(argv: list[str] | None = None) -> NoReturn:
     """Main entry point."""
     parser = build_parser()
+    words = sys.argv[1:] if argv is None else argv
+    _Parser.json_requested = any(
+        word == "--format=json" or (word == "json" and words[i - 1] == "--format")
+        for i, word in enumerate(words)
+        if i > 0 or word == "--format=json"
+    )
     args = parser.parse_args(argv)
 
     # Default format attribute if not set
@@ -3553,29 +5274,209 @@ def main(argv: list[str] | None = None) -> NoReturn:
     if not hasattr(args, "ci"):
         args.ci = False
 
-    # Load revocation list if provided
-    args.revocation_list_data = None
-    if hasattr(args, "revocation_list") and args.revocation_list:
-        try:
-            from specora_verify.revocation import load_revocation_list
+    capture = args.format == "json" and _command_path(args) in _VERDICT_COMMANDS
+    if capture:
+        import contextlib
+        import io
 
-            args.revocation_list_data = load_revocation_list(args.revocation_list)
-        except Exception as e:
+        buffer = io.StringIO()
+        err_buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(err_buffer):
+                exit_code = _execute(args, parser)
+        except BaseException:
+            sys.stdout.write(buffer.getvalue())
+            sys.stderr.write(err_buffer.getvalue())
+            raise
+    else:
+        exit_code = _execute(args, parser)
+
+    # Apply CI mode exit code mapping
+    original_exit_code = exit_code
+    exit_code = map_exit_code_for_ci(exit_code, args.ci)
+
+    if capture:
+        # The result document states the mapping itself.
+        document, other_errors = _finish_json(
+            args, buffer.getvalue(), err_buffer.getvalue(), original_exit_code, exit_code
+        )
+        if other_errors:
+            sys.stderr.write(other_errors)
+        print(document)
+    elif args.ci and original_exit_code != exit_code:
+        original_name = exit_code_name(original_exit_code)
+        mapped_name = exit_code_name(exit_code)
+        if args.format == "json":
             print(
-                format_error(
-                    f"Failed to load revocation list: {e}",
-                    output_format=args.format,
-                    code="REVOCATION_LIST_ERROR",
+                json.dumps(
+                    {
+                        "ci_mode": True,
+                        "original_status": original_name,
+                        "mapped_status": mapped_name,
+                        "exit_code": exit_code,
+                    }
                 ),
                 file=sys.stderr,
             )
-            sys.exit(EXIT_ERROR)
+        else:
+            print(
+                f"\n[CI MODE] Status {original_name} mapped to {mapped_name} (exit {exit_code})",
+                file=sys.stderr,
+            )
 
-    # Default require_trusted_key if not set
-    if not hasattr(args, "require_trusted_key"):
-        args.require_trusted_key = False
+    sys.exit(exit_code)
 
-    # Route to appropriate handler
+
+# Options that pin an expected SHA-256 value, by argparse attribute.
+_EXPECTED_VALUE_OPTIONS = {
+    "expected_hash": "--expected-hash",
+    "expected": "--expected",
+    "expected_seal": "--expected-seal",
+}
+_HEX64_LOWER = re.compile(r"^[0-9a-f]{64}$")
+
+
+# Options that must name a file. An empty value becomes the current
+# directory, which must be refused before anything tries to read it.
+_FILE_OPTIONS = {
+    "public_key": "--public-key",
+    "signature": "--signature",
+    "issuer_key_file": "--issuer-key-file",
+    "private_key": "--private-key",
+    "artifact": "--artifact",
+    "manifest": "--manifest",
+    "log": "--log",
+}
+
+
+def _file_option_usage_error(args: argparse.Namespace) -> int | None:
+    """Refuse a file option whose value names a directory (or is empty)."""
+    for attr, flag in _FILE_OPTIONS.items():
+        value = getattr(args, attr, None)
+        if isinstance(value, Path) and value.is_dir():
+            print(
+                format_error(
+                    f"{flag} must name a file, got a directory ({str(value)!r}; an empty "
+                    "value names the current directory). Nothing was verified.",
+                    output_format=getattr(args, "format", "text"),
+                    code="USAGE_ERROR",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+    return None
+
+
+def _expected_value_usage_error(args: argparse.Namespace) -> int | None:
+    """Refuse an expected hash that is empty or not 64 lowercase hex characters.
+
+    An empty value used to be treated as "not given", so a script whose hash
+    variable came out empty skipped the comparison it asked for.
+    """
+    for attr, flag in _EXPECTED_VALUE_OPTIONS.items():
+        value = getattr(args, attr, None)
+        if value is None or _HEX64_LOWER.match(value):
+            continue
+        shown = "an empty value" if not value.strip() else f"'{value}'"
+        message = (
+            f"{flag} must be a SHA-256 hash (64 lowercase hex characters), got {shown}. "
+            "Nothing was verified."
+        )
+        print(format_error(message, output_format=args.format, code="USAGE_ERROR"), file=sys.stderr)
+        return EXIT_ERROR
+    return None
+
+
+# Commands that apply --revocation-list and --require-trusted-key.
+_TRUST_OPTION_COMMANDS = frozenset({"verify", "emit-receipt"})
+
+
+def _trust_option_usage_error(args: argparse.Namespace) -> int | None:
+    """Refuse key-trust options that the chosen command would not apply."""
+    given = []
+    if getattr(args, "revocation_list", None):
+        given.append("--revocation-list")
+    if getattr(args, "require_trusted_key", False):
+        given.append("--require-trusted-key")
+    if not given:
+        return None
+    message = None
+    if getattr(args, "command", None) not in _TRUST_OPTION_COMMANDS:
+        message = (
+            f"{' and '.join(given)} only apply to: {', '.join(sorted(_TRUST_OPTION_COMMANDS))}. "
+            f"'{getattr(args, 'command', None)}' does not check key trust."
+        )
+    elif "--require-trusted-key" in given and "--revocation-list" not in given:
+        message = "--require-trusted-key needs --revocation-list: there is nothing to check."
+    elif args.command == "emit-receipt" and not getattr(args, "public_key", None):
+        message = f"{' and '.join(given)} need --public-key: there is no key to check."
+    if message is None:
+        return None
+    print(format_error(message, output_format=args.format, code="USAGE_ERROR"), file=sys.stderr)
+    return EXIT_ERROR
+
+
+def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Run the selected command, mapping exceptions to verdicts.
+
+    A missing optional crypto backend is NOT_VERIFIED (exit 3). Any other
+    unexpected exception is an internal ERROR (exit 3). Neither is ever
+    reported as a warning or as an ordinary verification failure.
+    """
+    from specora_verify.errors import CryptoUnavailableError
+    from specora_verify.verdict import ERROR, NOT_VERIFIED
+
+    try:
+        return _dispatch(args, parser)
+    except InputRejectedError as exc:
+        return exc.exit_code
+    except DuplicateKeyError as exc:
+        from specora_verify.verdict import FAILED
+
+        print(
+            format_error(
+                f"{exc}. The input is ambiguous and was not checked.",
+                output_format=args.format,
+                code="DUPLICATE_KEY",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    except CryptoUnavailableError as exc:
+        print(
+            format_error(
+                f"{exc.message} No verdict was reached for this input.",
+                output_format=args.format,
+                code=exc.code,
+                verdict=NOT_VERIFIED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    except Exception as exc:  # top-level boundary: report, never re-raise
+        if getattr(args, "verbose", False):
+            import traceback
+
+            traceback.print_exc()
+        detail = str(exc) or type(exc).__name__
+        if isinstance(exc, RecursionError):
+            detail = "input nesting too deep"
+        print(
+            format_error(
+                f"Internal error ({type(exc).__name__}): {detail}. "
+                "No verdict was reached for this input.",
+                output_format=args.format,
+                code="INTERNAL_ERROR",
+                verdict=ERROR,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+
+def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Route to the handler for the selected command."""
     exit_code = EXIT_ERROR
 
     if args.command == "verify":
@@ -3742,33 +5643,7 @@ def main(argv: list[str] | None = None) -> NoReturn:
     else:
         parser.print_help()
 
-    # Apply CI mode exit code mapping
-    original_exit_code = exit_code
-    exit_code = map_exit_code_for_ci(exit_code, args.ci)
-
-    # If CI mode changed the exit code, output a message
-    if args.ci and original_exit_code != exit_code:
-        original_name = exit_code_name(original_exit_code)
-        mapped_name = exit_code_name(exit_code)
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "ci_mode": True,
-                        "original_status": original_name,
-                        "mapped_status": mapped_name,
-                        "exit_code": exit_code,
-                    }
-                ),
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"\n[CI MODE] Status {original_name} mapped to {mapped_name} (exit {exit_code})",
-                file=sys.stderr,
-            )
-
-    sys.exit(exit_code)
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -1,10 +1,15 @@
 """Exit codes and error definitions for specora-verify.
 
 Exit code contract (RCP-96):
-- 0: PASS - Verification succeeded
-- 1: WARN - Non-fatal issues detected (e.g., retired key, unknown key trust)
+- 0: PASS - Verification succeeded over at least one item
+- 1: WARN - Checks that ran passed, but a check did not run or key trust is
+  unknown (e.g., no key supplied, retired key, unknown key trust)
 - 2: FAIL - Verification failed (hash mismatch, invalid structure, revoked key)
-- 3: ERROR - Operational error (file not found, parse error, etc.)
+  or there was nothing to verify (zero items)
+- 3: ERROR - No verdict reached: operational error (file not found, bad
+  arguments), a required optional dependency is missing, or an internal error
+
+See ``specora_verify.verdict`` for the verdict names behind these codes.
 
 CI Mode:
 - With --ci flag, WARN (1) is mapped to FAIL (2) for pipeline compatibility.
@@ -55,6 +60,22 @@ class VerificationError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class CryptoUnavailableError(VerificationError):
+    """A signature or key check was required but ``cryptography`` is not installed.
+
+    Raised instead of skipping the check, so that a missing optional dependency
+    can never turn into a passing result. The CLI reports it as NOT_VERIFIED
+    with exit code 3.
+    """
+
+    def __init__(self, what: str = "Signature verification") -> None:
+        super().__init__(
+            "CRYPTO_MISSING",
+            f"{what} requires the 'cryptography' package, which is not installed. "
+            "Install with: pip install specora-verify[crypto]",
+        )
 
 
 class FileNotFoundError(VerificationError):

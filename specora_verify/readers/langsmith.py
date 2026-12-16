@@ -88,6 +88,7 @@ from typing import Any
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.errors import ReaderIOError, ReaderSchemaError
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
 
 _PROVIDER = "langsmith"
@@ -306,15 +307,15 @@ class LangSmithReader:
             first_nonspace = stripped.lstrip()[0]
             if first_nonspace == "{":
                 try:
-                    parsed = json.loads(stripped)
+                    parsed = loads_strict(stripped)
                 except json.JSONDecodeError:
                     return self._parse_jsonl(raw, strict=strict)
                 return self._extract_from_parsed(parsed)
             if first_nonspace == "[":
-                parsed = json.loads(stripped)
+                parsed = loads_strict(stripped)
                 return self._extract_from_parsed(parsed)
         try:
-            parsed = json.loads(stripped)
+            parsed = loads_strict(stripped)
         except json.JSONDecodeError as exc:
             raise ReaderSchemaError(_PROVIDER, f"input is not valid JSON: {exc.msg}") from exc
         return self._extract_from_parsed(parsed)
@@ -351,7 +352,7 @@ class LangSmithReader:
             if not line.strip():
                 continue
             try:
-                runs.append(json.loads(line))
+                runs.append(loads_strict(line))
             except json.JSONDecodeError as exc:
                 if strict:
                     raise ReaderSchemaError(

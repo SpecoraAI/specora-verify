@@ -40,7 +40,13 @@ __all__ = [
     "is_preview_reader",
     "PREVIEW_LABEL",
     "PREVIEW_WARNING",
+    "READERS_THAT_USE_PUBLIC_KEY",
 ]
+
+# Readers that verify upstream per-record signatures with --public-key. The
+# CLI refuses --public-key for every other reader: it would have nothing to
+# check the key against.
+READERS_THAT_USE_PUBLIC_KEY: frozenset[str] = frozenset({"anthropic"})
 
 
 @dataclass(frozen=True)

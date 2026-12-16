@@ -1,7 +1,7 @@
 # Specora Wire Spec v1.0
 
 **Status:** Normative. Ratified 2026-04-15.
-**Version:** 1.0.0
+**Version:** 1.0.1 (documentation corrections only; no normative change from 1.0.0, see [§10](#10-change-log))
 **License:** Apache 2.0 (same as the `specora-verify` repository)
 **Canonical location:** `docs/wire-spec-v1.0.md` in [`SpecoraAI/specora-verify`](https://github.com/SpecoraAI/specora-verify)
 **Editor of record:** Specora Engineering lead + Formal methods reviewer
@@ -214,7 +214,7 @@ Where `sort_keys_recursive` walks the object tree and sorts every `dict` by key 
 
 ### 3.3 Reference implementations
 
-- **Producer side:** [`services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py`](https://github.com/SpecoraAI/specora-platform/blob/a0b1af5e11110357bd821aca0eed86a967b9010e/services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py) (Frozen Canonicalizer v1.0.0, ratified 2026-03-04, commit `a0b1af5e`). The constant `CANONICALIZER_VERSION = "1.0.0"` is the normative version marker.
+- **Producer side:** the Frozen Canonicalizer v1.0.0, ratified 2026-03-04. Its source is not published. The constant `CANONICALIZER_VERSION = "1.0.0"` is the normative version marker. A public reader checks conformance through the golden vectors described in [vectors.md](vectors.md).
 - **Verifier side:** [`specora_verify/canonical.py`](../specora_verify/canonical.py) in this repo.
 
 The two MUST produce byte-identical output on the intersection of their input types (primitives and containers). Any divergence is a bug in the verifier side — the producer side is frozen.
@@ -229,9 +229,16 @@ The algorithm in §3.1 is **compatible with** RFC 8785 (JSON Canonicalization Sc
 
 v1.1 **MAY** add an `--rfc8785` mode for producers that need strict JCS interop. v1.0 does not.
 
-### 3.5 Lean proof
+### 3.5 Formal proof status
 
-The canonicalization determinism invariant is formally proven in [`formal/lean/Specora/Canonicalizer.lean`](https://github.com/SpecoraAI/specora-platform/blob/f9f7e574895ef2c42803b9c1206ba820b2739861/formal/lean/Specora/Canonicalizer.lean) (commit `f9f7e574`). The proof covers invariants `INV-AGENT-SEAL-001`, `INV-VERIFY-001`, `INV-VERIFY-002` — alphabetic key sorting, no-whitespace compaction, Unicode normalization — against the Python reference implementation. The Lean proof is a normative companion to this spec: any change to §3.2 that invalidates the proof is a v2.0 break, not a v1.x evolution.
+No machine-checked proof covers the canonicalization rules in §3.
+
+Version 1.0.0 of this spec said that a Lean proof established canonicalization determinism (key sorting, whitespace compaction and Unicode handling) against the Python reference implementation, and called that proof a normative companion to this spec. That was not accurate, and the statement is withdrawn:
+
+- The Lean theorems attached to these properties restate their own hypotheses or are true of any function. The Lean model does not model key sorting, separators or Unicode escaping at all.
+- Every theorem is about a Lean model. Nothing links the model to the producer's code or to this verifier: there is no refinement mapping, code extraction or differential test.
+
+What does support §3 today is executable and public: the golden vectors described in [vectors.md](vectors.md) and the conformance tests in this repository, which any reader can run with `python -m pytest`. A change to §3 is a v2.0 change because of the versioning policy in §6, not because of any proof.
 
 ---
 
@@ -303,7 +310,7 @@ Payloads are content-addressed by SHA-256 over their canonical form. This is the
 See [`versioning-policy.md`](versioning-policy.md) for the normative version-management rules. Summary:
 
 - **v1.0.x** — patch. Doc clarifications only. Zero normative change. Examples: fixing a typo in §2.6, tightening prose in §3.4, adding a new example under §3.2.
-- **v1.1** — minor. MAY add new optional fields, new payload types, or a new `signature_covers` value. MUST include a migration note in §10 **and** MUST be accompanied by a co-updated Frozen Canonicalizer version in [`canonicalizer.py`](https://github.com/SpecoraAI/specora-platform/blob/main/services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py) if the change affects canonicalization. Existing v1.0 vectors MUST still validate against v1.1 schemas.
+- **v1.1**: minor. MAY add new optional fields, new payload types, or a new `signature_covers` value. MUST include a migration note in §10 **and** MUST be accompanied by a new Frozen Canonicalizer version (`CANONICALIZER_VERSION`) if the change affects canonicalization. Existing v1.0 vectors MUST still validate against v1.1 schemas.
 - **v2.0** — major. Only for canonicalization changes, signing-algorithm changes, or field removals. Requires CEO + Formal methods reviewer sign-off and a documented migration path for existing bundles. v1.x vectors are NOT required to validate under v2.0 schemas.
 
 The Frozen Canonicalizer constraint (§3.3) is the load-bearing rule: the spec cannot drift from the implementation, because the implementation is frozen and any change to it is itself a version bump.
@@ -363,8 +370,7 @@ The test [`tests/test_wire_spec_schemas.py`](../tests/test_wire_spec_schemas.py)
 - **[`specora_verify/canonical.py`](../specora_verify/canonical.py)** — verifier-side reference implementation of §3.
 - **[`specora_verify/signature.py`](../specora_verify/signature.py)** — verifier-side reference implementation of §4.
 - **[`specora_verify/hash.py`](../specora_verify/hash.py)** — verifier-side reference implementation of §5.
-- **Frozen Canonicalizer v1.0.0** — producer-side reference at [`canonicalizer.py`](https://github.com/SpecoraAI/specora-platform/blob/a0b1af5e11110357bd821aca0eed86a967b9010e/services/prspec-api/src/prspec_api/agent_execution/canonicalizer.py), commit `a0b1af5e`.
-- **Lean canonicalizer proof** — formal companion at [`Canonicalizer.lean`](https://github.com/SpecoraAI/specora-platform/blob/f9f7e574895ef2c42803b9c1206ba820b2739861/formal/lean/Specora/Canonicalizer.lean), commit `f9f7e574`.
+- **Frozen Canonicalizer v1.0.0**: producer-side implementation of §3, identified by `CANONICALIZER_VERSION = "1.0.0"`. Its source is not published; the golden vectors described in [vectors.md](vectors.md) are the public, testable form of §3.
 
 ### 9.2 Informative (useful context, not required)
 
@@ -379,4 +385,5 @@ The test [`tests/test_wire_spec_schemas.py`](../tests/test_wire_spec_schemas.py)
 
 | Version | Date | Change | Canonicalizer | Author |
 |---|---|---|---|---|
-| **v1.0.0** | 2026-04-15 | Initial ratified release. Seven canonical payload types (Attestation Manifest, Proof Manifest, Anchor Payload, Anchor Receipt, Certification Attestation, STP Certification Attestation, Signed Artifact Envelope). Canonicalization rules §3 fixed. Ed25519 signing envelope §4 fixed. SHA-256 hashing §5 fixed. Executable conformance test `tests/test_wire_spec_schemas.py` validates seven golden vectors. Frozen Canonicalizer v1.0.0 (commit `a0b1af5e`) is the producer-side reference. Lean proof (commit `f9f7e574`) is the formal companion. Ratified by A02 emergency remediation session (Engineering lead + Formal methods reviewer) under [`b01-reader-design-notes-2026-Q2.md §9.2`](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/b01-reader-design-notes-2026-Q2.md). | v1.0.0 (commit `a0b1af5e`) | Specora Engineering lead + Formal methods reviewer |
+| **v1.0.0** | 2026-04-15 | Initial ratified release. Seven canonical payload types (Attestation Manifest, Proof Manifest, Anchor Payload, Anchor Receipt, Certification Attestation, STP Certification Attestation, Signed Artifact Envelope). Canonicalization rules §3 fixed. Ed25519 signing envelope §4 fixed. SHA-256 hashing §5 fixed. Executable conformance test `tests/test_wire_spec_schemas.py` validates seven golden vectors. Frozen Canonicalizer v1.0.0 is the producer-side reference. Named a Lean proof as formal companion (withdrawn in v1.0.1). Ratified by the Specora Engineering lead and Formal methods reviewer. | v1.0.0 | Specora Engineering lead + Formal methods reviewer |
+| **v1.0.1** | RELEASE-DATE-TBD | Documentation corrections only; no normative change. §3.5 corrected: no machine-checked proof covers §3, and the Lean proof is no longer named as a companion. §3.3 and §9.1 no longer link to source code that is not public. | v1.0.0 | Specora Engineering |

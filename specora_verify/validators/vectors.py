@@ -15,6 +15,7 @@ from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
 from specora_verify.hash import sha256_hex
+from specora_verify.jsonload import loads_strict
 
 # Default vectors directory (relative to repo root)
 DEFAULT_VECTORS_DIR = Path(__file__).parent.parent / "vectors" / "manifest"
@@ -94,7 +95,7 @@ def _load_vector_files(
     payload = None
     if json_file.exists():
         try:
-            payload = json.loads(json_file.read_text(encoding="utf-8"))
+            payload = loads_strict(json_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             errors.append(f"Failed to parse {json_file.name}: {e}")
     else:

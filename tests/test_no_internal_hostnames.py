@@ -8,7 +8,7 @@ exactly this guard post-launch.
 
 Detected patterns (scanned across all git-tracked text files):
 
-  * ``home.lab``  — home-lab / LAN host suffix (e.g. ``glitchtip.home.lab``)
+  * ``home.lab``  — home-lab / LAN host suffix (e.g. ``service.home.lab``)
   * ``*.internal``— internal-only DNS suffix (k8s service / corp), in a URL or
     as a multi-label host, so a Python attribute access like ``self.internal``
     is not a false positive.
@@ -123,9 +123,9 @@ def test_no_localhost_outside_tests_and_allowlist() -> None:
 @pytest.mark.parametrize(
     "sample,should_flag",
     [
-        ("connect to glitchtip.home.lab:9000", True),
-        ("https://prspec-api.specora.internal/v1", True),
-        ("postgres.db.internal:5432", True),
+        ("connect to service.home.lab:9000", True),
+        ("https://api.example.internal/v1", True),
+        ("db.example.internal:5432", True),
         ("self.internal_state = {}", False),
         ("return obj.internal", False),
         ("see api.specora.ai for the published root", False),

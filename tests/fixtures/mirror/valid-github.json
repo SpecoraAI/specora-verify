@@ -1,12 +1,12 @@
 {
-  "spec_id": "external-anchor",
-  "schema_version": "1.0.0",
-  "chain_head_index": 42,
-  "anchor_hash": "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5",
-  "previous_anchor_hash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  "schema_version": 1,
   "timestamp": "2026-03-01T00:00:00Z",
-  "manifest_hashes": {
-    "manifest_hash": "123abc456def789012345678901234567890123456789012345678901234abcd"
-  },
-  "publication_surfaces": ["github_release"]
+  "chain_head_index": 42,
+  "chain_head_hash": "3966db44d0b2a8fc9a3656f700824145cc7ee3e27779f4cc931d137693f04e52",
+  "chain_head_signature": "dW5zaWduZWQgZml4dHVyZQ==",
+  "chain_head_key_id": "fixture-key",
+  "previous_external_anchor_hash": "554c7d7668edd99c5ac31bc8f0bd04b422fb1f0daee0699a86efd59e65f367ec",
+  "anchor_hash": "88a9c8bdd0911e65d64f1bc86e841b74bf6c252476eae5b840bfeb59231a27e8",
+  "anchor_signature": "dW5zaWduZWQgZml4dHVyZQ==",
+  "anchor_key_id": "fixture-key"
 }

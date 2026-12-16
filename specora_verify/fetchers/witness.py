@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from specora_verify.jsonload import loads_strict
+
 
 @dataclass
 class WitnessStatementFetchResult:
@@ -58,7 +60,7 @@ def load_local_witness_statement(path: Path | str) -> WitnessStatementFetchResul
 
     try:
         content = path.read_text(encoding="utf-8")
-        statement = json.loads(content)
+        statement = loads_strict(content)
     except json.JSONDecodeError as e:
         return WitnessStatementFetchResult(
             success=False,

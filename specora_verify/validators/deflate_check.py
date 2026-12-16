@@ -1,0 +1,290 @@
+"""Walk a raw deflate stream (RFC 1951) and refuse what any common inflater refuses.
+
+``zlib`` decompresses the bytes the verifier hashes. This module is a second,
+independent reading of the same stream: it decodes every block header and
+every symbol, counts the output length without producing the output, and
+refuses a stream that zlib accepts but another inflater may not. In
+particular it refuses:
+
+- a dynamic block that declares length codes (more than 257 literal/length
+  codes) but no distance codes, which Info-ZIP ``unzip`` treats as invalid;
+- incomplete or over-subscribed code sets, except the single one-bit code
+  RFC 1951 allows for literal/length and distance codes;
+- a code-length repeat with no previous length, a repeat past the declared
+  code count, or a block with no end-of-block code;
+- reserved block types, literal/length symbols 286 and 287, distance symbols
+  30 and 31, and distances further back than the output so far;
+- stored blocks whose length and its complement disagree, and bytes after
+  the final block.
+
+The caller compares the length returned here with what zlib produced.
+"""
+
+from __future__ import annotations
+
+_LEN_BASE = (3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
+             115, 131, 163, 195, 227, 258)  # fmt: skip
+_LEN_EXTRA = (0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5,
+              0)  # fmt: skip
+_DIST_BASE = (1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025,
+              1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577)  # fmt: skip
+_DIST_EXTRA = (0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12,
+               12, 13, 13)  # fmt: skip
+_CL_ORDER = (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15)
+
+_CODES, _LITERALS, _DISTANCES = "code length", "literal/length", "distance"
+
+
+class DeflateRefusedError(Exception):
+    """The deflate stream is outside what every common inflater accepts."""
+
+
+def _reverse(code: int, length: int) -> int:
+    out = 0
+    for _ in range(length):
+        out = (out << 1) | (code & 1)
+        code >>= 1
+    return out
+
+
+def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[list[int], int]:
+    """Decoding table indexed by the next ``maxbits`` bits (least significant first).
+
+    Each entry is ``(symbol << 4) | code_length``; 0 marks a bit pattern no code
+    starts with.
+    """
+    counts = [0] * 16
+    for n in lengths:
+        counts[n] += 1
+    maxbits = max(lengths)
+    if maxbits == 0:
+        raise DeflateRefusedError(f"has a {kind} code set with no codes")
+    left = 1
+    for bits in range(1, 16):
+        left = (left << 1) - counts[bits]
+        if left < 0:
+            raise DeflateRefusedError(f"has an over-subscribed {kind} code set")
+    if left > 0 and (kind == _CODES or maxbits != 1):
+        raise DeflateRefusedError(f"has an incomplete {kind} code set")
+    next_code = [0] * 16
+    code = 0
+    for bits in range(1, 16):
+        code = (code + counts[bits - 1]) << 1
+        next_code[bits] = code
+    size = 1 << maxbits
+    table = [0] * size
+    for symbol, n in enumerate(lengths):
+        if n:
+            rev = _reverse(next_code[n], n)
+            next_code[n] += 1
+            table[rev :: 1 << n] = [(symbol << 4) | n] * (size >> n)
+    return table, maxbits
+
+
+_FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed")
+_FIXED_DIST = _table([5] * 32, "fixed")
+
+
+class _Bits:
+    """Least-significant-bit-first reader that pads with zero bits past the end."""
+
+    __slots__ = ("buf", "count", "data", "pad", "pos")
+
+    def __init__(self, data: bytes | memoryview) -> None:
+        self.data = data
+        self.pos = 0
+        self.buf = 0
+        self.count = 0
+        self.pad = 0
+
+    def fill(self) -> None:
+        chunk = self.data[self.pos : self.pos + 8]
+        if chunk:
+            self.buf |= int.from_bytes(chunk, "little") << self.count
+            self.count += 8 * len(chunk)
+            self.pos += len(chunk)
+        else:
+            self.count += 64
+            self.pad += 64
+            if self.pad > 256:
+                raise DeflateRefusedError("ends before its final block does")
+
+    def take(self, n: int) -> int:
+        while self.count < n:
+            self.fill()
+        value = self.buf & ((1 << n) - 1)
+        self.buf >>= n
+        self.count -= n
+        return value
+
+    def consumed(self) -> int:
+        """Bits consumed so far; more than the input holds means it was truncated."""
+        return self.pos * 8 + self.pad - self.count
+
+    def align(self) -> int:
+        """Skip to the next byte boundary and return the byte offset there."""
+        consumed = self.consumed()
+        offset = (consumed + 7) // 8
+        if offset > len(self.data):
+            raise DeflateRefusedError("ends before its final block does")
+        self.pos = offset
+        self.buf = 0
+        self.count = 0
+        self.pad = 0
+        return offset
+
+
+def _code_lengths(bits: _Bits) -> tuple[tuple[list[int], int], tuple[list[int], int] | None]:
+    hlit = bits.take(5) + 257
+    hdist = bits.take(5) + 1
+    hclen = bits.take(4) + 4
+    if hlit > 286 or hdist > 30:
+        raise DeflateRefusedError("declares more literal/length or distance codes than exist")
+    cl = [0] * 19
+    for i in range(hclen):
+        cl[_CL_ORDER[i]] = bits.take(3)
+    table, maxbits = _table(cl, _CODES)
+    mask = (1 << maxbits) - 1
+    total = hlit + hdist
+    lengths: list[int] = []
+    while len(lengths) < total:
+        while bits.count < 16:
+            bits.fill()
+        entry = table[bits.buf & mask]
+        if not entry:
+            raise DeflateRefusedError("has an invalid code length code")
+        n = entry & 15
+        bits.buf >>= n
+        bits.count -= n
+        symbol = entry >> 4
+        if symbol < 16:
+            lengths.append(symbol)
+            continue
+        if symbol == 16:
+            if not lengths:
+                raise DeflateRefusedError("repeats a code length before any was given")
+            repeat, value = 3 + bits.take(2), lengths[-1]
+        elif symbol == 17:
+            repeat, value = 3 + bits.take(3), 0
+        else:
+            repeat, value = 11 + bits.take(7), 0
+        if len(lengths) + repeat > total:
+            raise DeflateRefusedError("repeats a code length past the declared codes")
+        lengths.extend([value] * repeat)
+    lit = lengths[:hlit]
+    dist = lengths[hlit:]
+    if lit[256] == 0:
+        raise DeflateRefusedError("has a block with no end-of-block code")
+    lit_table = _table(lit, _LITERALS)
+    if not any(dist):
+        if hlit > 257:
+            raise DeflateRefusedError(
+                "has a block that declares length codes but no distance codes, which "
+                "some inflaters refuse"
+            )
+        return lit_table, None
+    return lit_table, _table(dist, _DISTANCES)
+
+
+def _codes(
+    bits: _Bits,
+    lit: tuple[list[int], int],
+    dist: tuple[list[int], int] | None,
+    produced: int,
+    limit: int,
+) -> int:
+    ltab, lbits = lit
+    lmask = (1 << lbits) - 1
+    dtab, dmask = (dist[0], (1 << dist[1]) - 1) if dist is not None else (None, 0)
+    len_base, len_extra, dist_base, dist_extra = _LEN_BASE, _LEN_EXTRA, _DIST_BASE, _DIST_EXTRA
+    buf, count = bits.buf, bits.count
+    try:
+        while True:
+            if count < 48:
+                bits.buf, bits.count = buf, count
+                while bits.count < 48:
+                    bits.fill()
+                buf, count = bits.buf, bits.count
+            entry = ltab[buf & lmask]
+            if not entry:
+                raise DeflateRefusedError("has an invalid literal/length code")
+            n = entry & 15
+            buf >>= n
+            count -= n
+            symbol = entry >> 4
+            if symbol < 256:
+                produced += 1
+                continue
+            if symbol == 256:
+                break
+            symbol -= 257
+            if symbol >= 29:
+                raise DeflateRefusedError("uses a reserved literal/length symbol")
+            extra = len_extra[symbol]
+            length = len_base[symbol] + (buf & ((1 << extra) - 1))
+            buf >>= extra
+            count -= extra
+            if dtab is None:
+                raise DeflateRefusedError("uses a length code in a block with no distance codes")
+            entry = dtab[buf & dmask]
+            if not entry:
+                raise DeflateRefusedError("has an invalid distance code")
+            n = entry & 15
+            buf >>= n
+            count -= n
+            symbol = entry >> 4
+            if symbol >= 30:
+                raise DeflateRefusedError("uses a reserved distance symbol")
+            extra = dist_extra[symbol]
+            distance = dist_base[symbol] + (buf & ((1 << extra) - 1))
+            buf >>= extra
+            count -= extra
+            if distance > produced:
+                raise DeflateRefusedError("refers further back than its output so far")
+            produced += length
+            if produced > limit:
+                raise DeflateRefusedError("decompresses to more bytes than its declared size")
+    finally:
+        bits.buf, bits.count = buf, count
+    return produced
+
+
+def check_deflate(data: bytes | memoryview, limit: int) -> int:
+    """Walk ``data`` as one raw deflate stream; return the number of bytes it decodes to.
+
+    Raises DeflateRefusedError for a stream outside the accepted forms, for
+    output longer than ``limit``, or for bytes after the final block.
+    """
+    bits = _Bits(data)
+    produced = 0
+    final = 0
+    while not final:
+        final = bits.take(1)
+        kind = bits.take(2)
+        if kind == 0:
+            offset = bits.align()
+            header = bytes(data[offset : offset + 4])
+            if len(header) < 4:
+                raise DeflateRefusedError("ends inside a stored block header")
+            length = int.from_bytes(header[:2], "little")
+            if length ^ int.from_bytes(header[2:], "little") != 0xFFFF:
+                raise DeflateRefusedError("has a stored block whose length check fails")
+            end = offset + 4 + length
+            if end > len(data):
+                raise DeflateRefusedError("ends inside a stored block")
+            bits.pos = end
+            produced += length
+            if produced > limit:
+                raise DeflateRefusedError("decompresses to more bytes than its declared size")
+        elif kind == 1:
+            produced = _codes(bits, _FIXED_LIT, _FIXED_DIST, produced, limit)
+        elif kind == 2:
+            lit, dist = _code_lengths(bits)
+            produced = _codes(bits, lit, dist, produced, limit)
+        else:
+            raise DeflateRefusedError("uses the reserved block type")
+        if bits.consumed() > len(data) * 8:
+            raise DeflateRefusedError("ends before its final block does")
+    if (bits.consumed() + 7) // 8 != len(data):
+        raise DeflateRefusedError("has bytes after its final block")
+    return produced

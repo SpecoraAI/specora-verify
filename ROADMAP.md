@@ -50,7 +50,7 @@ All five readers are shipped as of 2026-04-18. Each reader includes a library mo
 
 ### Trust bootstrap (§8 of GOVERNANCE.md)
 
-- **CNCF Sandbox application submission** — target 2026-10-14. Pre-submission review by an external OSS advisor. See external facing category-switch strategy notes in the `specora-platform` repo for the internal project plan (this roadmap intentionally does not link to internal docs).
+- **CNCF Sandbox application submission**: target 2026-10-14. Pre-submission review by an external OSS advisor.
 - **External security audit engagement** — target engagement signed 2026-Q3; scoping complete 2026-Q4; first report 2027-Q1. Firm candidates: Trail of Bits, NCC Group, Cure53, Include Security. The audit covers the verifier CLI, wire spec, canonicalization, and release pipeline.
 
 ## Horizon 3 — 2027-H1 (2027-01-01 → 2027-06-30)
@@ -65,7 +65,7 @@ Every release must be rebuildable byte-for-byte from source by an independent au
 
 ### Formal verification walkthrough (C08 mirror)
 
-The `specora-platform` repo contains Lean and TLA+ proofs of the canonicalization and transparency-chain properties. A public-facing walkthrough of those proofs — **what is proven, what is not, and why it matters for audit opinions** — will ship as `docs/formal-verification-walkthrough.md`. Target: 2027-Q2. This is a user-facing explanation; the proofs themselves live in the `specora-platform` repo and are referenced by hash, not copied.
+Earlier versions of this roadmap said that Lean and TLA+ proofs covered the canonicalization and transparency-chain properties. No machine-checked proof covers canonicalization today (see [wire spec §3.5](docs/wire-spec-v1.0.md#35-formal-proof-status)). Any future formal-verification work will be described here only once its proofs and the link between each model and the code are public.
 
 ### CNCF Sandbox acceptance (target)
 

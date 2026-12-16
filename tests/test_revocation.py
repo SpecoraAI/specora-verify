@@ -216,10 +216,11 @@ class TestKeyTrustCheck:
         assert result.revocation_list_provided is False
 
     def test_active_key_trusted(self, revocation_list: RevocationList):
-        """Active key is fully trusted."""
+        """Active key is fully trusted when its full fingerprint is listed."""
         result = check_key_trust(
             revocation_list=revocation_list,
             key_id="spk-e1c8139bffc31826",
+            fingerprint="e1c8139bffc31826d0bad3384200ed2be209b29cced8af4221368019e59a3ae0",
         )
 
         assert result.trusted is True

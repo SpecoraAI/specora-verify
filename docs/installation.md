@@ -178,14 +178,36 @@ before relying on the tool.
 
 - run: pip install "specora-verify[crypto]"
 
-- run: specora-verify --ci bundle verify path/to/evidence.zip
+- run: >-
+    specora-verify --ci verify-log --log path/to/log.json
+    --public-key path/to/key.pem
+    --expect-fingerprint "$SIGNING_KEY_FINGERPRINT"
 ```
+
+`--expect-fingerprint` pins the key: set `SIGNING_KEY_FINGERPRINT` to the
+SHA-256 fingerprint of the key you expect (shown by `specora-verify
+key-info`), kept somewhere the log's producer cannot change. Without the
+pin, a valid signature only shows that the holder of the supplied key signed
+the log, so the result is `VERIFIED_LIMITED` and the `--ci` step fails.
 
 The `--ci` flag collapses advisory `WARN` results (exit code `1`) to
 hard failures (exit code `2`), so a CI step fails loudly on anything
-short of a clean `PASS`. See
+short of a clean `PASS`. A run that checked zero items, or that could
+not run a signature check, never exits `0`. Internal errors exit `3`.
+See
 [api.md §Errors and exit codes](api.md#errors-and-exit-codes--specora_verifyerrors)
-for the full exit-code matrix.
+for the full exit-code matrix and the verdict names.
+
+`bundle verify` checks file hashes and completeness but verifies no
+signature, so its verdict is always `VERIFIED_LIMITED` (not
+authenticated) and it exits `1`, or `2` under `--ci`. If an
+integrity-only check is what your pipeline needs, say so explicitly:
+
+```yaml
+- run: specora-verify --ci bundle verify --allow-unauthenticated path/to/evidence.zip
+```
+
+The output still states that the bundle is not authenticated.
 
 ## Upgrading
 
@@ -212,8 +234,10 @@ maintain any persistent local state.
 
 ## Troubleshooting
 
-**`CRYPTO_MISSING` error when verifying a signature.** The core
-install does not include `cryptography` or `PyNaCl`. Re-install with
+**`NOT_VERIFIED [CRYPTO_MISSING]` when verifying a signature.** The
+core install does not include `cryptography` or `PyNaCl`. Any command
+asked to check a signature or certificate stops with exit code `3`
+instead of skipping the check. Re-install with
 `pip install "specora-verify[crypto]"`.
 
 **`vectors verify` reports `FAIL` immediately after install.** Check

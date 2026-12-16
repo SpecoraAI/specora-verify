@@ -31,7 +31,7 @@ import json
 import hashlib
 
 # Load payload
-with open('certification-attestation-1.0.0.json') as f:
+with open("certification-attestation-1.0.0.json") as f:
     payload = json.load(f)
 
 # Compute canonical bytes
@@ -43,10 +43,10 @@ canonical = json.dumps(
 ).encode("utf-8")
 
 # Load expected
-with open('certification-attestation-1.0.0.canonical.json', 'rb') as f:
+with open("certification-attestation-1.0.0.canonical.json", "rb") as f:
     expected_canonical = f.read()
 
-with open('certification-attestation-1.0.0.sha256.txt') as f:
+with open("certification-attestation-1.0.0.sha256.txt") as f:
     expected_hash = f.read().strip()
 
 # Verify

@@ -185,7 +185,7 @@ class TestReceiptGeneration:
         assert any("SIGNATURE_MISSING" in e["code"] for e in receipt.verification.errors)
 
     def test_receipt_hash_only_with_flag(self, sample_artifact):
-        """Receipt should PASS for hash-only with --allow-hash-only."""
+        """A hash-only receipt is allowed by the flag but names what it did not check."""
         receipt = generate_artifact_receipt(
             artifact=sample_artifact,
             signature_b64=None,
@@ -193,7 +193,9 @@ class TestReceiptGeneration:
             allow_hash_only=True,
         )
 
-        assert receipt.verification.result == "PASS"
+        assert receipt.verification.result == "WARN"
+        assert receipt.verification.verdict == "VERIFIED_LIMITED"
+        assert receipt.verification.limitations == ["signatures_not_checked"]
         assert receipt.verification.signature is None
 
     def test_receipt_contains_hash(self, signed_artifact):
@@ -335,7 +337,10 @@ class TestBundleReceipt:
 
         assert receipt.verification.type == "bundle"
         assert receipt.verification.hash is not None
-        assert receipt.verification.result == "PASS"
+        # No signature was verified, so the receipt cannot say PASS.
+        assert receipt.verification.result == "WARN"
+        codes = [e["code"] for e in receipt.verification.errors]
+        assert codes == ["SIGNATURE_NOT_VERIFIED"]
 
     def test_bundle_receipt_with_signing_block(self, keypair):
         """Bundle receipt should verify signing block if present."""

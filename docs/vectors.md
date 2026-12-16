@@ -88,21 +88,9 @@ Breaking either of those invariants means the vector is corrupt.
 
 ## 4. Vector canonicality (source-of-truth policy)
 
-Per [CLAUDE.md "Multi-Repo Ownership"](https://github.com/SpecoraAI/specora-platform/blob/main/CLAUDE.md#multi-repo-ownership-read-before-committing)
-and the platform-repo strategy note at
-[`docs/strategy/epic-a01-drafts/11-prelaunch-gaps.md §8.4`](https://github.com/SpecoraAI/specora-platform/blob/main/docs/strategy/epic-a01-drafts/11-prelaunch-gaps.md):
-
-**The golden vectors in this repo (`SpecoraAI/specora-verify/vectors/`)
-are canonical.** The platform monorepo at
-`SpecoraAI/specora-platform` also has historical copies under
-`docs/public/specs/{manifest,signature,...}/vectors/`. Those copies
-are deprecated pending the weekly sync job. Until the sync job
-lands, vector changes MUST be made in both places in the same commit
-window, and verified by running this repo's test suite against both
-copies.
-
-**Do not edit the platform-repo copies directly.** Open a PR against
-this repo and mirror into the platform repo atomically.
+**The golden vectors in this repository are canonical.** Copies kept
+anywhere else are not authoritative. To add or change a vector, open a
+pull request against this repository and run the full test suite.
 
 ## 5. How to regenerate a vector
 
