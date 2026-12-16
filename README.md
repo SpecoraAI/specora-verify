@@ -162,20 +162,88 @@ receipt states its `verdict` and the `limitations` that apply.
 
 `bundle verify` checks that every file the manifest lists is in the archive
 with the listed hash and size, and that the archive holds no file the manifest
-does not list. It accepts only a canonical subset of the ZIP format (listed in
-[docs/migration-2.0.md](docs/migration-2.0.md)) and refuses any other archive
-with a reason. It decompresses each entry itself and hashes those bytes. The
-test suite checks that every archive it accepts in its corpus extracts to
-exactly those bytes with Python `zipfile` and, where installed, Info-ZIP
-`unzip`, `bsdtar` and macOS `ditto`; other extractors are not checked. It also
-refuses archives over 1 GiB unless `--max-uncompressed-bytes` raises the
-limit. It
-verifies no signature, so its verdict is `VERIFIED_LIMITED`
+does not list. It decompresses each entry itself and hashes those bytes. It
+also refuses archives over 1 GiB unless `--max-uncompressed-bytes` raises the
+limit. It verifies no signature, so its verdict is `VERIFIED_LIMITED`
 (not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept
 that explicitly. A manifest that lists zero artifacts is `NO_EVIDENCE` (exit
 `2`). Signature checks need the `crypto` extra; without it, a command asked to
 check a signature exits `3` with `NOT_VERIFIED` rather than skipping the check.
 See [docs/api.md](docs/api.md#verdicts) for every verdict and exit code.
+
+### Getting the verified files out
+
+Extract a bundle with the verifier itself:
+
+```bash
+specora-verify bundle verify bundle.zip --allow-unauthenticated --extract-to bundle-files
+```
+
+When every check passes, this creates the folder `bundle-files` and writes
+into it exactly the bytes that were checked: regular files and folders only,
+under the names that were checked, with modes 0644 and 0755. If any check
+fails, nothing is written. The folder must not exist yet
+(`--extract-into-empty-dir` allows an existing empty folder), and a symbolic
+link in its place is refused. This is the extraction the verdict speaks for.
+
+Other unzip tools do not always read an archive the way the verifier does, so
+`bundle verify` also accepts only a strict subset of the ZIP format (listed in
+[docs/migration-2.0.md](docs/migration-2.0.md)) and refuses any other archive
+with a reason. The test suite checks that the archives it accepts in its
+corpus unpack to the same files with Python `zipfile`, Info-ZIP `unzip`,
+`bsdtar` and macOS `ditto` and `tar`. That check is a second line of defence,
+not the guarantee: other tools and other versions are not checked.
+
+### Building an archive that `bundle verify` accepts
+
+Run these from inside the bundle folder (the one holding `manifest.json`):
+
+```bash
+# Any file names, including non-ASCII ones, on macOS or Linux: Python
+python3 -c "import shutil; shutil.make_archive('../bundle', 'zip', '.')"
+
+# ASCII file names only
+zip -r -X ../bundle.zip .
+bsdtar --format zip -cf ../bundle.zip manifest.json ledger   # list the files, not "."
+ditto -c -k --norsrc . ../bundle.zip
+jar cfM ../bundle.zip .
+```
+
+A file name that is not plain ASCII must meet three conditions:
+- it is in Unicode NFC;
+- the archive's UTF-8 flag is set for it;
+- the archive records that it was written on Unix, macOS or NTFS, not DOS.
+
+Python's `zipfile` and `shutil.make_archive` meet all three on macOS and
+Linux. Other tools fall short:
+- On Windows, Python records DOS, so `unzip` would convert such a name from a
+  DOS code page and write a different one.
+- `jar` always records DOS, so use it for ASCII names only.
+- On macOS, `zip`, `ditto` and `bsdtar` store non-ASCII names without the
+  flag.
+
+`bundle verify` refuses those archives and says why. Use Python on macOS or
+Linux for them, or rename the files to ASCII.
+
+Plain `jar cf` (without `M`) adds `META-INF/MANIFEST.MF`, which the bundle
+manifest would also have to list; use `jar cfM`.
+
+Other ways an archive is refused:
+- `bsdtar ... .` stores every name as `./name`.
+- `ditto -c -k` without `--norsrc` adds `._name` entries for files that have
+  extended attributes.
+- Names longer than 1024 bytes, deeper than 32 folders, or with a part longer
+  than 255 bytes.
+- Name parts that end in `;` and digits (`notes.txt;1`), start with `..`,
+  look like Windows short names (`PROGRA~1`), or are NTFS metadata names
+  (`$MFT`).
+- Invisible characters in names, including the joiner inside emoji
+  sequences.
+- Encryption, archive comments, symbolic links and compression methods other
+  than stored and deflated are not accepted.
+
+The full list of rules is in
+[docs/migration-2.0.md](docs/migration-2.0.md).
 
 This tool ships no pinned trust anchor. When a result relies on a public key
 you supply, it says so: the output names the key's SHA-256 fingerprint and
