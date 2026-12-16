@@ -93,6 +93,9 @@ class BundleVerificationResult:
     # or why nothing was written.
     extracted_to: str | None = None
     extraction_error: str | None = None
+    # True when the verdict allowed extraction and it was attempted, so an
+    # extraction_error is an operational error, not a refusal.
+    extraction_attempted: bool = field(default=False, repr=False, compare=False)
 
     @property
     def no_evidence(self) -> bool:
@@ -213,6 +216,7 @@ def verify_bundle(
     max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
     extract_to: Path | str | None = None,
     extract_into_empty_dir: bool = False,
+    allow_unauthenticated: bool = False,
 ) -> BundleVerificationResult:
     """Verify a Specora proof bundle ZIP.
 
@@ -229,8 +233,11 @@ def verify_bundle(
     6. Verify each listed artifact is present and matches its SHA-256 and size
     7. Reject archive entries the manifest does not list
     8. Compute manifest hash
-    9. Only if every check passed and ``extract_to`` is given: write exactly
-       the checked bytes under ``extract_to`` (see ``extract.extract_scanned``)
+    9. Only if ``extract_to`` is given and the verdict is a full pass: write
+       exactly the checked bytes under ``extract_to`` (see
+       ``extract.extract_scanned``). A full pass is ``VERIFIED``, or
+       ``VERIFIED_LIMITED`` with only ``not_authenticated`` when
+       ``allow_unauthenticated`` is true; it is the verdict that exits 0
 
     A manifest that lists zero artifacts yields verdict ``NO_EVIDENCE``.
     No signature is verified, so a bundle that passes every step yields
@@ -241,9 +248,13 @@ def verify_bundle(
         max_uncompressed_bytes: Limit on the archive's size and on the total
             uncompressed size of its entries
         extract_to: Folder to create and fill with the verified files when
-            the integrity checks pass; nothing is written otherwise
+            the verdict is a full pass (see step 9); nothing is written
+            otherwise
         extract_into_empty_dir: Allow ``extract_to`` to be an existing empty
-            folder
+            folder, which is kept and filled
+        allow_unauthenticated: Accept the ``not_authenticated`` limitation
+            for extraction, as ``--allow-unauthenticated`` does for the exit
+            code
 
     Returns:
         BundleVerificationResult with all verification details
@@ -391,9 +402,20 @@ def verify_bundle(
         result.valid = False
 
     if extract_to is not None:
+        full_pass = result.verdict == VERIFIED or (
+            result.verdict == VERIFIED_LIMITED
+            and allow_unauthenticated
+            and result.limitations == [LIMIT_NOT_AUTHENTICATED]
+        )
         if not result.valid:
             result.extraction_error = "Verification did not pass; nothing was extracted"
+        elif not full_pass:
+            result.extraction_error = (
+                "The bundle is not authenticated, so the verdict is not a full pass and "
+                "nothing was extracted; --allow-unauthenticated accepts that"
+            )
         else:
+            result.extraction_attempted = True
             try:
                 extract_scanned(
                     raw, scan, Path(extract_to), allow_empty_target=extract_into_empty_dir

@@ -97,9 +97,13 @@ class KeySource:
     # For keys that come inside a file of several keys (a witness registry):
     # the SHA-256 of that file, shown instead of a single key fingerprint.
     key_file_sha256: str | None = None
+    # The SHA-256 the caller expects for that file (--expect-registry-sha256).
+    expected_key_file_sha256: str | None = None
     # True for commands whose result is VERIFIED only with a pinned key; an
     # unpinned key then limits the verdict (``key_not_pinned``).
     pin_required: bool = False
+    # The option that pins this key, named in the text output.
+    pin_option: str = "--expect-fingerprint"
 
     @classmethod
     def from_key_data(
@@ -130,7 +134,12 @@ class KeySource:
 
     @property
     def pinned(self) -> bool:
-        """True when the caller pinned this key with a matching fingerprint."""
+        """True when the caller pinned this key (or its key file) and it matches."""
+        if self.key_file_sha256 is not None:
+            return (
+                self.expected_key_file_sha256 is not None
+                and self.expected_key_file_sha256 == self.key_file_sha256
+            )
         return self.expected_fingerprint_match is True
 
     @property
@@ -150,6 +159,7 @@ class KeySource:
         }
         if self.key_file_sha256:
             data["key_file_sha256"] = self.key_file_sha256
+            data["expected_key_file_sha256"] = self.expected_key_file_sha256
         if self.detail:
             data["detail"] = self.detail
         return data
@@ -161,9 +171,10 @@ class KeySource:
             what = f"fingerprint {self.fingerprint or 'unreadable'}"
         lines = ["", f"Key Source:     supplied by the caller ({self.supplied_via}), {what}"]
         if self.pinned:
+            pinned_by = "SHA-256" if self.key_file_sha256 is not None else "fingerprint"
             lines.append(
-                "                Pinned: the key matches the fingerprint given with "
-                "--expect-fingerprint."
+                f"                Pinned: the key matches the {pinned_by} given with "
+                f"{self.pin_option}."
             )
         else:
             lines.append(
@@ -171,8 +182,9 @@ class KeySource:
                 "proves only that the holder of this key signed the input."
             )
             if self.pin_required:
+                what = "SHA-256" if self.key_file_sha256 is not None else "fingerprint"
                 lines.append(
-                    "                Pass --expect-fingerprint with the fingerprint you "
+                    f"                Pass {self.pin_option} with the {what} you "
                     "expect for VERIFIED (exit 0)."
                 )
         if self.detail:

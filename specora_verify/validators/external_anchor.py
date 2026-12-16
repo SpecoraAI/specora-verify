@@ -162,6 +162,15 @@ def validate_external_anchor_schema(anchor: dict[str, Any]) -> tuple[bool, list[
         if field_name not in anchor:
             errors.append(f"Missing required field: {field_name}")
 
+    # Every other field would be outside anchor_hash, so the anchor signature
+    # would not cover it. Such an anchor is refused rather than reported as checked.
+    uncovered = sorted(set(anchor) - set(EXTERNAL_ANCHOR_REQUIRED_FIELDS))
+    if uncovered:
+        errors.append(
+            "Has fields its anchor_hash and signature do not cover: "
+            + ", ".join(repr(name) for name in uncovered)
+        )
+
     # Validate schema version
     if anchor.get("schema_version") != EXTERNAL_ANCHOR_SCHEMA_VERSION:
         errors.append(

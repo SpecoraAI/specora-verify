@@ -46,7 +46,9 @@ Deflate streams
     the format allows), bad repeat codes, a missing end-of-block code,
     reserved block types and symbols, distances before the start of the
     output, a bad stored-block length check and trailing bytes. Both must
-    agree on the length.
+    agree on the length. A deflated entry may be at most twice its size plus
+    1024 bytes long (``MAX_DEFLATE_OVERHEAD``), so an entry that holds few or
+    no bytes, a folder entry included, cannot carry a long stream.
 
 Extra fields (local and central)
     Only these ids, each with its documented layout: 0x5455 (extended
@@ -120,6 +122,11 @@ MAX_DEPTH = 32
 # More entries than this are refused before any is read; it bounds the time
 # and memory a scan of tiny entries takes.
 MAX_ENTRIES = 100_000
+# A deflated entry's compressed size may be at most twice its size plus this
+# many bytes. Common compressors stay far below it (stored blocks add 5 bytes
+# per 64 KiB; fixed codes at most 1 bit per byte), and it bounds the work of
+# walking the stream of an entry that holds few or no bytes.
+MAX_DEFLATE_OVERHEAD = 1024
 ACCEPTED_HOST_SYSTEMS = {0: "DOS", 3: "Unix", 10: "NTFS", 19: "macOS"}
 # Host systems under which unzip tools take a non-ASCII name's bytes as they
 # are. Under DOS (0), Info-ZIP unzip converts the name from a DOS code page
@@ -779,6 +786,11 @@ def _check_entry(
 
 def _inflate(data: memoryview, rec: _Central) -> tuple[EntryDigest, bytes | None]:
     """Decompress one entry, never producing more than its declared size."""
+    if len(data) > 2 * rec.usize + MAX_DEFLATE_OVERHEAD:
+        raise ArchiveRefusedError(
+            f"has compressed data longer than twice its size plus {MAX_DEFLATE_OVERHEAD} "
+            "bytes, which no common compressor writes"
+        )
     digest = hashlib.sha256()
     crc = 0
     produced = 0

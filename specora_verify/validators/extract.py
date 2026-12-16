@@ -6,11 +6,18 @@ each file entry again, and refuses to finish unless every file it wrote has
 the SHA-256 and size the scan reported. So the tree it leaves is the tree
 that was verified, whatever other unzip tools would do with the archive.
 
-The tree is written into a new, private staging folder next to the target
-and renamed into place only when every file has been written and checked;
-on any failure the staging folder is removed and the target is left as it
-was. Files get mode 0644 and folders 0755; the archive's own permission bits
-are ignored. Only regular files and folders are created, under the names the
+The tree is written into a new, private staging folder and moved into place
+only when every file has been written and checked; on any failure the
+staging folder is removed and the target is left as it was. A new target is
+the staging folder itself, created next to it and renamed. An existing empty
+folder (``allow_empty_target``) is kept: the staging folder is created inside
+it and its contents are moved up, so the folder keeps its own mode, owner
+and identity.
+
+Files are created with mode 0644 and folders with 0755, less whatever the
+process umask removes, so a umask of 077 gives 0600 and 0700. Nothing is
+ever given more access than that; the archive's own permission bits are
+ignored. Only regular files and folders are created, under the names the
 scan validated. The target must not exist, or, with ``allow_empty_target``,
 must be an empty folder; it is never followed if it is a symbolic link.
 
@@ -67,13 +74,19 @@ def _check_target(target: Path, allow_empty_target: bool) -> bool:
     return True
 
 
+def _umask() -> int:
+    """The process umask (read by setting it and restoring it at once)."""
+    mask = os.umask(0o077)
+    os.umask(mask)
+    return mask
+
+
 def _make_dir(path: str) -> None:
     try:
         os.mkdir(path, DIR_MODE)
     except FileExistsError:
         if not stat.S_ISDIR(os.lstat(path).st_mode):
             raise ExtractionError(f"Cannot create folder {path}: something else is there") from None
-    os.chmod(path, DIR_MODE)
 
 
 _USE_DIR_FD = (
@@ -96,7 +109,6 @@ def _open_child_dir(parent_fd: int, part: str) -> int:
         fd = os.open(part, _DIR_OPEN_FLAGS, dir_fd=parent_fd)
     except OSError:
         raise ExtractionError(f"Cannot create folder {part}: something else is there") from None
-    os.fchmod(fd, DIR_MODE)
     return fd
 
 
@@ -119,7 +131,6 @@ def _write_tree_fd(staging: str, raw: bytes, scan: ArchiveScan) -> list[str]:
                 for fd in opened[1:]:
                     os.close(fd)
             written.append(name)
-        os.fchmod(root, DIR_MODE)
     finally:
         os.close(root)
     return written
@@ -140,7 +151,6 @@ def _write_tree_paths(staging: str, raw: bytes, scan: ArchiveScan) -> list[str]:
             start, end, method = scan.spans[name]
             _check_written(name, scan, _write_file(path, raw, start, end, method))
         written.append(name)
-    os.chmod(staging, DIR_MODE)
     return written
 
 
@@ -152,10 +162,7 @@ def _check_written(name: str, scan: ArchiveScan, got: tuple[str, int]) -> None:
 
 def _write_file(path: str, raw: bytes, start: int, end: int, method: int) -> tuple[str, int]:
     """Write one entry's decoded bytes to a new file at ``path``."""
-    result = _write_fd(os.open(path, _OPEN_FLAGS, FILE_MODE), raw, start, end, method)
-    if not hasattr(os, "fchmod"):
-        os.chmod(path, FILE_MODE)
-    return result
+    return _write_fd(os.open(path, _OPEN_FLAGS, FILE_MODE), raw, start, end, method)
 
 
 def _write_fd(fd: int, raw: bytes, start: int, end: int, method: int) -> tuple[str, int]:
@@ -182,11 +189,30 @@ def _write_fd(fd: int, raw: bytes, start: int, end: int, method: int) -> tuple[s
                 out.write(piece)
                 digest.update(piece)
                 size += len(piece)
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, FILE_MODE)
     finally:
         os.close(fd)
     return digest.hexdigest(), size
+
+
+def _move_children(staging: str, target: Path) -> None:
+    """Move every entry of ``staging`` into ``target`` and remove ``staging``.
+
+    ``target`` was empty apart from ``staging``. If a move fails, what was
+    already moved is removed again, so the folder is left empty.
+    """
+    moved: list[Path] = []
+    try:
+        for child in sorted(os.listdir(staging)):
+            os.rename(os.path.join(staging, child), target / child)
+            moved.append(target / child)
+        os.rmdir(staging)
+    except BaseException:
+        for path in moved:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        raise
 
 
 def extract_scanned(
@@ -202,19 +228,21 @@ def extract_scanned(
         raise ExtractionError("The archive was not accepted; nothing was extracted")
     target = Path(target)
     exists = _check_target(target, allow_empty_target)
-    staging = tempfile.mkdtemp(prefix=".specora-extract-", dir=str(target.parent))
+    # An existing folder is filled from a staging folder inside it, so the
+    # folder itself is never replaced; a new target is the staging folder.
+    staging = tempfile.mkdtemp(
+        prefix=".specora-extract-", dir=str(target if exists else target.parent)
+    )
     try:
         if _USE_DIR_FD:
             written = _write_tree_fd(staging, raw, scan)
         else:
             written = _write_tree_paths(staging, raw, scan)
         if exists:
-            try:
-                os.replace(staging, target)  # replaces an empty folder on POSIX
-            except OSError:
-                os.rmdir(target)
-                os.rename(staging, target)
+            _move_children(staging, target)
         else:
+            # mkdtemp made it 0700; give it the mode a new folder gets.
+            os.chmod(staging, DIR_MODE & ~_umask())
             os.rename(staging, target)
     except BaseException as exc:
         shutil.rmtree(staging, ignore_errors=True)

@@ -34,15 +34,19 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   export. `witness verify-network` and `registry verify-chain` with no input
   files, and `stp vectors verify` with no vectors directory, exit 3.
 - Usage errors exit 3. An unexpected error exits 3 with `INTERNAL_ERROR`
-  (pass `-v` for the traceback), with or without `--ci`.
+  (pass `-v` for the traceback), with or without `--ci`. Options cannot be
+  abbreviated (`--fo json` is a usage error), and a command group given no
+  subcommand (`bundle` alone, or no command at all) is a usage error.
 - With `--format json`, every verification command prints exactly one JSON
   document on stdout, in every outcome, and no JSON on stderr. Its `verdict`
   and `limitations` are set from the final exit code, so they agree with it
   (and with any receipt the run writes); error messages go in its `error`
   field, and `exit_code` and `ci_mode` state the exit code and any `--ci`
-  mapping. JSON output also carries item counts (`artifacts_checked`,
-  `signatures_checked`, `signature_checked`, `evidence_checked`). Unchecked
-  `verify-log` entries report `signature_valid: null`.
+  mapping. A usage error, including an incomplete command, prints one JSON
+  document with verdict `ERROR`. JSON output also carries item counts
+  (`artifacts_checked`, `signatures_checked`, `signature_checked`,
+  `evidence_checked`). Unchecked `verify-log` entries report
+  `signature_valid: null`.
 
 ### Signatures and keys
 
@@ -69,6 +73,19 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   `mirror verify-latest`, `mirror verify-anchors`, `registry verify`,
   `registry verify-chain` and `agent-identity verify`. With a matching
   `--expect-fingerprint` the result is `VERIFIED`, exit 0.
+- `witness verify` and `witness verify-network` take the witness keys from
+  the `--registry` file the caller supplies, so the registry is pinned like
+  a key: `--expect-registry-sha256 <sha256>` gives `VERIFIED`, exit 0, when
+  the file has that SHA-256, and `REGISTRY_SHA256_MISMATCH`, exit 2, when it
+  does not. Without it, a passing result is `VERIFIED_LIMITED` with
+  `key_not_pinned`, exit 1 (2 under `--ci`).
+- `verify` JSON gains `signature_valid`, the signature check alone; `valid`
+  is false when the revocation list rejects the key, so a revoked key never
+  shows `valid: true` next to `FAILED`.
+- A log entry (`verify-log`) or external anchor (`verify-external-anchor`,
+  `verify-external-anchor-chain`, the `mirror` commands) with a field
+  outside the set its hash covers fails, exit 2, since its signature does
+  not cover that field. A log entry's optional `schema_version` must be 1.
 - `verify` and `emit-receipt` decide key trust with `--revocation-list`: a key
   the list names as active gives `VERIFIED`; no list, or a list that does not
   name the key, gives `VERIFIED_LIMITED` with `key_trust_unknown`; a retired
@@ -140,15 +157,22 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
 - `bundle verify` reports a bundle that passes every integrity check as
   `VERIFIED_LIMITED` with `not_authenticated` (the format carries no
   signature this tool verifies); `--allow-unauthenticated` gives exit 0.
+- `manifest verify`, `anchor verify` and `stp verify` check structure only
+  unless given the value to compare (`--expected-hash`, `--expected`,
+  `--expected-seal`). Without it, a passing input is `VERIFIED_LIMITED` with
+  `not_authenticated`, exit 1, as for `bundle verify`;
+  `--allow-unauthenticated` gives exit 0.
 - `bundle verify` requires a supported `schema_version` (`1.1.0`), every
   listed artifact with its hash and size, no unlisted file, no duplicate
   entry or listing.
 - `bundle verify --extract-to DIR` writes exactly the bytes it checked into
-  a new folder when every check passes, and nothing otherwise: regular files
-  and folders only, under the checked names, modes 0644 and 0755, through a
-  temporary folder renamed into place. `--extract-into-empty-dir` allows an
-  existing empty folder. This is the supported way to unpack a verified
-  bundle.
+  a new folder when the run passes in full (exit 0, which for a bundle needs
+  `--allow-unauthenticated`), and nothing on any other exit code: regular
+  files and folders only, under the checked names, modes 0644 and 0755 less
+  the umask, through a temporary folder renamed into place.
+  `--extract-into-empty-dir` fills an existing empty folder and keeps it,
+  with its own mode and owner. This is the supported way to unpack a
+  verified bundle.
 - `bundle verify` accepts only a canonical subset of the ZIP format and
   refuses any other archive with a reason (exit 2): one end record at the
   very end and no comment; a ZIP64 end record only when a field needs it,
@@ -160,7 +184,8 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   inflaters refuse, such as length codes without distance codes, are
   refused); only extra fields that carry times, owner ids, the Java marker
   or ZIP64 sizes; regular files and empty directories only; between 1 and
-  100,000 entries. It parses the
+  100,000 entries; a deflated entry at most twice its size plus 1024 bytes
+  long. It parses the
   archive itself, decompresses each entry and hashes those bytes. As a
   second line of defence, the test suite checks that the archives it
   accepts in its corpus unpack to those bytes with Python `zipfile`,

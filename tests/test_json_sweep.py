@@ -1,9 +1,13 @@
-"""Every verification command prints exactly one JSON document that matches its exit code.
+"""Every verification command prints one JSON document with the expected outcome.
 
 Each command with ``--format json`` is run in passing, limited and failing
-cases: pinned, unpinned and wrongly pinned keys, revoked, retired and unknown
-keys, tampered inputs, skip flags, missing keys and, for each, ``--ci``.
-For every run:
+cases: pinned, unpinned and wrongly pinned keys and registries, revoked,
+retired and unknown keys, inputs with a changed field and inputs with an
+added field that no signature covers, skip flags, missing keys and, for
+each, ``--ci``. For every run:
+
+- the verdict is the one the case expects (an added or changed field is
+  FAILED, never VERIFIED);
 
 - stdout holds exactly one JSON document and nothing else, and stderr holds
   no JSON document;
@@ -18,6 +22,7 @@ For every run:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import shutil
 from collections.abc import Callable
@@ -93,7 +98,9 @@ def _documents(text: str) -> tuple[list[Any], str]:
     return docs, "".join(rest)
 
 
-def _run_and_check(argv: list[str], capsys, receipt: Path | None = None) -> str | None:
+def _run_and_check(
+    argv: list[str], capsys, receipt: Path | None = None, *, expected: str | None = None
+) -> str | None:
     """Run one case; return a description of what is wrong, or None."""
     if receipt is not None and receipt.exists():
         receipt.unlink()
@@ -112,6 +119,10 @@ def _run_and_check(argv: list[str], capsys, receipt: Path | None = None) -> str 
     if not isinstance(doc, dict):
         return f"{label}: exit {code}, document is not an object"
     verdict, limitations = doc.get("verdict"), doc.get("limitations")
+    if expected is not None:
+        want = expected[1 if "--ci" in argv else 0] if isinstance(expected, tuple) else expected
+        if verdict != want and not (want == E and verdict == NV):
+            return f"{label}: expected {want}, got {verdict} {limitations} (exit {code})"
     if verdict not in EXIT_FOR or not isinstance(limitations, list):
         return f"{label}: exit {code}, verdict {verdict!r} limitations {limitations!r}"
     expected = EXIT_FOR[verdict]
@@ -193,118 +204,151 @@ class World:
 
 
 Case = tuple[list[str], Path | None]
+# A case is its command line and the verdict it must reach: one verdict, or a
+# pair (without --ci, with --ci). The JSON checks above hold for every case;
+# this checks the outcome. E stands for "no verdict reached" (exit 3), which
+# the tool reports as ERROR or NOT_VERIFIED.
+Expect = tuple[list[str], "str | tuple[str, str]"]
+V, L, F, N, NV, E = "VERIFIED", "VERIFIED_LIMITED", "FAILED", "NO_EVIDENCE", "NOT_VERIFIED", "ERROR"
+# A skip flag is refused under --ci.
+SKIPPED = (L, E)
 
 
-def _keyed_cases(base: list[str], world: World, skip_flag: str | None) -> list[list[str]]:
+def _keyed_cases(
+    base: list[str], world: World, skip_flag: str | None, *, no_key: str, skip_with_key: str = E
+) -> list[Expect]:
     """Key variants for a command whose ``base`` argv ends with no key option."""
     key = ["--public-key", str(world.pem)]
     cases = [
-        [*base, *key],
-        [*base, *key, "--expect-fingerprint", world.fingerprint],
-        [*base, *key, "--expect-fingerprint", WRONG_PIN],
-        [*base, "--public-key", str(world.other_pem)],
-        [*base, "--public-key", str(world.other_pem), "--expect-fingerprint", world.fingerprint],
-        base,
-    ]
+        ([*base, *key], L),  # a caller key that is not pinned
+        ([*base, *key, "--expect-fingerprint", world.fingerprint], V),
+        ([*base, *key, "--expect-fingerprint", WRONG_PIN], F),
+        ([*base, "--public-key", str(world.other_pem)], F),
+        ([*base, "--public-key", str(world.other_pem), "--expect-fingerprint", world.fingerprint],
+         F),
+        (base, no_key),
+    ]  # fmt: skip
     if skip_flag is not None:
-        cases += [[*base, skip_flag], [*base, *key, skip_flag]]
+        cases += [([*base, skip_flag], SKIPPED), ([*base, *key, skip_flag], skip_with_key)]
     return cases
 
 
-def _certify_verify(world: World) -> list[list[str]]:
+def _pinned(world: World) -> list[str]:
+    return ["--public-key", str(world.pem), "--expect-fingerprint", world.fingerprint]
+
+
+def _certify_verify(world: World) -> list[Expect]:
     d = world.dir("certify")
     bundle, attestation = _enterprise_bundle_and_attestation(d)
     path = _write(d / "att.json", attestation)
     sig = _sign_attestation(d, world.key, attestation)
-    tampered = _write(d / "att-tampered.json", {**attestation, "tier": "changed"})
+    changed = _write(d / "att-changed.json", {**attestation, "tier": "changed"})
+    added = _write(d / "att-added.json", {**attestation, "note": "added"})
     base = ["certify", "verify", str(path), "--bundle", str(bundle), "--signature", str(sig)]
+    signed = ["--bundle", str(bundle), "--signature", str(sig), *_pinned(world)]
     return [
-        *_keyed_cases(base, world, None),
-        ["certify", "verify", str(tampered), "--bundle", str(bundle), "--signature", str(sig),
-         "--public-key", str(world.pem), "--expect-fingerprint", world.fingerprint],
-        ["certify", "verify", str(path)],
-        ["certify", "verify",
-         str(VECTORS / "certification" / "certification-attestation-1.0.0.json")],
+        *_keyed_cases(base, world, None, no_key=E),
+        (["certify", "verify", str(changed), *signed], F),
+        (["certify", "verify", str(added), *signed], F),
+        (["certify", "verify", str(path)], L),
+        (["certify", "verify",
+          str(VECTORS / "certification" / "certification-attestation-1.0.0.json")], L),
     ]  # fmt: skip
 
 
-def _verify_log(world: World) -> list[list[str]]:
+def _verify_log(world: World) -> list[Expect]:
     d = world.dir("log")
     log = d / "log.json"
     entries = _chain(3, world.key)
     log.write_text(json.dumps(entries))
-    tampered = d / "log-tampered.json"
-    entries[1] = {**entries[1], "decision": "changed"}
-    tampered.write_text(json.dumps(entries))
+    added = d / "log-added-field.json"
+    added.write_text(json.dumps([entries[0], {**entries[1], "decision": "changed"}, entries[2]]))
+    changed = d / "log-changed.json"
+    changed.write_text(json.dumps([entries[0], {**entries[1], "artifact_sha256": "1" * 64},
+                                   entries[2]]))  # fmt: skip
     return [
-        *_keyed_cases(["verify-log", "--log", str(log)], world, "--skip-signatures"),
-        ["verify-log", "--log", str(tampered), "--public-key", str(world.pem)],
-        ["verify-log", "--log", str(d / "missing.json")],
+        *_keyed_cases(["verify-log", "--log", str(log)], world, "--skip-signatures", no_key=L),
+        (["verify-log", "--log", str(added), *_pinned(world)], F),
+        (["verify-log", "--log", str(changed), *_pinned(world)], F),
+        (["verify-log", "--log", str(d / "missing.json")], E),
     ]
 
 
-def _external_anchor(world: World) -> list[list[str]]:
+def _external_anchor(world: World) -> list[Expect]:
     d = world.dir("ext")
     anchor = _anchor(1, GENESIS, world.key)
     path = _write(d / "a.json", anchor)
-    tampered = _write(d / "a-tampered.json", {**anchor, "anchor_index": 5})
+    added = _write(d / "a-added-field.json", {**anchor, "anchor_index": 5})
+    changed = _write(d / "a-changed.json", {**anchor, "chain_head_index": 5})
     return [
-        *_keyed_cases(["verify-external-anchor", str(path)], world, "--skip-signature"),
-        ["verify-external-anchor", str(tampered), "--public-key", str(world.pem)],
+        *_keyed_cases(["verify-external-anchor", str(path)], world, "--skip-signature", no_key=L),
+        (["verify-external-anchor", str(added), *_pinned(world)], F),
+        (["verify-external-anchor", str(changed), *_pinned(world)], F),
     ]
 
 
-def _external_anchor_chain(world: World) -> list[list[str]]:
+def _external_anchor_chain(world: World) -> list[Expect]:
     d = world.dir("extchain")
     first = _anchor(1, GENESIS, world.key)
     second = _anchor(2, first["anchor_hash"], world.key)
     _write(d / "anchor-0001.json", first)
     _write(d / "anchor-0002.json", second)
+    added = world.dir("extchain-added-field")
+    _write(added / "anchor-0001.json", first)
+    _write(added / "anchor-0002.json", {**second, "prev_anchor_hash": "0" * 64})
     broken = world.dir("extchain-broken")
     _write(broken / "anchor-0001.json", first)
-    _write(broken / "anchor-0002.json", {**second, "prev_anchor_hash": "0" * 64})
+    _write(broken / "anchor-0002.json", _anchor(2, "0" * 64, world.key))
     return [
-        *_keyed_cases(["verify-external-anchor-chain", str(d)], world, "--skip-signatures"),
-        ["verify-external-anchor-chain", str(broken), "--public-key", str(world.pem)],
-        ["verify-external-anchor-chain", str(world.dir("empty-anchors"))],
-    ]
+        *_keyed_cases(["verify-external-anchor-chain", str(d)], world, "--skip-signatures",
+                      no_key=L),
+        (["verify-external-anchor-chain", str(added), *_pinned(world)], F),
+        (["verify-external-anchor-chain", str(broken), *_pinned(world)], F),
+        (["verify-external-anchor-chain", str(world.dir("empty-anchors"))], F),
+    ]  # fmt: skip
 
 
-def _mirror_latest(world: World) -> list[list[str]]:
-    base = _latest(world.dir("latest"), _anchor(1, GENESIS, world.key))
+def _mirror_latest(world: World) -> list[Expect]:
+    anchor = _anchor(1, GENESIS, world.key)
+    base = _latest(world.dir("latest"), anchor)
     other = _latest(world.dir("latest-other"), _anchor(1, GENESIS, world.other))
+    added = _latest(world.dir("latest-added-field"), {**anchor, "note": "added"})
     return [
-        *_keyed_cases(base, world, "--skip-signatures"),
-        [*other, "--public-key", str(world.pem)],
+        *_keyed_cases(base, world, "--skip-signatures", no_key=L),
+        ([*other, "--public-key", str(world.pem)], F),
+        ([*added, *_pinned(world)], F),
     ]
 
 
-def _mirror_anchors(world: World) -> list[list[str]]:
+def _mirror_anchors(world: World) -> list[Expect]:
     first = _anchor(1, GENESIS, world.key)
     base = _anchor_dirs(world.dir("anchors"), [first, _anchor(2, first["anchor_hash"], world.key)])
-    return _keyed_cases(base, world, "--skip-signatures")
+    return _keyed_cases(base, world, "--skip-signatures", no_key=L)
 
 
-def _registry(world: World) -> tuple[list[list[str]], list[list[str]]]:
+def _registry(world: World) -> tuple[list[Expect], list[Expect]]:
     d = world.dir("registry")
     snap = _signed_snapshot(d, world.key, derive_registry_key_id(_raw(world.key)))
-    tampered = d / "tampered.json"
     data = json.loads(snap.read_text())
-    data["registry_authority"] = "changed"
-    tampered.write_text(json.dumps(data))
+    changed = d / "changed.json"
+    changed.write_text(json.dumps({**data, "registry_authority": "changed"}))
+    added = d / "added-field.json"
+    added.write_text(json.dumps({**data, "note": "added"}))
     chain = world.dir("regchain")
     shutil.copy(snap, chain / "registry-v1.json")
     single = [
-        *_keyed_cases(["registry", "verify", str(snap)], world, "--dangerously-skip-signature"),
-        ["registry", "verify", str(tampered), "--public-key", str(world.pem)],
-    ]
+        *_keyed_cases(["registry", "verify", str(snap)], world, "--dangerously-skip-signature",
+                      no_key=L),
+        (["registry", "verify", str(changed), *_pinned(world)], F),
+        (["registry", "verify", str(added), *_pinned(world)], F),
+    ]  # fmt: skip
     chained = _keyed_cases(
-        ["registry", "verify-chain", str(chain)], world, "--dangerously-skip-signature"
+        ["registry", "verify-chain", str(chain)], world, "--dangerously-skip-signature", no_key=L
     )
     return single, chained
 
 
-def _verify(world: World) -> list[list[str]]:
+def _verify(world: World) -> list[Expect]:
     d = world.dir("verify")
     payload = {"records": [{"id": "r1", "decision": "allow"}]}
     artifact = _write(d / "a.json", payload)
@@ -312,39 +356,51 @@ def _verify(world: World) -> list[list[str]]:
     sig.write_text(
         base64.b64encode(world.key.sign(compute_manifest_hash(payload).encode())).decode()
     )
-    tampered = _write(d / "a-tampered.json", {"records": [{"id": "r1", "decision": "deny"}]})
+    changed = _write(d / "a-changed.json", {"records": [{"id": "r1", "decision": "deny"}]})
+    added = _write(d / "a-added.json", {**payload, "note": "added"})
     base = ["verify", "--artifact", str(artifact), "--signature", str(sig)]
-    cases = _keyed_cases(base, world, None)
+    # verify reports VERIFIED only for a key a revocation list names as active.
+    cases = [(argv, L if expected == V else expected)
+             for argv, expected in _keyed_cases(base, world, None, no_key=E)]  # fmt: skip
+    # "suspended" is not a status the list format allows, so the list is refused.
+    outcome = {"active": V, "revoked": F, "retired": L, "suspended": E, None: L}
+    with_required = {"active": V, "revoked": F, "retired": F, "suspended": E, None: F}
     for status in ("active", "revoked", "retired", "suspended", None):
         rev = ["--revocation-list", str(world.revocation_list(status))]
-        cases.append([*rev, *base, "--public-key", str(world.pem)])
-        cases.append([*rev, "--require-trusted-key", *base, "--public-key", str(world.pem)])
-    cases.append(["verify", "--artifact", str(tampered), "--signature", str(sig),
-                  "--public-key", str(world.pem)])  # fmt: skip
+        cases.append(([*rev, *base, "--public-key", str(world.pem)], outcome[status]))
+        cases.append(
+            ([*rev, "--require-trusted-key", *base, "--public-key", str(world.pem)],
+             with_required[status])
+        )  # fmt: skip
+    for other in (changed, added):
+        cases.append((["verify", "--artifact", str(other), "--signature", str(sig),
+                       "--public-key", str(world.pem)], F))  # fmt: skip
     empty = _write(d / "empty.json", {"metadata": {}, "records": []})
-    cases.append(["verify", "--artifact", str(empty), "--signature", str(sig),
-                  "--public-key", str(world.pem)])  # fmt: skip
+    cases.append((["verify", "--artifact", str(empty), "--signature", str(sig),
+                   "--public-key", str(world.pem)], N))  # fmt: skip
     return cases
 
 
-def _agent_identity(world: World) -> list[list[str]]:
+def _agent_identity(world: World) -> list[Expect]:
     d = world.dir("agent")
     cert = json.loads(SAMPLE.read_text())
-    cert["subject"]["agent_id"] = "changed"
-    tampered = _write(d / "tampered.json", cert)
+    changed = _write(d / "changed.json", {**cert, "subject": {**cert["subject"], "agent_id": "x"}})
+    added = _write(d / "added-field.json", {**cert, "note": "added"})
     fingerprint = compute_key_fingerprint(bytes.fromhex(PINNED_KEY_HEX))
-    base = ["agent-identity", "verify", str(SAMPLE), "--issuer-key-hex", PINNED_KEY_HEX]
+    key = ["--issuer-key-hex", PINNED_KEY_HEX]
+    pin = ["--expect-fingerprint", fingerprint]
+    base = ["agent-identity", "verify", str(SAMPLE), *key]
     return [
-        base,
-        [*base, "--expect-fingerprint", fingerprint],
-        [*base, "--expect-fingerprint", WRONG_PIN],
-        ["agent-identity", "verify", str(tampered), "--issuer-key-hex", PINNED_KEY_HEX,
-         "--expect-fingerprint", fingerprint],
-        ["agent-identity", "verify", str(SAMPLE)],
-    ]  # fmt: skip
+        (base, L),
+        ([*base, *pin], V),
+        ([*base, "--expect-fingerprint", WRONG_PIN], F),
+        (["agent-identity", "verify", str(changed), *key, *pin], F),
+        (["agent-identity", "verify", str(added), *key, *pin], F),
+        (["agent-identity", "verify", str(SAMPLE)], E),
+    ]
 
 
-def _witnesses(world: World) -> tuple[list[list[str]], list[list[str]]]:
+def _witnesses(world: World) -> tuple[list[Expect], list[Expect]]:
     d = world.dir("witness")
     members = [_witness(f"org-{n}") for n in "abc"]
     statements = [_statement(k, e["witness_org_id"], e["public_key_id"], i + 1)
@@ -362,29 +418,45 @@ def _witnesses(world: World) -> tuple[list[list[str]], list[list[str]]]:
         path.write_text(json.dumps(registry))
         return path
 
+    def pin(path: Path) -> list[str]:
+        return ["--expect-registry-sha256", hashlib.sha256(path.read_bytes()).hexdigest()]
+
     active, revoked = registry("reg.json", False), registry("reg-revoked.json", True)
     stmts = world.dir("witness/st")
     for i, st in enumerate(statements):
         _write(stmts / f"s{i}.json", st)
     one = _write(d / "one.json", statements[0])
-    tampered = _write(d / "tampered.json", {**statements[0], "anchor_index": 9})
+    changed = _write(d / "changed.json", {**statements[0], "anchor_index": 9})
+    added = _write(d / "added-field.json", {**statements[0], "note": "added"})
+    reg = ["--registry", str(active)]
     single = [
-        ["witness", "verify", str(one), "--registry", str(active)],
-        ["witness", "verify", str(one), "--registry", str(revoked)],
-        ["witness", "verify", str(tampered), "--registry", str(active)],
-        ["witness", "verify", str(one)],
-        ["witness", "verify", str(one), "--registry", str(active), "--dangerously-skip-signature"],
+        (["witness", "verify", str(one), *reg], L),
+        (["witness", "verify", str(one), *reg, *pin(active)], V),
+        (["witness", "verify", str(one), *reg, "--expect-registry-sha256", WRONG_PIN], F),
+        (["witness", "verify", str(one), "--registry", str(revoked), *pin(revoked)], F),
+        (["witness", "verify", str(changed), *reg, *pin(active)], F),
+        (["witness", "verify", str(added), *reg, *pin(active)], F),
+        (["witness", "verify", str(one)], L),
+        (["witness", "verify", str(one), *reg, "--dangerously-skip-signature"], SKIPPED),
+        (["witness", "verify", str(one), "--expect-registry-sha256", WRONG_PIN], E),
     ]
     network = []
-    for reg in (active, revoked):
-        for extra in (["--min-witnesses", "3"], ["--min-witnesses", "2"], ["--min-witnesses", "4"],
-                      ["--min-witnesses", "3", "--dangerously-skip-signature"]):  # fmt: skip
-            network.append(["witness", "verify-network", "--statements-dir", str(stmts),
-                            "--registry", str(reg), *extra])  # fmt: skip
+    # Quorum 3 of 3 with one revoked witness fails; 2 of 3 passes with a limitation.
+    for reg_path, at_three, at_two in ((active, V, V), (revoked, F, L)):
+        base = ["witness", "verify-network", "--statements-dir", str(stmts),
+                "--registry", str(reg_path)]  # fmt: skip
+        for quorum, pinned in (("3", at_three), ("2", at_two), ("4", F)):
+            unpinned = L if pinned == V else pinned
+            network.append(([*base, "--min-witnesses", quorum], unpinned))
+            network.append(([*base, "--min-witnesses", quorum, *pin(reg_path)], pinned))
+        # Without signatures the registry still marks the revoked witness.
+        skipped = SKIPPED if at_three == V else (F, E)
+        network.append(([*base, "--min-witnesses", "3", "--dangerously-skip-signature"], skipped))
+        network.append(([*base, "--expect-registry-sha256", WRONG_PIN], F))
     return single, network
 
 
-def _bundle(world: World) -> list[list[str]]:
+def _bundle(world: World) -> list[Expect]:
     d = world.dir("bundle")
     good = d / "good.zip"
     good.write_bytes(build(honest_members()))
@@ -395,17 +467,18 @@ def _bundle(world: World) -> list[list[str]]:
     existing = world.dir("bundle/existing")
     (existing / "x").write_text("x")
     return [
-        ["bundle", "verify", str(good)],
-        ["bundle", "verify", str(good), "--allow-unauthenticated"],
-        ["bundle", "verify", str(bad)],
-        ["bundle", "verify", str(d / "missing.zip")],
-        ["bundle", "verify", str(good), "--extract-to", str(d / "out-new")],
-        ["bundle", "verify", str(good), "--extract-to", str(existing)],
-        ["bundle", "verify", str(bad), "--extract-to", str(d / "out-bad")],
-    ]
+        (["bundle", "verify", str(good)], L),
+        (["bundle", "verify", str(good), "--allow-unauthenticated"], L),
+        (["bundle", "verify", str(bad)], F),
+        (["bundle", "verify", str(d / "missing.zip")], E),
+        (["bundle", "verify", str(good), "--extract-to", str(d / "out-new")], L),
+        (["bundle", "verify", str(good), "--allow-unauthenticated", "--extract-to",
+          str(existing)], E),
+        (["bundle", "verify", str(bad), "--extract-to", str(d / "out-bad")], F),
+    ]  # fmt: skip
 
 
-def _structural(world: World) -> list[list[str]]:
+def _structural(world: World) -> list[Expect]:
     d = world.dir("structural")
     manifest = VECTORS / "manifest" / "proof-manifest-1.0.0.json"
     expected = (VECTORS / "manifest" / "proof-manifest-1.0.0.sha256.txt").read_text().split()[0]
@@ -415,41 +488,46 @@ def _structural(world: World) -> list[list[str]]:
     tampered_stp = _write(d / "stp-cert.json", {**json.loads(stp_cert.read_text()), "tier": "x"})
     anchor = VECTORS / "anchor" / "anchor-payload-1.0.0.json"
     receipt = VECTORS / "anchor-receipts" / "anchor-receipt-1.0.0.json"
+    stp_message = _stp_message(d / "m")
     return [
-        ["manifest", "verify", str(manifest)],
-        ["manifest", "verify", str(manifest), "--expected-hash", expected],
-        ["manifest", "verify", str(manifest), "--expected-hash", "0" * 64],
-        ["anchor", "verify", str(anchor)],
-        ["receipt", "verify", str(receipt)],
-        ["certify", "check", "--tier", "enterprise", "--bundle", str(_rcp_bundle(d / "rcp"))],
-        ["certify", "check", "--tier", "enterprise", "--bundle", str(_rcp_bundle(d / "rcp2")),
-         "--allow-unverified-requirements"],
-        ["certify", "check", "--tier", "enterprise", "--bundle", str(world.dir("structural/no"))],
-        ["stp", "certify", "check", "--tier", "compatible", "--bundle", str(_stp_bundle(d / "s"))],
-        ["stp", "certify", "verify", str(stp_cert)],
-        ["stp", "certify", "verify", str(tampered_stp)],
-        ["stp", "verify", str(_stp_message(d / "m"))],
-        ["vectors", "verify"],
-        ["anchor", "vectors", "verify"],
-        ["receipt", "vectors", "verify"],
-        ["certify", "vectors", "verify"],
-        ["stp", "vectors", "verify"],
-        ["stp", "certify", "vectors", "verify"],
+        (["manifest", "verify", str(manifest)], L),
+        (["manifest", "verify", str(manifest), "--allow-unauthenticated"], L),
+        (["manifest", "verify", str(manifest), "--expected-hash", expected], V),
+        (["manifest", "verify", str(manifest), "--expected-hash", "0" * 64], F),
+        (["anchor", "verify", str(anchor)], L),
+        (["receipt", "verify", str(receipt)], L),
+        (["certify", "check", "--tier", "enterprise", "--bundle", str(_rcp_bundle(d / "rcp"))], L),
+        (["certify", "check", "--tier", "enterprise", "--bundle", str(_rcp_bundle(d / "rcp2")),
+          "--allow-unverified-requirements"], L),
+        (["certify", "check", "--tier", "enterprise", "--bundle", str(world.dir("structural/no"))],
+         F),
+        (["stp", "certify", "check", "--tier", "compatible", "--bundle",
+          str(_stp_bundle(d / "s"))], L),
+        (["stp", "certify", "verify", str(stp_cert)], L),
+        (["stp", "certify", "verify", str(tampered_stp)], F),
+        (["stp", "verify", str(stp_message)], L),
+        (["vectors", "verify"], V),
+        (["anchor", "vectors", "verify"], V),
+        (["receipt", "vectors", "verify"], V),
+        (["certify", "vectors", "verify"], V),
+        (["stp", "vectors", "verify"], NV),
+        (["stp", "certify", "vectors", "verify"], V),
     ]  # fmt: skip
 
 
-def _receipt_cases(world: World) -> list[Case]:
+def _receipt_cases(world: World) -> list[tuple[list[str], str, Path]]:
     """Commands that write a receipt, with --emit-receipt."""
     receipt = world.root / "receipt.json"
     single, chained = _registry(world)
     _, network = _witnesses(world)
-    cases: list[Case] = []
-    for argv in [*single, *chained, *network, *_mirror_latest(world), *_mirror_anchors(world)]:
-        cases.append(([*argv, "--emit-receipt", str(receipt)], receipt))
+    cases = []
+    for argv, expected in [*single, *chained, *network, *_mirror_latest(world),
+                           *_mirror_anchors(world)]:  # fmt: skip
+        cases.append(([*argv, "--emit-receipt", str(receipt)], expected, receipt))
     return cases
 
 
-GROUPS: dict[str, Callable[[World], list[list[str]]]] = {
+GROUPS: dict[str, Callable[[World], list[Expect]]] = {
     "certify verify": _certify_verify,
     "verify-log": _verify_log,
     "verify-external-anchor": _external_anchor,
@@ -468,13 +546,13 @@ GROUPS: dict[str, Callable[[World], list[list[str]]]] = {
 
 
 @pytest.mark.parametrize("group", sorted(GROUPS))
-def test_every_case_prints_one_document_that_matches_the_exit_code(group, tmp_path, capsys):
+def test_every_case_prints_one_document_with_the_expected_outcome(group, tmp_path, capsys):
     world = World(tmp_path)
     failures = []
     runs = 0
-    for argv in GROUPS[group](world):
+    for argv, expected in GROUPS[group](world):
         for ci in (False, True):
-            problem = _run_and_check([*(["--ci"] if ci else []), *argv], capsys)
+            problem = _run_and_check([*(["--ci"] if ci else []), *argv], capsys, expected=expected)
             runs += 1
             if problem:
                 failures.append(problem)
@@ -485,12 +563,45 @@ def test_every_case_prints_one_document_that_matches_the_exit_code(group, tmp_pa
 def test_receipts_and_json_agree(tmp_path, capsys):
     world = World(tmp_path)
     failures = []
-    for argv, receipt in _receipt_cases(world):
+    for argv, expected, receipt in _receipt_cases(world):
         for ci in (False, True):
-            problem = _run_and_check([*(["--ci"] if ci else []), *argv], capsys, receipt)
+            problem = _run_and_check(
+                [*(["--ci"] if ci else []), *argv], capsys, receipt, expected=expected
+            )
             if problem:
                 failures.append(problem)
     assert not failures, "\n".join(failures)
+
+
+# Commands that need a subcommand, and spellings of --format that are refused.
+INCOMPLETE = [[], ["vectors"], ["manifest"], ["bundle"], ["anchor"], ["anchor", "vectors"],
+              ["receipt"], ["receipt", "vectors"], ["certify"], ["certify", "vectors"],
+              ["read"], ["mirror"], ["witness"], ["registry"], ["stp"], ["stp", "vectors"],
+              ["stp", "certify"], ["stp", "certify", "vectors"], ["agent-identity"]]  # fmt: skip
+
+
+@pytest.mark.parametrize("words", INCOMPLETE, ids=lambda w: " ".join(w) or "no command")
+def test_an_incomplete_command_prints_one_error_document(words, capsys):
+    problem = _run_and_check(words, capsys, expected=E)
+    assert problem is None, problem
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--fo", "json", "bundle", "verify"], ["--form=json", "bundle", "verify", "x.zip"],
+     ["--forma", "json"], ["--format", "json", "bundle", "verify", "x.zip", "--allow-unauth"],
+     ["--format=json", "bundle", "verify", "x.zip", "--extract"]],
+    ids=["fo", "form=", "forma", "subcommand option", "ambiguous option"],
+)  # fmt: skip
+def test_abbreviated_options_are_refused_as_one_error_document(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    captured = capsys.readouterr()
+    docs, stray = _documents(captured.out)
+    assert exc.value.code == 3
+    assert len(docs) == 1 and not stray.strip(), captured.out
+    assert docs[0]["verdict"] == "ERROR"
+    assert docs[0]["error"]["code"] == "USAGE_ERROR"
 
 
 def test_the_sweep_covers_every_verification_command():
@@ -513,3 +624,18 @@ def test_the_sweep_covers_every_verification_command():
         "stp certify vectors verify",
     }
     assert covered == set(_VERDICT_COMMANDS)
+
+
+def test_a_revoked_key_never_shows_valid_true(tmp_path, capsys):
+    world = World(tmp_path)
+    _verify(world)
+    d = world.root / "verify"
+    argv = ["--format", "json", "--revocation-list", str(world.revocation_list("revoked")),
+            "verify", "--artifact", str(d / "a.json"), "--signature", str(d / "a.sig"),
+            "--public-key", str(world.pem)]  # fmt: skip
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    doc = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 2
+    assert (doc["verdict"], doc["valid"], doc["signature_valid"]) == ("FAILED", False, True)
+    assert doc["trust"]["key_status"] == "revoked"

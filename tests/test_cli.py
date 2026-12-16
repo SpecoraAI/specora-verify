@@ -127,9 +127,13 @@ class TestCLIManifestVerify:
         if not manifest_file.exists():
             pytest.skip(f"Manifest file not found: {manifest_file}")
 
+        # No signature and no expected hash: structure only, not authenticated.
         with pytest.raises(SystemExit) as exc_info:
             main(["manifest", "verify", str(manifest_file)])
+        assert exc_info.value.code == 1
 
+        with pytest.raises(SystemExit) as exc_info:
+            main(["manifest", "verify", str(manifest_file), "--allow-unauthenticated"])
         assert exc_info.value.code == EXIT_PASS
 
     def test_manifest_verify_with_expected_hash(self) -> None:

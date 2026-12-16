@@ -35,6 +35,8 @@ exit 2. Two things differ from 1.x:
 | `mirror verify-latest`, `mirror verify-anchors` | 0 without a key | 1 | `--public-key`, or `--skip-signatures` |
 | `registry verify`, `registry verify-chain` | 0 without a key | 1 | `--public-key`, or `--dangerously-skip-signature` |
 | `witness verify` | 0 without `--registry` | 1 | `--registry` |
+| `witness verify --registry`, `witness verify-network` | 0 | 1 (registry not pinned) | `--expect-registry-sha256` with the registry file's SHA-256 |
+| `manifest verify`, `anchor verify`, `stp verify` | 0 | 1 (not authenticated) | `--expected-hash`, `--expected` or `--expected-seal` with a value you trust, or `--allow-unauthenticated` |
 | `certify verify` | 0 | 1 (signature and evidence not checked) | `--signature` and `--public-key` for the issuer's signature, and `--bundle <dir>` |
 | `stp certify verify` | 0 | 1 (evidence not checked) | none; the result states the limitation |
 | `receipt verify` | 0 | 1 (receipt signature not checked) | none; the result states the limitation |
@@ -56,6 +58,12 @@ for it.
   Without it, a valid signature gives `VERIFIED_LIMITED` with
   `key_not_pinned`, exit 1, and exit 2 under `--ci`. A fingerprint that does
   not match gives `KEY_FINGERPRINT_MISMATCH`, exit 2.
+- `witness verify --registry` and `witness verify-network`: the registry
+  file chooses the witness keys, so pin the file with
+  `--expect-registry-sha256 <sha256>` (`shasum -a 256 registry.json` prints
+  it). Without it, a passing result is `VERIFIED_LIMITED` with
+  `key_not_pinned`, exit 1. A file with another SHA-256 gives
+  `REGISTRY_SHA256_MISMATCH`, exit 2.
 - `verify` and `emit-receipt`: pass `--revocation-list` naming the key as
   active. Without it, the result is `VERIFIED_LIMITED` with
   `key_trust_unknown`, exit 1.
@@ -97,6 +105,14 @@ producer cannot change, such as your CI configuration.
   file.
 - **Mirror anchors** whose body does not hash to their `anchor_hash` fail,
   with or without `--skip-signatures`.
+- **Fields a signature does not cover.** A `verify-log` entry or an external
+  anchor (`verify-external-anchor`, `verify-external-anchor-chain`, the
+  `mirror` commands) with a field outside the set its hash covers fails,
+  exit 2: a field its signature does not cover could be changed without
+  the signature showing it. A log entry may carry `schema_version` only as
+  1.
+- **Abbreviated options.** `--fo json` and other shortened option names are
+  a usage error, exit 3; write each option in full.
 - **Revocation lists** that name a key more than once with different
   statuses: the most restrictive status applies, and the repeat is reported.
   A key listed as both active and revoked is treated as revoked.
@@ -119,10 +135,12 @@ producer cannot change, such as your CI configuration.
 - **Registry chains**: a witness or key revoked in one snapshot must stay
   revoked in every later snapshot.
 - **Extracting a bundle.** `bundle verify --extract-to DIR` writes exactly
-  the bytes it checked into a new folder `DIR` when every check passes, and
-  nothing otherwise (regular files and folders only, modes 0644 and 0755,
-  written to a temporary folder and renamed into place).
-  `--extract-into-empty-dir` allows an existing empty folder. Extract with
+  the bytes it checked into a new folder `DIR` when the run exits 0 (for a
+  bundle, with `--allow-unauthenticated`), and nothing on any other exit
+  code, `--ci` included (regular files and folders only, modes 0644 and 0755
+  less the umask, written to a temporary folder and renamed into place).
+  `--extract-into-empty-dir` fills an existing empty folder and keeps it,
+  with its own mode and owner. Extract with
   the verifier: the subset below, and the test suite's comparison with other
   unzip tools, are a second line of defence, not the guarantee.
 - **Bundle archives** must be in a canonical subset of the ZIP format.
@@ -262,9 +280,14 @@ Receipts written with `--emit-receipt` by `mirror`, `registry` and
 caller-supplied key was used, `key_source`; the verdict is the run's final
 one and matches the exit code.
 Results that used a caller-supplied key gain `key_source`, whose
-`pinned_trust_anchor_checked` is true when `--expect-fingerprint` matched. Existing fields
-keep their names, with one exception: unchecked `verify-log` entries report
-`signature_valid: null` instead of `true`.
+`pinned_trust_anchor_checked` is true when `--expect-fingerprint` matched (for a
+witness registry, `--expect-registry-sha256`; the record then also carries
+`expected_key_file_sha256`). Existing fields keep their names, with two
+exceptions: unchecked `verify-log` entries report `signature_valid: null`
+instead of `true`, and `verify` reports `valid: false` for a good signature
+by a key the revocation list rejects, with the signature check alone in the
+new `signature_valid`. In a receipt, `verification.signature.valid` is the
+signature check alone; read the receipt's `verdict` and `result`.
 
 ## Library users
 
@@ -286,7 +309,9 @@ keep their names, with one exception: unchecked `verify-log` entries report
   `specora_verify.validators.zipscan.scan_archive`. With `extract_to` it
   writes the verified files through
   `specora_verify.validators.extract.extract_scanned` and reports
-  `extracted_to` or `extraction_error`.
+  `extracted_to` or `extraction_error`, only when the verdict is
+  `VERIFIED`, or `VERIFIED_LIMITED` with only `not_authenticated` and
+  `allow_unauthenticated=True`.
 - `loads_strict` raises `NonStandardNumberError` (a `json.JSONDecodeError`)
   for `NaN`, `Infinity` and `-Infinity`.
 - `load_public_key` and `verify_signature` refuse weak Ed25519 keys with a

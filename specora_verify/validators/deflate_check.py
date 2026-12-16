@@ -39,20 +39,47 @@ class DeflateRefusedError(Exception):
     """The deflate stream is outside what every common inflater accepts."""
 
 
+# Bit reversal of one byte; a code of up to 15 bits is reversed two bytes at a time.
+_REV8 = tuple(int(f"{i:08b}"[::-1], 2) for i in range(256))
+
+
 def _reverse(code: int, length: int) -> int:
-    out = 0
-    for _ in range(length):
-        out = (out << 1) | (code & 1)
-        code >>= 1
-    return out
+    return ((_REV8[code & 0xFF] << 8) | _REV8[code >> 8]) >> (16 - length)
+
+
+# Decoding tables are two-level. The first level is indexed by the next
+# ``_ROOT_BITS`` bits; a longer code is found in a small second-level table
+# reached from its first ``_ROOT_BITS`` bits. So a table costs at most a few
+# hundred entries to build, whatever the longest code length, and a stream
+# cannot make each block cost tens of thousands of entries.
+_ROOT_BITS = 9
+
+# Tables already built, by code lengths. A stream that repeats the same code
+# set in many blocks reuses one table. Cleared when it grows past the limit.
+_CACHE: dict[tuple[bool, tuple[int, ...]], tuple[list[int], int]] = {}
+_CACHE_LIMIT = 256
 
 
 def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[list[int], int]:
-    """Decoding table indexed by the next ``maxbits`` bits (least significant first).
+    """Decoding table for a code set, and the number of bits its first level uses.
 
-    Each entry is ``(symbol << 4) | code_length``; 0 marks a bit pattern no code
-    starts with.
+    A first-level entry is ``(symbol << 4) | code_length`` for a code no longer
+    than the first level, 0 for a bit pattern no code starts with, or
+    ``-((offset << 4) | bits)`` for a second-level table of ``1 << bits``
+    entries at ``offset`` in the same list, indexed by the bits that follow.
     """
+    key = (kind == _CODES, tuple(lengths))
+    cached = _CACHE.get(key)
+    if cached is not None:
+        return cached
+    built = _build_table(key[1], kind)
+    if len(_CACHE) >= _CACHE_LIMIT:
+        _CACHE.clear()
+    _CACHE[key] = built
+    return built
+
+
+def _build_table(lengths: tuple[int, ...], kind: str) -> tuple[list[int], int]:
     counts = [0] * 16
     for n in lengths:
         counts[n] += 1
@@ -66,19 +93,36 @@ def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[list[int], 
             raise DeflateRefusedError(f"has an over-subscribed {kind} code set")
     if left > 0 and (kind == _CODES or maxbits != 1):
         raise DeflateRefusedError(f"has an incomplete {kind} code set")
+    counts[0] = 0  # unused symbols take no code space
     next_code = [0] * 16
     code = 0
     for bits in range(1, 16):
         code = (code + counts[bits - 1]) << 1
         next_code[bits] = code
-    size = 1 << maxbits
+    root = min(maxbits, _ROOT_BITS)
+    size = 1 << root
     table = [0] * size
+    longer: dict[int, list[tuple[int, int, int]]] = {}
     for symbol, n in enumerate(lengths):
-        if n:
-            rev = _reverse(next_code[n], n)
-            next_code[n] += 1
+        if not n:
+            continue
+        rev = _reverse(next_code[n], n)
+        next_code[n] += 1
+        if n <= root:
             table[rev :: 1 << n] = [(symbol << 4) | n] * (size >> n)
-    return table, maxbits
+        else:
+            longer.setdefault(rev & (size - 1), []).append((rev >> root, n, symbol))
+    for low, codes in longer.items():
+        sub = max(n for _, n, _ in codes) - root
+        offset = len(table)
+        table.extend([0] * (1 << sub))
+        for high, n, symbol in codes:
+            step = 1 << (n - root)
+            table[offset + high : offset + (1 << sub) : step] = [(symbol << 4) | n] * (
+                (1 << sub) >> (n - root)
+            )
+        table[low] = -((offset << 4) | sub)
+    return table, root
 
 
 _FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed")
@@ -195,7 +239,8 @@ def _codes(
 ) -> int:
     ltab, lbits = lit
     lmask = (1 << lbits) - 1
-    dtab, dmask = (dist[0], (1 << dist[1]) - 1) if dist is not None else (None, 0)
+    dtab, dbits = dist if dist is not None else (None, 0)
+    dmask = (1 << dbits) - 1
     len_base, len_extra, dist_base, dist_extra = _LEN_BASE, _LEN_EXTRA, _DIST_BASE, _DIST_EXTRA
     buf, count = bits.buf, bits.count
     try:
@@ -206,6 +251,9 @@ def _codes(
                     bits.fill()
                 buf, count = bits.buf, bits.count
             entry = ltab[buf & lmask]
+            if entry < 0:
+                entry = -entry
+                entry = ltab[(entry >> 4) + ((buf >> lbits) & ((1 << (entry & 15)) - 1))]
             if not entry:
                 raise DeflateRefusedError("has an invalid literal/length code")
             n = entry & 15
@@ -227,6 +275,9 @@ def _codes(
             if dtab is None:
                 raise DeflateRefusedError("uses a length code in a block with no distance codes")
             entry = dtab[buf & dmask]
+            if entry < 0:
+                entry = -entry
+                entry = dtab[(entry >> 4) + ((buf >> dbits) & ((1 << (entry & 15)) - 1))]
             if not entry:
                 raise DeflateRefusedError("has an invalid distance code")
             n = entry & 15

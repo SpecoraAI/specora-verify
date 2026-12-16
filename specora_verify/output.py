@@ -471,8 +471,14 @@ def format_signature_result(
     if output_format == "json":
         data = result.to_dict()
         data["file"] = file_path
+        # ``valid`` is the whole result; ``signature_valid`` is the signature
+        # alone. A good signature by a key the revocation list rejects is
+        # not valid.
+        data["signature_valid"] = result.valid
         if trust_result:
             data["trust"] = trust_result.to_dict()
+            if not trust_result.trusted:
+                data["valid"] = False
         return json.dumps(data, indent=2)
 
     lines = [

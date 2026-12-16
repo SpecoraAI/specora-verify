@@ -45,6 +45,17 @@ LIMIT_KEY_RETIRED = "key_retired"
 LIMIT_KEY_NOT_PINNED = "key_not_pinned"
 LIMIT_WITNESSES_NOT_ALL_VALID = "witnesses_not_all_valid"
 
+ALL_LIMITATIONS = (
+    LIMIT_NOT_AUTHENTICATED,
+    LIMIT_SIGNATURES_NOT_CHECKED,
+    LIMIT_REQUIREMENTS_NOT_VERIFIED,
+    LIMIT_EVIDENCE_NOT_CHECKED,
+    LIMIT_KEY_TRUST_UNKNOWN,
+    LIMIT_KEY_RETIRED,
+    LIMIT_KEY_NOT_PINNED,
+    LIMIT_WITNESSES_NOT_ALL_VALID,
+)
+
 _LIMIT_TEXT = {
     LIMIT_NOT_AUTHENTICATED: "NOT authenticated: no signature over this input was verified",
     LIMIT_SIGNATURES_NOT_CHECKED: "signatures were NOT checked",
@@ -61,7 +72,8 @@ _LIMIT_TEXT = {
     LIMIT_KEY_RETIRED: "the signing key is retired in the revocation list",
     LIMIT_KEY_NOT_PINNED: (
         "key NOT pinned: the signature is valid, but the key was supplied by the "
-        "caller and not matched with --expect-fingerprint, so it is not trusted"
+        "caller and not matched with --expect-fingerprint (for witness keys, the "
+        "registry file with --expect-registry-sha256), so it is not trusted"
     ),
     LIMIT_WITNESSES_NOT_ALL_VALID: (
         "the quorum was met, but at least one witness statement did not pass"

@@ -300,6 +300,20 @@ def _validate_entry_schema(entry: dict[str, Any], index: int) -> list[str]:
         if field_name not in entry:
             errors.append(f"Entry {index}: missing required field '{field_name}'")
 
+    # Every other field would be outside entry_hash, so its signature would
+    # not cover it. Such an entry is refused rather than reported as checked.
+    uncovered = sorted(set(entry) - set(required_fields) - {"schema_version"})
+    if uncovered:
+        errors.append(
+            f"Entry {index}: has fields its entry_hash and signature do not cover: "
+            + ", ".join(repr(name) for name in uncovered)
+        )
+    if "schema_version" in entry and entry["schema_version"] != CHAIN_SCHEMA_VERSION:
+        errors.append(
+            f"Entry {index}: schema_version must be {CHAIN_SCHEMA_VERSION}, "
+            f"got {entry['schema_version']!r}"
+        )
+
     # Validate field types
     if "index" in entry and not _is_int(entry["index"]):
         errors.append(f"Entry {index}: index must be an integer")

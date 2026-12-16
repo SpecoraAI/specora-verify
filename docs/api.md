@@ -301,9 +301,12 @@ non-string or unknown version fails before any artifact is checked, and
 `schema_version_supported` reports the outcome. A `manifest.json` that
 repeats a JSON key fails.
 
-`verify_bundle(path, extract_to=folder)` writes the verified files into a
-new `folder` when `result.valid`, and nothing otherwise
-(`extract_into_empty_dir=True` allows an existing empty folder).
+`verify_bundle(path, extract_to=folder, allow_unauthenticated=True)`
+writes the verified files into a new `folder` when the verdict is a full
+pass (`VERIFIED`, or `VERIFIED_LIMITED` with only `not_authenticated` when
+`allow_unauthenticated` is true), and nothing otherwise. Files get mode
+0644 and folders 0755, less the process umask.
+`extract_into_empty_dir=True` fills an existing empty folder and keeps it.
 `result.extracted_to` names the folder; `result.extraction_error` says why
 nothing was written. Use this, not another unzip tool, to get the bytes the
 result speaks for.
@@ -366,7 +369,11 @@ only when `--expect-fingerprint` matched the key.
 `emit-receipt` records the same object under
 `verification.public_key.key_source`. Witness commands, whose keys come
 from the `--registry` file, report that file's SHA-256 instead of a single
-fingerprint.
+fingerprint (`key_file_sha256`), and are pinned with
+`--expect-registry-sha256 <sha256>` (`expected_key_file_sha256`): a
+passing result without that pin is `VERIFIED_LIMITED` with
+`key_not_pinned`, and a file with another SHA-256 fails with
+`REGISTRY_SHA256_MISMATCH`, exit `2`.
 
 Each such command accepts `--expect-fingerprint <sha256>` (64 hex
 characters; an optional `sha256:` prefix and colons are accepted). A
@@ -500,8 +507,8 @@ What each command counts as an item, and which opt-in flags exist:
 | `bundle verify` | Artifacts listed in `manifest.json` (`artifacts_checked`). `schema_version` must be supported (`1.1.0`). Every listed file must be in the archive with the listed hash and size, and every file in the archive must be listed. The archive must be in the canonical ZIP subset listed in docs/migration-2.0.md (one end record at the end, no comment, ZIP64 only where needed and agreeing, entries back to back from offset 0, each local header equal to its central record, limited flags and extra fields, stored or deflated, unencrypted, deflate streams a second reading also accepts, regular files and empty directories, safe NFC names of at most 512 bytes and 32 levels, 1 to 100,000 entries with the UTF-8 flag and a Unix, macOS or NTFS host when not ASCII, no collisions); any other archive fails with a reason. The tool parses the archive itself, decompresses each entry and hashes those bytes. `--extract-to DIR` writes exactly those bytes to a new folder when every check passes; that is the supported extraction. The test suite also checks accepted archives with Python `zipfile`, Info-ZIP `unzip`, `bsdtar` and macOS `ditto` and `tar`, as a second line of defence. An archive over `--max-uncompressed-bytes` (default 1073741824, 1 GiB), counting the file size and the entries' declared uncompressed size, fails. | The bundle format carries no signature this tool verifies, so a bundle that passes is always `VERIFIED_LIMITED` with `not_authenticated`. | `--allow-unauthenticated` |
 | `verify-log` | Log entries; `signatures_checked` counts entry signatures verified. | `VERIFIED_LIMITED` with `signatures_not_checked`. | `--skip-signatures` (refused with `--ci`) |
 | `registry verify`, `registry verify-chain` | Snapshots. In a chain, a witness or key revoked in any earlier snapshot must stay revoked, even if a snapshot in between leaves it out. With `--public-key`, each snapshot's `registry_key_id` must be the id of the supplied key. | Exit `1`. With `--dangerously-skip-signature`, `VERIFIED_LIMITED` with `signatures_not_checked`, exit `0`. | `--dangerously-skip-signature` (refused with `--ci`; cannot be combined with `--public-key`) |
-| `witness verify` | One statement. A witness that is `revoked` or `suspended` in the registry fails it. | Without `--registry`, exit `1`. | `--dangerously-skip-signature` (refused with `--ci`) |
-| `witness verify-network` | Statements; `--min-witnesses` must be at least `1`. | | `--dangerously-skip-signature` (refused with `--ci`) |
+| `witness verify` | One statement. A witness that is `revoked` or `suspended` in the registry fails it. | Without `--registry`, exit `1`. With `--registry` but no `--expect-registry-sha256`, `VERIFIED_LIMITED` with `key_not_pinned`, exit `1`. | `--dangerously-skip-signature` (refused with `--ci`) |
+| `witness verify-network` | Statements; `--min-witnesses` must be at least `1`. | Without `--expect-registry-sha256`, `VERIFIED_LIMITED` with `key_not_pinned`, exit `1`. | `--dangerously-skip-signature` (refused with `--ci`) |
 | `verify-external-anchor`, `verify-external-anchor-chain` | Anchors; `signatures_checked` counts anchor signatures verified. | Exit `1`. | `--skip-signature` / `--skip-signatures` (cannot be combined with `--public-key`; `--skip-signatures` is refused with `--ci`) |
 | `emit-receipt --manifest` | One manifest. | Receipt result `WARN` (exit `1`) unless the manifest signature was verified. A key that is revoked, or refused by `--require-trusted-key`, gives `FAIL` (exit `2`) even when the manifest has no signature. | |
 | `emit-receipt --artifact` | One artifact. With `--signature` and `--public-key`, the same checks as `verify`; the receipt states `result`, `verdict` and `limitations`. | Without `--revocation-list`, key trust is unknown: receipt result `WARN`, exit `1`, as `verify`. Hash-only (`--allow-hash-only`): result `WARN`, `VERIFIED_LIMITED`, `signatures_not_checked`, exit `0` because the flag accepts it. | `--allow-hash-only` |
@@ -513,8 +520,9 @@ What each command counts as an item, and which opt-in flags exist:
 | `receipt verify` | One anchor receipt: structure and payload hash. The `receipt_signature` is not verified. | `VERIFIED_LIMITED` with `signatures_not_checked`. | |
 | `stp certify verify` | One STP certification attestation: structure only. | `VERIFIED_LIMITED` with `evidence_not_checked`. | |
 | `witness verify-network` | Statements; quorum counts each registered witness once, and only statements reporting `pass`. A statement from a witness that is `revoked` or `suspended` in the registry is not accepted and not counted. A statement reporting `fail` fails the run. A file that cannot be loaded fails the run. | | `--dangerously-skip-signature` |
-| `stp verify` | One message. It must name a known `message_type`. `--check-seal` requires `--expected-seal`; `--expected-seal` alone implies the seal check. | | |
-| `manifest verify` | One manifest. Field types, enums and the consistency rules above. | | |
+| `stp verify` | One message. It must name a known `message_type`. `--check-seal` requires `--expected-seal`; `--expected-seal` alone implies the seal check. | Without `--expected-seal`, `VERIFIED_LIMITED` with `not_authenticated`, exit `1`. | `--allow-unauthenticated` |
+| `manifest verify` | One manifest. Field types, enums and the consistency rules above. | Without `--expected-hash`, `VERIFIED_LIMITED` with `not_authenticated`, exit `1`. | `--allow-unauthenticated` |
+| `anchor verify` | One anchor payload: structure and hash. | Without `--expected`, `VERIFIED_LIMITED` with `not_authenticated`, exit `1`. | `--allow-unauthenticated` |
 | Any command with `--expected`, `--expected-hash` or `--expected-seal` | The value must be 64 lowercase hex characters; an empty or malformed value is a usage error (exit `3`), never skipped. | | |
 | `read <provider>`, `run` | Records in the export. Only the `anthropic` reader verifies upstream per-record signatures with `--public-key`; for `cloudtrail`, `azure-cl`, `openai` and `langsmith`, `--public-key` is a usage error (exit `3`) and nothing is read. | A zero-record export is refused with `NO_EVIDENCE` and no output is written. | `--allow-empty` |
 | `verify` | One artifact. An evidence bundle (`metadata` plus `records`) with zero records is refused with `NO_EVIDENCE`. | | |

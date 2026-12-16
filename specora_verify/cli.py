@@ -150,24 +150,66 @@ class _Parser(argparse.ArgumentParser):
     # error is still reported as one JSON document on stdout.
     json_requested = False
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        # No abbreviated options: "--fo json" is a usage error, not --format.
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
         if _Parser.json_requested:
-            from specora_verify.verdict import ERROR
-
-            print(
-                json.dumps(
-                    {
-                        "valid": False,
-                        "verdict": ERROR,
-                        "limitations": [],
-                        "exit_code": EXIT_ERROR,
-                        "error": {"status": "error", "code": "USAGE_ERROR", "message": message},
-                    },
-                    indent=2,
-                )
-            )
+            print(_usage_error_document(message))
         self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
+def _usage_error_document(message: str) -> str:
+    """The one JSON document a usage error prints under --format json."""
+    from specora_verify.verdict import ERROR
+
+    return json.dumps(
+        {
+            "valid": False,
+            "verdict": ERROR,
+            "limitations": [],
+            "exit_code": EXIT_ERROR,
+            "error": {"status": "error", "code": "USAGE_ERROR", "message": message},
+        },
+        indent=2,
+    )
+
+
+def _asks_for_json(words: list[str]) -> bool:
+    """True when the command line asks for --format json, in any spelling.
+
+    Abbreviated options are refused, but the refusal itself is then printed
+    as JSON when the abbreviation was of --format.
+    """
+
+    def is_format(word: str) -> bool:
+        return len(word) > 3 and "--format".startswith(word)
+
+    for i, word in enumerate(words):
+        name, eq, value = word.partition("=")
+        if eq and is_format(name) and value == "json":
+            return True
+        if not eq and is_format(word) and i + 1 < len(words) and words[i + 1] == "json":
+            return True
+    return False
+
+
+def _incomplete_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """A command with a missing subcommand: help text, or one JSON error document."""
+    if getattr(args, "format", "text") == "json":
+        words = _command_path(args) or "specora-verify"
+        print(
+            _usage_error_document(
+                f"'{words}' needs a subcommand; run it with --help to list them. "
+                "Nothing was verified."
+            )
+        )
+    else:
+        parser.print_help()
+    return EXIT_ERROR
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -375,6 +417,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--schema-version",
         help="Override schema version (e.g., 1.0.0)",
     )
+    manifest_verify.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help=(
+            "Exit 0 when the structure checks pass although no signature and no "
+            "--expected-hash was checked. The verdict still names not_authenticated."
+        ),
+    )
 
     # bundle command
     bundle_parser = subparsers.add_parser(
@@ -419,15 +469,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help=(
-            "When every integrity check passes, create DIR and write into it exactly "
-            "the file bytes that were checked (regular files and folders only, modes "
-            "0644 and 0755). DIR must not exist. Nothing is written if a check fails."
+            "When the run passes in full (exit 0; for a bundle, which carries no "
+            "signature, that needs --allow-unauthenticated), create DIR and write into it "
+            "exactly the file bytes that were checked (regular files and folders only, "
+            "modes 0644 and 0755 less the umask). DIR must not exist. Nothing is written "
+            "on any other exit code."
         ),
     )
     bundle_verify.add_argument(
         "--extract-into-empty-dir",
         action="store_true",
-        help="Allow --extract-to to name an existing folder, if it is empty.",
+        help=(
+            "Allow --extract-to to name an existing empty folder. The folder is kept, "
+            "with its own mode and owner, and filled."
+        ),
     )
 
     # anchor command
@@ -478,6 +533,14 @@ def build_parser() -> argparse.ArgumentParser:
     anchor_verify.add_argument(
         "--expected",
         help="Expected SHA-256 hash to verify against",
+    )
+    anchor_verify.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help=(
+            "Exit 0 when the structure checks pass although no signature and no "
+            "--expected was checked. The verdict still names not_authenticated."
+        ),
     )
 
     # receipt command
@@ -950,6 +1013,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="skip_signature",
         help="Skip signature verification (DANGEROUS: disables cryptographic verification)",
     )
+    _add_expect_registry_sha256(witness_verify)
 
     # witness verify-network
     witness_verify_network = witness_sub.add_parser(
@@ -990,6 +1054,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="skip_signature",
         help="Skip signature verification (DANGEROUS: disables cryptographic verification)",
     )
+    _add_expect_registry_sha256(witness_verify_network)
 
     # witness registry-info
     witness_registry_info = witness_sub.add_parser(
@@ -1160,6 +1225,14 @@ def build_parser() -> argparse.ArgumentParser:
     stp_verify.add_argument(
         "--expected-seal",
         help="Expected seal hash to verify against (implies --check-seal)",
+    )
+    stp_verify.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help=(
+            "Exit 0 when the structure checks pass although no signature and no "
+            "--expected-seal was checked. The verdict still names not_authenticated."
+        ),
     )
 
     # stp simulate <file>
@@ -1802,6 +1875,19 @@ def _add_expect_fingerprint(subparser: argparse.ArgumentParser, key_option: str)
     )
 
 
+def _add_expect_registry_sha256(subparser: argparse.ArgumentParser) -> None:
+    """Add --expect-registry-sha256 to a command that takes witness keys from --registry."""
+    subparser.add_argument(
+        "--expect-registry-sha256",
+        metavar="SHA256",
+        help=(
+            "Fail unless the --registry file has this SHA-256 (64 hex characters). "
+            "Whoever writes the registry chooses the witness keys, so without this "
+            "pin a passing result is VERIFIED_LIMITED (key_not_pinned), exit 1."
+        ),
+    )
+
+
 def _caller_key_source(
     args: argparse.Namespace,
     key_data: str | bytes | None,
@@ -1904,6 +1990,7 @@ def _final_verdict(
     verdict the exit code contradicts.
     """
     from specora_verify.verdict import (
+        ALL_LIMITATIONS,
         ERROR,
         FAILED,
         LIMIT_EVIDENCE_NOT_CHECKED,
@@ -1932,7 +2019,10 @@ def _final_verdict(
     else:
         verdict = given if given in (NOT_VERIFIED, ERROR) else NOT_VERIFIED
         noted = []
-    return verdict, list(dict.fromkeys(noted))
+    # One order everywhere, so a receipt and the JSON document list the same.
+    order = {name: i for i, name in enumerate(ALL_LIMITATIONS)}
+    unique = list(dict.fromkeys(noted))
+    return verdict, sorted(unique, key=lambda name: order.get(name, len(order)))
 
 
 # Commands whose stdout under --format json is one result document carrying
@@ -2109,17 +2199,77 @@ def _write_pending_receipt(args: argparse.Namespace, exit_code: int) -> int:
     return exit_code
 
 
-def _registry_key_source(registry_path: Path) -> Any:
-    """Key-source record for witness keys taken from a caller-supplied registry."""
+def _registry_key_source(args: argparse.Namespace) -> Any:
+    """Key-source record for witness keys taken from a caller-supplied registry.
+
+    Applies --expect-registry-sha256: a malformed value is an ERROR and a
+    registry with another SHA-256 is FAILED (both returned as exit codes).
+    When signatures are checked, the record is the run's pin key source, so
+    a pass without the pin is VERIFIED_LIMITED with ``key_not_pinned``.
+    """
     import hashlib
 
     from specora_verify.key_source import KeySource
+    from specora_verify.verdict import FAILED
 
-    return KeySource(
+    expected = None
+    raw = getattr(args, "expect_registry_sha256", None)
+    if raw is not None:
+        text = raw.strip()
+        if text.lower().startswith("sha256:"):
+            text = text[len("sha256:") :]
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", text):
+            print(
+                format_error(
+                    "--expect-registry-sha256 must be a SHA-256 hash (64 hex characters), "
+                    f"got '{raw}'. Nothing was verified.",
+                    output_format=args.format,
+                    code="USAGE_ERROR",
+                    verdict="ERROR",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+        expected = text.lower()
+    key_source = KeySource(
         supplied_via="--registry",
-        key_file_sha256=hashlib.sha256(Path(registry_path).read_bytes()).hexdigest(),
+        key_file_sha256=hashlib.sha256(Path(args.registry).read_bytes()).hexdigest(),
+        expected_key_file_sha256=expected,
         detail="Witness keys are taken from the registry file as given.",
+        pin_option="--expect-registry-sha256",
     )
+    if expected is not None and expected != key_source.key_file_sha256:
+        print(
+            format_error(
+                f"The --registry file has SHA-256 {key_source.key_file_sha256}, not the "
+                f"expected {expected}. Nothing was verified.",
+                output_format=args.format,
+                code="REGISTRY_SHA256_MISMATCH",
+                verdict=FAILED,
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    if not getattr(args, "skip_signature", False):
+        key_source.pin_required = True
+        args.pin_key_source = key_source
+    return key_source
+
+
+def _expect_registry_without_registry(args: argparse.Namespace) -> int | None:
+    """--expect-registry-sha256 with no --registry is a usage error."""
+    if getattr(args, "expect_registry_sha256", None) is None:
+        return None
+    print(
+        format_error(
+            "--expect-registry-sha256 needs --registry: there is no registry to compare.",
+            output_format=args.format,
+            code="USAGE_ERROR",
+            verdict="ERROR",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
 
 
 def _expect_fingerprint_without_key(args: argparse.Namespace, key_option: str) -> int | None:
@@ -2597,7 +2747,38 @@ def cmd_manifest_verify(args: argparse.Namespace) -> int:
         schema_version=args.schema_version,
     )
     print(format_manifest_result(result, output_format=args.format, file_path=str(args.file)))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if not result.valid:
+        return EXIT_FAIL
+    return _structure_only_exit(args, args.expected_hash is not None, "--expected-hash")
+
+
+def _structure_only_exit(args: argparse.Namespace, expected_given: bool, option: str) -> int:
+    """Exit code for a structural check that passed.
+
+    VERIFIED only when the caller's expected hash was compared; otherwise no
+    signature and no expected value was checked, so the input is not
+    authenticated: VERIFIED_LIMITED with ``not_authenticated``, as for
+    ``bundle verify``, exit 1 (0 with --allow-unauthenticated).
+    """
+    if expected_given:
+        return EXIT_PASS
+    from specora_verify.verdict import (
+        LIMIT_NOT_AUTHENTICATED,
+        VERIFIED_LIMITED,
+        describe,
+        exit_code_for,
+    )
+
+    _note_limitations(args, LIMIT_NOT_AUTHENTICATED)
+    if args.format == "text":
+        print(
+            f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_NOT_AUTHENTICATED])} - "
+            f"structure only; give {option} to compare it with a value you trust",
+            file=sys.stderr,
+        )
+    return exit_code_for(
+        VERIFIED_LIMITED, limitation_accepted=getattr(args, "allow_unauthenticated", False)
+    )
 
 
 def cmd_bundle_verify(args: argparse.Namespace) -> int:
@@ -2649,10 +2830,11 @@ def cmd_bundle_verify(args: argparse.Namespace) -> int:
         max_uncompressed_bytes=limit,
         extract_to=extract_to,
         extract_into_empty_dir=into_empty,
+        allow_unauthenticated=getattr(args, "allow_unauthenticated", False),
     )
     print(format_bundle_result(result, output_format=args.format))
-    if result.valid and result.extraction_error is not None:
-        # The bundle passed, but the requested extraction did not happen.
+    if result.extraction_attempted and result.extraction_error is not None:
+        # The verdict was a full pass, but the requested extraction failed.
         from specora_verify.verdict import ERROR
 
         args.verdict_hint = ERROR
@@ -2853,7 +3035,9 @@ def cmd_anchor_verify(args: argparse.Namespace) -> int:
 
     result = validate_anchor_payload(payload, expected_hash=args.expected)
     print(format_anchor_result(result, output_format=args.format, file_path=str(args.file)))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if not result.valid:
+        return EXIT_FAIL
+    return _structure_only_exit(args, args.expected is not None, "--expected")
 
 
 def cmd_receipt_vectors_verify(args: argparse.Namespace) -> int:
@@ -4403,6 +4587,7 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
 
     # Load registry if provided
     registry = None
+    registry_source = None
     if hasattr(args, "registry") and args.registry:
         try:
             registry = load_witness_registry(args.registry)
@@ -4416,6 +4601,13 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_ERROR
+        registry_source = _registry_key_source(args)
+        if isinstance(registry_source, int):
+            return registry_source
+    else:
+        usage = _expect_registry_without_registry(args)
+        if usage is not None:
+            return usage
 
     # Load anchor for hash comparison if provided
     expected_anchor_hash = None
@@ -4442,7 +4634,7 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
                 output_format=args.format,
                 file_path=str(args.statement),
             ),
-            _registry_key_source(args.registry) if registry is not None else None,
+            registry_source,
             args.format,
         )
     )
@@ -4526,6 +4718,10 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
+    registry_source = _registry_key_source(args)
+    if isinstance(registry_source, int):
+        return registry_source
+
     # Load statements from directory
     fetch_results = load_local_witness_statements_dir(args.statements_dir)
     load_failures = [r for r in fetch_results if not r.success or not r.statement]
@@ -4581,7 +4777,7 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
     print(
         attach_key_source(
             format_witness_quorum_result(result, output_format=args.format),
-            _registry_key_source(args.registry),
+            registry_source,
             args.format,
         )
     )
@@ -4601,7 +4797,7 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
             receipt.to_dict(),
             verdict=None,
             limitations=_skip_limitation(args),
-            key_source=None if args.skip_signature else _registry_key_source(args.registry),
+            key_source=None if args.skip_signature else registry_source,
         )
 
     if getattr(args, "skip_signature", False) and result.status.value in ("pass", "warn"):
@@ -4978,7 +5174,11 @@ def cmd_stp_verify(args: argparse.Namespace) -> int:
         expected_seal=args.expected_seal if hasattr(args, "expected_seal") else None,
     )
     print(format_stp_verify_result(result, output_format=args.format, file_path=str(args.file)))
-    return EXIT_PASS if result.valid else EXIT_FAIL
+    if not result.valid:
+        return EXIT_FAIL
+    return _structure_only_exit(
+        args, getattr(args, "expected_seal", None) is not None, "--expected-seal"
+    )
 
 
 def cmd_stp_simulate(args: argparse.Namespace) -> int:
@@ -5259,11 +5459,11 @@ def main(argv: list[str] | None = None) -> NoReturn:
     """Main entry point."""
     parser = build_parser()
     words = sys.argv[1:] if argv is None else argv
-    _Parser.json_requested = any(
-        word == "--format=json" or (word == "json" and words[i - 1] == "--format")
-        for i, word in enumerate(words)
-        if i > 0 or word == "--format=json"
-    )
+    _Parser.json_requested = _asks_for_json(words)
+    for word in words:
+        name = word.partition("=")[0]
+        if name != "--format" and len(name) > 3 and "--format".startswith(name):
+            parser.error(f"{name} is not an option; options cannot be abbreviated, write --format")
     args = parser.parse_args(argv)
 
     # Default format attribute if not set
@@ -5493,31 +5693,31 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if args.vectors_command == "verify":
             exit_code = cmd_vectors_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "manifest":
         if args.manifest_command == "hash":
             exit_code = cmd_manifest_hash(args)
         elif args.manifest_command == "verify":
             exit_code = cmd_manifest_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "bundle":
         if args.bundle_command == "verify":
             exit_code = cmd_bundle_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "anchor":
         if args.anchor_command == "vectors":
             if hasattr(args, "anchor_vectors_command") and args.anchor_vectors_command == "verify":
                 exit_code = cmd_anchor_vectors_verify(args)
             else:
-                parser.print_help()
+                exit_code = _incomplete_command(args, parser)
         elif args.anchor_command == "hash":
             exit_code = cmd_anchor_hash(args)
         elif args.anchor_command == "verify":
             exit_code = cmd_anchor_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "receipt":
         if args.receipt_command == "vectors":
             if (
@@ -5526,13 +5726,13 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             ):
                 exit_code = cmd_receipt_vectors_verify(args)
             else:
-                parser.print_help()
+                exit_code = _incomplete_command(args, parser)
         elif args.receipt_command == "hash":
             exit_code = cmd_receipt_hash(args)
         elif args.receipt_command == "verify":
             exit_code = cmd_receipt_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "certify":
         if args.certify_command == "scaffold":
             exit_code = cmd_certify_scaffold(args)
@@ -5547,13 +5747,13 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             ):
                 exit_code = cmd_certify_vectors_verify(args)
             else:
-                parser.print_help()
+                exit_code = _incomplete_command(args, parser)
         elif args.certify_command == "hash":
             exit_code = cmd_certify_hash(args)
         elif args.certify_command == "verify":
             exit_code = cmd_certify_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "read":
         if args.read_command == "anthropic":
             exit_code = cmd_read_anthropic(args)
@@ -5566,7 +5766,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.read_command == "langsmith":
             exit_code = cmd_read_langsmith(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "run":
         exit_code = cmd_run(args)
     elif args.command == "verify-external-anchor":
@@ -5579,7 +5779,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.mirror_command == "verify-anchors":
             exit_code = cmd_mirror_verify_anchors(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "witness":
         if args.witness_command == "verify":
             exit_code = cmd_witness_verify(args)
@@ -5588,7 +5788,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.witness_command == "registry-info":
             exit_code = cmd_witness_registry_info(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "registry":
         if args.registry_command == "verify":
             exit_code = cmd_registry_verify(args)
@@ -5597,7 +5797,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.registry_command == "info":
             exit_code = cmd_registry_info(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "stp":
         if args.stp_command == "init":
             exit_code = cmd_stp_init(args)
@@ -5611,7 +5811,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if hasattr(args, "stp_vectors_command") and args.stp_vectors_command == "verify":
                 exit_code = cmd_stp_vectors_verify(args)
             else:
-                parser.print_help()
+                exit_code = _incomplete_command(args, parser)
         elif args.stp_command == "hash":
             exit_code = cmd_stp_hash(args)
         elif args.stp_command == "certify":
@@ -5630,18 +5830,18 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 ):
                     exit_code = cmd_stp_certify_vectors_verify(args)
                 else:
-                    parser.print_help()
+                    exit_code = _incomplete_command(args, parser)
             else:
-                parser.print_help()
+                exit_code = _incomplete_command(args, parser)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     elif args.command == "agent-identity":
         if args.agent_identity_command == "verify":
             exit_code = cmd_agent_identity_verify(args)
         else:
-            parser.print_help()
+            exit_code = _incomplete_command(args, parser)
     else:
-        parser.print_help()
+        exit_code = _incomplete_command(args, parser)
 
     return exit_code
 

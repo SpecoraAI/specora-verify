@@ -98,6 +98,10 @@ def _network(reg: Path, d: Path, *extra: str) -> int:
     )
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def test_two_honest_witnesses_meet_quorum(net) -> None:
     base, reg, (ka, ea), (kb, eb) = net
     d = _write_dir(
@@ -107,7 +111,56 @@ def test_two_honest_witnesses_meet_quorum(net) -> None:
             _statement(kb, "org-b", eb["public_key_id"], 2),
         ],
     )
-    assert _network(reg, d) == 0
+    # The registry chooses the witness keys, so it must be pinned for VERIFIED.
+    assert _network(reg, d) == 1
+    assert _network(reg, d, "--expect-registry-sha256", _sha(reg)) == 0
+    assert _network(reg, d, "--expect-registry-sha256", "sha256:" + _sha(reg).upper()) == 0
+
+
+def _json_run(argv: list[str], capsys) -> tuple[int, dict]:
+    code = main(["--format", "json", *argv])
+    out = capsys.readouterr().out
+    return code, json.loads(out)
+
+
+def test_an_unpinned_registry_is_verified_limited_key_not_pinned(net, capsys) -> None:
+    base, reg, (ka, ea), (kb, eb) = net
+    d = _write_dir(
+        base,
+        [
+            _statement(ka, "org-a", ea["public_key_id"], 1),
+            _statement(kb, "org-b", eb["public_key_id"], 2),
+        ],
+    )
+    one = d / "s0.json"
+    for argv in (
+        ["witness", "verify-network", "--registry", str(reg), "--statements-dir", str(d)],
+        ["witness", "verify", str(one), "--registry", str(reg)],
+    ):
+        code, doc = _json_run(argv, capsys)
+        assert (code, doc["verdict"], doc["limitations"]) == (
+            1, "VERIFIED_LIMITED", ["key_not_pinned"]
+        ), doc  # fmt: skip
+        assert doc["key_source"]["pinned_trust_anchor_checked"] is False
+        code, doc = _json_run([*argv, "--expect-registry-sha256", _sha(reg)], capsys)
+        assert (code, doc["verdict"], doc["limitations"]) == (0, "VERIFIED", []), doc
+        assert doc["key_source"]["pinned_trust_anchor_checked"] is True
+        assert doc["key_source"]["expected_key_file_sha256"] == _sha(reg)
+        code, doc = _json_run([*argv, "--expect-registry-sha256", "ab" * 32], capsys)
+        assert (code, doc["verdict"]) == (2, "FAILED"), doc
+        assert "REGISTRY_SHA256_MISMATCH" in json.dumps(doc)
+        code, doc = _json_run([*argv, "--expect-registry-sha256", "00"], capsys)
+        assert (code, doc["verdict"]) == (3, "ERROR"), doc
+
+
+def test_a_registry_pin_needs_a_registry(net, capsys) -> None:
+    base, reg, (ka, ea), _ = net
+    d = _write_dir(base, [_statement(ka, "org-a", ea["public_key_id"], 1)])
+    code, doc = _json_run(
+        ["witness", "verify", str(d / "s0.json"), "--expect-registry-sha256", _sha(reg)], capsys
+    )
+    assert (code, doc["verdict"]) == (3, "ERROR"), doc
+    assert "needs --registry" in json.dumps(doc)
 
 
 def test_one_key_claiming_two_orgs_does_not_meet_quorum(net, capsys) -> None:

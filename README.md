@@ -179,12 +179,15 @@ Extract a bundle with the verifier itself:
 specora-verify bundle verify bundle.zip --allow-unauthenticated --extract-to bundle-files
 ```
 
-When every check passes, this creates the folder `bundle-files` and writes
-into it exactly the bytes that were checked: regular files and folders only,
-under the names that were checked, with modes 0644 and 0755. If any check
-fails, nothing is written. The folder must not exist yet
-(`--extract-into-empty-dir` allows an existing empty folder), and a symbolic
-link in its place is refused. This is the extraction the verdict speaks for.
+When the run passes in full (exit 0), this creates the folder
+`bundle-files` and writes into it exactly the bytes that were checked:
+regular files and folders only, under the names that were checked, with
+modes 0644 and 0755 less your umask. On any other exit code, `--ci`
+included, nothing is written; a bundle carries no signature, so exit 0 needs
+`--allow-unauthenticated`. The folder must not exist yet
+(`--extract-into-empty-dir` fills an existing empty folder and keeps its
+mode and owner), and a symbolic link in its place is refused. This is the
+extraction the verdict speaks for.
 
 Other unzip tools do not always read an archive the way the verifier does, so
 `bundle verify` also accepts only a strict subset of the ZIP format (listed in
@@ -251,7 +254,8 @@ you supply, it says so: the output names the key's SHA-256 fingerprint and
 states that it was supplied by the caller and not checked against a pinned
 anchor (JSON output carries a `key_source` object). To pin the key you expect,
 pass `--expect-fingerprint <sha256>`; the command fails if the supplied key has
-a different fingerprint.
+a different fingerprint. The witness commands take their keys from a
+`--registry` file; pin that file with `--expect-registry-sha256 <sha256>`.
 
 ## Out-of-band verification for existing AI providers
 
