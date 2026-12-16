@@ -144,23 +144,32 @@ def _expected_tree(scan: ArchiveScan) -> dict[str, str]:
     return tree
 
 
-def _walk(root: Path) -> Iterator[tuple[str, str, int | None, os.stat_result]]:
+def _walk(
+    root: Path, *, fix_modes: bool = False
+) -> Iterator[tuple[str, str, int | None, os.stat_result]]:
     """Yield (relative name, entry name, parent folder descriptor, lstat) under ``root``.
 
     On POSIX this walks by descriptor, so names longer than the platform's
-    path limit below a deep temporary folder can still be read.
+    path limit below a deep temporary folder can still be read. With
+    ``fix_modes``, folders and files are made readable before they are used
+    (an extractor may have copied restrictive bits from the archive).
     """
     if hasattr(os, "fwalk"):
         for dirpath, dirnames, filenames, dirfd in os.fwalk(root):
             rel_dir = Path(dirpath).relative_to(root)
             for name in dirnames + filenames:
                 info = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+                if fix_modes and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    os.chmod(name, 0o700 if stat.S_ISDIR(info.st_mode) else 0o600, dir_fd=dirfd)
                 yield (rel_dir / name).as_posix(), name, dirfd, info
     else:
         for dirpath, dirnames, filenames in os.walk(root):
             for name in dirnames + filenames:
                 path = Path(dirpath, name)
-                yield path.relative_to(root).as_posix(), str(path), None, path.lstat()
+                info = path.lstat()
+                if fix_modes and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    path.chmod(0o700 if stat.S_ISDIR(info.st_mode) else 0o600)
+                yield path.relative_to(root).as_posix(), str(path), None, info
 
 
 def _read(name: str, dirfd: int | None) -> bytes:
@@ -173,11 +182,9 @@ def _read(name: str, dirfd: int | None) -> bytes:
 def _tree(root: Path, *, fix_modes: bool = True) -> dict[str, str]:
     """Everything under ``root``: NFC relative name -> SHA-256, "dir" or a kind."""
     # Permission bits are compared only for the verifier's own extraction;
-    # make everything readable for the other tools first.
-    if fix_modes and os.name == "posix":
-        subprocess.run(["chmod", "-R", "u+rwX", str(root)], check=False, capture_output=True)
+    # the other tools' trees are made readable while walking.
     found: dict[str, str] = {}
-    for rel, name, dirfd, info in _walk(root):
+    for rel, name, dirfd, info in _walk(root, fix_modes=fix_modes):
         rel = unicodedata.normalize("NFC", rel)
         if stat.S_ISLNK(info.st_mode):
             found[rel] = "symlink"
