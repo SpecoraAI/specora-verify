@@ -66,6 +66,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,all]"
 
+      - name: Install unzip tools for the archive comparison test
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y unzip libarchive-tools
+
       - name: Lint (ruff check)
         run: ruff check .
 
@@ -76,6 +80,11 @@ jobs:
         run: mypy --strict specora_verify
 
       - name: Run tests
+        # Windows has no Info-ZIP unzip or bsdtar on the runner: the archive
+        # comparison test runs with Python zipfile and the verifier only and
+        # reports the tools it skipped.
+        env:
+          SPECORA_DIFFERENTIAL_PARTIAL: ${{ runner.os == 'Windows' && '1' || '' }}
         run: pytest tests/ -v --tb=short --color=yes
 
       - name: Self-test against golden vectors

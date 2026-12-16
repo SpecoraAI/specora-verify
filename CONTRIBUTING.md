@@ -34,6 +34,13 @@ pytest tests/ -v
 
 All tests must pass on your branch before submitting a pull request.
 
+The archive comparison test (`tests/test_archive_differential.py`) unpacks
+archives with Info-ZIP `unzip` and `bsdtar` (on macOS also `ditto` and the
+system `tar`) and fails if one of them is missing. Install them (on Debian
+or Ubuntu: `apt-get install unzip libarchive-tools`), or set
+`SPECORA_DIFFERENTIAL_PARTIAL=1` for a run with the tools you have; the
+test then names the tools it skipped.
+
 ### 3. Coding standards
 
 - **Style:** `ruff check .` and `ruff format .` must both be clean. CI enforces this.
