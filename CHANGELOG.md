@@ -7,6 +7,247 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+## [2.0.0] - RELEASE-DATE-TBD
+
+This release changes exit codes and output in many commands. Read
+[`docs/migration-2.0.md`](docs/migration-2.0.md) before upgrading.
+
+The rule behind the release: a command reports success only when it checked
+at least one item, every check it was asked to make ran, and every key it
+relied on is trusted by the caller. When a check did not run, the result
+names it. The evidence formats (Wire Spec v1.0) are unchanged.
+
+### Verdicts and exit codes
+
+- Every result has a verdict: `VERIFIED` (exit 0), `VERIFIED_LIMITED`
+  (exit 1), `FAILED` and `NO_EVIDENCE` (exit 2), `NOT_VERIFIED` and `ERROR`
+  (exit 3). `--ci` turns exit 1 into exit 2. See `docs/api.md` (Verdicts).
+- `VERIFIED_LIMITED` always names at least one limitation:
+  `not_authenticated`, `signatures_not_checked`, `requirements_not_verified`,
+  `evidence_not_checked`, `key_not_pinned`, `key_trust_unknown`,
+  `key_retired` or `witnesses_not_all_valid`. An explicit accept flag, where a command offers one, gives
+  exit 0 and the verdict still names the limitation.
+- Zero items checked is `NO_EVIDENCE`, exit 2: an empty log, a bundle
+  manifest with no artifacts, a directory with no anchors, a zero-record
+  export. `witness verify-network` and `registry verify-chain` with no input
+  files, and `stp vectors verify` with no vectors directory, exit 3.
+- Usage errors exit 3. An unexpected error exits 3 with `INTERNAL_ERROR`
+  (pass `-v` for the traceback), with or without `--ci`.
+- With `--format json`, every verification command prints exactly one JSON
+  document on stdout, in every outcome, and no JSON on stderr. Its `verdict`
+  and `limitations` are set from the final exit code, so they agree with it
+  (and with any receipt the run writes); error messages go in its `error`
+  field, and `exit_code` and `ci_mode` state the exit code and any `--ci`
+  mapping. JSON output also carries item counts (`artifacts_checked`,
+  `signatures_checked`, `signature_checked`, `evidence_checked`). Unchecked
+  `verify-log` entries report `signature_valid: null`.
+
+### Signatures and keys
+
+- Signature checks need the `crypto` extra. Without it, a command asked to
+  check a signature or certificate stops with `NOT_VERIFIED`, code
+  `CRYPTO_MISSING`, exit 3; the library raises
+  `specora_verify.errors.CryptoUnavailableError`. `read anthropic` uses
+  `cryptography` when PyNaCl is absent.
+- A command that verifies signatures, given no key, reports
+  `VERIFIED_LIMITED` with `signatures_not_checked` (exit 1): `verify-log`,
+  `verify-external-anchor`, `verify-external-anchor-chain`,
+  `mirror verify-latest`, `mirror verify-anchors`, `registry verify`,
+  `registry verify-chain`, `witness verify` without `--registry`,
+  `receipt verify`. The skip flags (`--skip-signature(s)`,
+  `--dangerously-skip-signature`) give exit 0 and name the limitation; they
+  are refused together with a key and under `--ci` (exit 3).
+- Every result that relied on a caller-supplied key carries `key_source`:
+  the key's fingerprint and whether it was pinned. `--expect-fingerprint
+  <sha256>` pins the key on every command that takes one; a different key
+  gives `KEY_FINGERPRINT_MISMATCH`, exit 2.
+- A valid signature under an unpinned key is `VERIFIED_LIMITED` with
+  `key_not_pinned`, exit 1 (2 under `--ci`), in `certify verify`,
+  `verify-log`, `verify-external-anchor`, `verify-external-anchor-chain`,
+  `mirror verify-latest`, `mirror verify-anchors`, `registry verify`,
+  `registry verify-chain` and `agent-identity verify`. With a matching
+  `--expect-fingerprint` the result is `VERIFIED`, exit 0.
+- `verify` and `emit-receipt` decide key trust with `--revocation-list`: a key
+  the list names as active gives `VERIFIED`; no list, or a list that does not
+  name the key, gives `VERIFIED_LIMITED` with `key_trust_unknown`; a retired
+  key gives `key_retired`; a revoked key, or one `--require-trusted-key`
+  refuses, gives `FAILED`, exit 2. A list that names a key more than once
+  with different statuses applies the most restrictive one and says so. A
+  revocation check that cannot run is `NOT_VERIFIED`, exit 3.
+  `--revocation-list` and `--require-trusted-key` are accepted only by these
+  two commands.
+- A revocation list entry applies to a key only when its
+  `fingerprint_sha256` equals the key's full SHA-256 fingerprint. The 64-bit
+  `derived_key_id` alone never makes a key trusted, since two keys can share
+  it.
+- Ed25519 public keys that are small-order points, off the curve or not
+  canonically encoded are refused by every signature check
+  (`specora_verify.weak_keys`).
+- `mirror verify-latest` and `mirror verify-anchors` recompute every
+  published anchor's hash and, with `--public-key`, verify its signature. A
+  key with no full anchor to check gives `NOT_VERIFIED`, exit 3.
+- `certify verify` reports `VERIFIED` only when the attestation meets Wire
+  Spec v1.0 section 2.6 in full, `--bundle` matches every evidence hash, and
+  `--signature` verifies under a pinned `--public-key`. Otherwise it names
+  `signatures_not_checked`, `evidence_not_checked` or `key_not_pinned`.
+  `stp certify verify` reports `evidence_not_checked`.
+- `agent-identity verify` accepts one issuer key option; `--issuer-url` must
+  be `http` or `https`. A malformed signature is `FAILED`, a malformed issuer
+  key exits 3.
+
+### Input parsing and options
+
+- Every JSON input is parsed strictly: a repeated object key
+  (`DUPLICATE_KEY`) and `NaN`, `Infinity` or `-Infinity` are refused. A JSON
+  value that is not an object where one is required is `FAILED`,
+  `NOT_AN_OBJECT`, exit 2.
+- `--expected`, `--expected-hash` and `--expected-seal` take 64 lowercase hex
+  characters; an empty or malformed value is a usage error, exit 3.
+- Two options that cannot be combined are refused (`CONFLICTING_OPTIONS`,
+  exit 3), also when one is given an empty value. A file option that names a
+  directory is a usage error. Options a command would not use are refused.
+- `manifest verify` applies consistency rules (real dates, period order,
+  anchor sequence ranges); anchor payloads and receipts must declare the
+  versions and hash algorithm this tool implements.
+- `stp verify` requires a string `message_type`; `--check-seal` requires
+  `--expected-seal`, and `--expected-seal` implies the seal check.
+  `stp simulate` with an unreadable policy file exits 3.
+- A file that cannot be loaded inside a directory a command reads fails the
+  run (`ANCHOR_LOAD_ERROR`, `SNAPSHOT_LOAD_ERROR`, `STATEMENT_LOAD_ERROR`).
+
+### Registry and witnesses
+
+- `registry_hash` is computed over the snapshot as read.
+- In a chain, a witness or key revoked in any earlier snapshot must stay
+  revoked.
+- With `--public-key`, each snapshot's `registry_key_id` must be the id of
+  the supplied key.
+- Witness statements must name one registered witness by org ID and key ID.
+  Quorum counts each registered witness once, and only statements that
+  report `pass`; a statement reporting `fail` fails the run.
+- A statement from a witness whose registry status is `suspended` or
+  `revoked` is not accepted and does not count toward quorum.
+- `--anchor` must name a readable anchor with an `anchor_hash`.
+  `witness verify-network --min-witnesses 0` and the mirror commands'
+  `--quorum 0` are usage errors.
+- Registry and witness fields with a fixed set of values must be strings
+  from that set.
+
+### Bundles and archives
+
+- `bundle verify` reports a bundle that passes every integrity check as
+  `VERIFIED_LIMITED` with `not_authenticated` (the format carries no
+  signature this tool verifies); `--allow-unauthenticated` gives exit 0.
+- `bundle verify` requires a supported `schema_version` (`1.1.0`), every
+  listed artifact with its hash and size, no unlisted file, no duplicate
+  entry or listing.
+- `bundle verify --extract-to DIR` writes exactly the bytes it checked into
+  a new folder when every check passes, and nothing otherwise: regular files
+  and folders only, under the checked names, modes 0644 and 0755, through a
+  temporary folder renamed into place. `--extract-into-empty-dir` allows an
+  existing empty folder. This is the supported way to unpack a verified
+  bundle.
+- `bundle verify` accepts only a canonical subset of the ZIP format and
+  refuses any other archive with a reason (exit 2): one end record at the
+  very end and no comment; a ZIP64 end record only when a field needs it,
+  agreeing with the ordinary one; entries back to back from offset 0 and the
+  central directory right after them; each local header equal to its central
+  record; flags limited to UTF-8 names, compression level and data
+  descriptors; stored or deflated, unencrypted; deflate streams that a
+  second, independent reading of the stream also accepts (streams that some
+  inflaters refuse, such as length codes without distance codes, are
+  refused); only extra fields that carry times, owner ids, the Java marker
+  or ZIP64 sizes; regular files and empty directories only. It parses the
+  archive itself, decompresses each entry and hashes those bytes. As a
+  second line of defence, the test suite checks that the archives it
+  accepts in its corpus unpack to those bytes with Python `zipfile`,
+  Info-ZIP `unzip`, `bsdtar` and macOS `ditto` and `tar`; other tools are
+  not checked.
+- `bundle verify` refuses unsafe entry names: absolute, `..`, `.`, parts
+  starting with `..`, backslash, drive letter, control, format, private-use
+  and other invisible characters, names Windows cannot hold (including
+  `COM¹` style device names), Windows short-name forms and NTFS metadata
+  names, parts ending in `;` and digits, names over 1024 bytes or 32 levels,
+  parts over 255 bytes, names not in Unicode NFC, non-ASCII names without
+  the UTF-8 flag or from an archive that records DOS as its system, macOS
+  metadata entries (`._*`, `__MACOSX/`), names that collide when case or
+  Unicode normalization is ignored, and a file used as a directory.
+- `bundle verify --max-uncompressed-bytes N` limits the archive size and its
+  declared uncompressed size; the default is 1073741824 (1 GiB).
+- `validate_bundle_v1_1` reports `valid` only for a bundle with at least one
+  record whose outer signature (wire spec section 2.8) verifies with a
+  producer key the caller supplies. `identities_valid` gives the certificate
+  checks alone.
+- `read <provider>` and `run` refuse a zero-record export unless
+  `--allow-empty`. `--public-key` is accepted only by the `anthropic` reader.
+
+### Receipts and certification
+
+- Every receipt states `result`, `verdict` and `limitations`; its `trust`
+  block states `trusted` (the list names the key as active) and `rejected`.
+  A hash-only receipt (`--allow-hash-only`) is `WARN` with
+  `signatures_not_checked` and exits 0. A manifest receipt without a verified
+  signature is `WARN` with `not_authenticated`. An evidence bundle with zero
+  records is `NO_EVIDENCE` and no receipt is written.
+- Receipts written with `--emit-receipt` (`mirror verify-latest`,
+  `mirror verify-anchors`, `registry verify`, `registry verify-chain`,
+  `witness verify-network`) state the run's final `verdict` and
+  `limitations`, after the key pin rule, so they always match the exit code,
+  and carry `key_source` when a caller-supplied key was used.
+- JSON from `verify-external-anchor`, `verify-external-anchor-chain`,
+  `registry verify` and `registry verify-chain` states `verdict` and
+  `limitations` on a pass with a pinned key, as other commands do.
+- `certify check` and `stp certify check` report `requirements_not_verified`
+  (exit 1, or 0 with `--allow-unverified-requirements`) and fail bundles
+  whose artifacts are present but invalid.
+- `certify attest` and `stp certify attest` write drafts that list every
+  requirement as missing; their exit code comes from the bundle check.
+- `certify scaffold` and `stp certify scaffold` templates satisfy the
+  published schemas; `templates/ci-workflow.yml` passes
+  `--allow-unverified-requirements`.
+
+### Library
+
+- `verify_bundle(..., max_uncompressed_bytes=)`,
+  `DEFAULT_MAX_UNCOMPRESSED_BYTES`, `specora_verify.validators.zipscan`.
+- `validate_bundle_v1_1(..., signature_b64=, producer_public_key=)`.
+- `specora_verify.jsonload.loads_strict` and `load_path_strict`;
+  `DuplicateKeyError` and `NonStandardNumberError` are
+  `json.JSONDecodeError` subclasses.
+- `specora_verify.weak_keys.weak_ed25519_key_reason`;
+  `load_public_key` and `verify_signature` refuse weak keys.
+- `specora_verify.readers.READERS_THAT_USE_PUBLIC_KEY`.
+- `RevocationList.conflicts`, `conflict_for`; `lookup` returns the most
+  restrictive entry. `check_anchor_hashes` in the mirror validator.
+- `verify_chain([])` and `verify_external_anchor_chain([])` return
+  `valid=False`. Result objects gain `verdict`, `limitations` and item
+  counts.
+
+### Packaging and tooling
+
+- `specora_verify/py.typed`; the `templates/` files are package data.
+- The dev extra pins `ruff==0.17.7`. The `fetchers` extra requires
+  `defusedxml`.
+- CI: dependency audit, static analysis and secret scanning jobs; a release
+  rollback runbook (`docs/release-rollback.md`).
+- `sbom.spdx.json` names version 2.0.0, the license and the location.
+
+### Documentation
+
+- `docs/migration-2.0.md`: what to change when upgrading.
+- `docs/api.md`: every verdict, exit code and per-command rule above.
+- Wire spec v1.0 text revised to 1.0.1 (no format change); wire spec v1.1
+  section 3.3 and `docs/trust-model.md` section 5.1 describe the outer
+  signature check; `docs/trust-model.md` states what the verifier does and
+  what the proofs state.
+- README, quickstart, installation, tutorial and reader guides match the
+  commands as they run, including key pinning in CI.
+- Links to sources outside this repository that are not public were removed.
+
+---
+
 ## [1.1.0] — 2026-06-12
 
 ### Added

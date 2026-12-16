@@ -86,6 +86,12 @@ exact rule.
 The payload is not signed and is not a ZIP, so `specora-verify bundle
 verify` does not apply to it. Step 7 signs and verifies it.
 
+When you receive a bundle as a ZIP archive, verify it and unpack it in one
+step with `specora-verify bundle verify bundle.zip --extract-to bundle-files`.
+The verifier writes the files only when every check passes, and it writes
+exactly the bytes it checked. Unpacking the archive with another tool is not
+covered by the verdict.
+
 This is the payload that a Signed Artifact Envelope
 ([§2.8](wire-spec-v1.0.md#28-signed-artifact-envelope)) would wrap.
 
