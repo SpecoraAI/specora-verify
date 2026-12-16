@@ -159,7 +159,8 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   second, independent reading of the stream also accepts (streams that some
   inflaters refuse, such as length codes without distance codes, are
   refused); only extra fields that carry times, owner ids, the Java marker
-  or ZIP64 sizes; regular files and empty directories only. It parses the
+  or ZIP64 sizes; regular files and empty directories only; between 1 and
+  100,000 entries. It parses the
   archive itself, decompresses each entry and hashes those bytes. As a
   second line of defence, the test suite checks that the archives it
   accepts in its corpus unpack to those bytes with Python `zipfile`,
@@ -169,7 +170,7 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   starting with `..`, backslash, drive letter, control, format, private-use
   and other invisible characters, names Windows cannot hold (including
   `COM¹` style device names), Windows short-name forms and NTFS metadata
-  names, parts ending in `;` and digits, names over 1024 bytes or 32 levels,
+  names, parts ending in `;` and digits, names over 512 bytes or 32 levels,
   parts over 255 bytes, names not in Unicode NFC, non-ASCII names without
   the UTF-8 flag or from an archive that records DOS as its system, macOS
   metadata entries (`._*`, `__MACOSX/`), names that collide when case or

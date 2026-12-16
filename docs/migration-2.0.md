@@ -132,8 +132,8 @@ producer cannot change, such as your CI configuration.
     then the end record, with no byte outside them, no archive or file
     comment and one disk. A ZIP64 end record and locator appear only when a
     32-bit field is saturated, and then agree with the ordinary end record.
-    An archive of exactly 65,535 entries may store that count without a
-    ZIP64 record.
+    At least one entry and at most 100,000; an archive of exactly 65,535
+    entries may store that count without a ZIP64 record.
   - Each local header has the same name, flags, method, time, date, CRC-32
     and sizes as its central record (with flag bit 3 the local CRC and sizes
     may be zero, and a signed data descriptor must match).
@@ -163,7 +163,9 @@ producer cannot change, such as your CI configuration.
     ASCII. A non-ASCII name is accepted only from an archive that records
     Unix, macOS or NTFS as the system it was written on: for DOS, Info-ZIP
     `unzip` converts the name from a DOS code page whatever the flag says.
-    At most 1024 bytes and 32 levels in all, each part at most 255 bytes.
+    At most 512 bytes and 32 levels in all, each part at most 255 bytes
+    (512 bytes leaves room for the folder a tool unpacks into: macOS refuses
+    paths longer than 1024 bytes).
     No control, format, private-use, unassigned or other invisible
     characters (default-ignorable code points such as variation selectors,
     Hangul fillers and the combining grapheme joiner, and the blank Braille

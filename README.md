@@ -232,8 +232,9 @@ Other ways an archive is refused:
 - `bsdtar ... .` stores every name as `./name`.
 - `ditto -c -k` without `--norsrc` adds `._name` entries for files that have
   extended attributes.
-- Names longer than 1024 bytes, deeper than 32 folders, or with a part longer
+- Names longer than 512 bytes, deeper than 32 folders, or with a part longer
   than 255 bytes.
+- Archives with no entries or with more than 100,000 entries.
 - Name parts that end in `;` and digits (`notes.txt;1`), start with `..`,
   look like Windows short names (`PROGRA~1`), or are NTFS metadata names
   (`$MFT`).

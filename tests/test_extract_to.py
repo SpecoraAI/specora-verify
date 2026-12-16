@@ -243,11 +243,11 @@ def test_extraction_error_is_an_error_verdict_in_json(tmp_path, capsys):
 def test_longest_accepted_name_is_written_below_a_deep_target(tmp_path):
     from specora_verify.validators.zipscan import MAX_DEPTH, MAX_NAME_BYTES
 
-    part = "d" * 200
-    name = "/".join([part] * 4) + "/" + "f" * (MAX_NAME_BYTES - 4 * 201)
+    part = "d" * 100
+    name = "/".join([part] * 4) + "/" + "f" * (MAX_NAME_BYTES - 4 * 101)
     assert len(name.encode()) == MAX_NAME_BYTES
     deep = tmp_path
-    for _ in range(3):
+    for _ in range(8):
         deep = deep / ("t" * 100)
     deep.mkdir(parents=True)
     members = bundle_of({name: NOTES, "/".join(["x"] * (MAX_DEPTH - 1)) + "/y": ROWS})

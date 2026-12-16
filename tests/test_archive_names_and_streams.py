@@ -22,6 +22,7 @@ from specora_verify.cli import main
 from specora_verify.validators.bundle import verify_bundle
 from specora_verify.validators.zipscan import (
     MAX_DEPTH,
+    MAX_ENTRIES,
     MAX_NAME_BYTES,
     scan_archive,
 )
@@ -207,7 +208,46 @@ def test_name_at_the_length_limit_is_accepted(tmp_path):
 
 
 def test_name_over_the_length_limit_is_refused(tmp_path):
-    _refused(tmp_path, _bundle({_name_of(MAX_NAME_BYTES + 1): NOTES}), "longer than 1024")
+    _refused(tmp_path, _bundle({_name_of(MAX_NAME_BYTES + 1): NOTES}), "longer than 512")
+
+
+def test_the_stated_limits():
+    # Stated in docs/migration-2.0.md. 512 bytes leaves room for the folder a
+    # path-based unzip tool writes into: macOS refuses paths over 1024 bytes.
+    assert MAX_NAME_BYTES == 512
+    assert MAX_DEPTH == 32
+    assert MAX_ENTRIES == 100_000
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fwalk"), reason="POSIX path limits")
+def test_python_zipfile_writes_the_longest_name_below_a_400_byte_folder(tmp_path):
+    name = _name_of(MAX_NAME_BYTES)
+    folder = tmp_path
+    while len(str(folder).encode()) < 400:
+        folder = folder / ("t" * 50)
+    folder.mkdir(parents=True)
+    raw = _bundle({name: NOTES})
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        zf.extractall(folder)
+    assert (folder / name).read_bytes() == NOTES
+
+
+def test_an_archive_with_no_entries_is_refused(tmp_path):
+    raw = b"PK\x05\x06" + b"\x00" * 18
+    assert "no entries" in " ".join(scan_archive(raw, LIMIT).errors)
+    _refused(tmp_path, raw, "no entries")
+
+
+def test_more_entries_than_the_limit_are_refused_before_reading_them():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for i in range(MAX_ENTRIES + 1):
+            zf.writestr(f"d/{i}", b"")
+    raw = buf.getvalue()
+    started = time.perf_counter()
+    errors = scan_archive(raw, LIMIT).errors
+    assert "more than 100000 entries" in " ".join(errors), errors
+    assert time.perf_counter() - started < 1.0
 
 
 def test_name_at_the_depth_limit_is_accepted(tmp_path):
@@ -248,11 +288,11 @@ def test_very_deep_names_are_refused_in_bounded_time_and_memory():
 
 
 def test_many_names_at_the_limits_are_checked_in_linear_time_and_memory():
-    # 4,000 entries, each 31 folders deep and close to 1,024 bytes: every
-    # prefix is distinct, which made the old prefix sets quadratic.
+    # 4,000 entries, each 31 folders deep and close to the 512-byte limit:
+    # every prefix is distinct, which made the old prefix sets quadratic.
     members = []
     for i in range(4000):
-        parts = [f"{i:04d}{'x' * 26}"] * 31 + [f"f{i}"]
+        parts = [f"{i:04d}{'x' * 11}"] * 31 + [f"f{i}"]
         members.append(Member("/".join(parts), b"x", method=0))
     raw = build(members)
     elapsed, peak, errors = _measure(raw)

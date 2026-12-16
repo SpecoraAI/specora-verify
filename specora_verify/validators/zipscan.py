@@ -65,7 +65,7 @@ Attributes
 Names
     UTF-8 with flag bit 11, or plain ASCII; a non-ASCII name only from host
     Unix, NTFS or macOS (for DOS, Info-ZIP ``unzip`` converts names from a
-    DOS code page whatever the flag says). Unicode NFC. At most 1024 bytes
+    DOS code page whatever the flag says). Unicode NFC. At most 512 bytes
     and 32 levels. No control, format, private-use, unassigned, non-ASCII
     space or other invisible characters (``_INVISIBLE_RANGES``). Relative paths
     with no empty, "." or ".." component, no component starting with ".."
@@ -112,8 +112,14 @@ METHOD_DEFLATED = 8
 
 MAX_VERSION_NEEDED = 45
 MAX_COMPONENT_BYTES = 255
-MAX_NAME_BYTES = 1024
+# A whole name may be at most 512 bytes, so that a tool writing by path can
+# still put it under a folder of up to about 500 bytes (macOS refuses paths
+# over 1024 bytes in all).
+MAX_NAME_BYTES = 512
 MAX_DEPTH = 32
+# More entries than this are refused before any is read; it bounds the time
+# and memory a scan of tiny entries takes.
+MAX_ENTRIES = 100_000
 ACCEPTED_HOST_SYSTEMS = {0: "DOS", 3: "Unix", 10: "NTFS", 19: "macOS"}
 # Host systems under which unzip tools take a non-ASCII name's bytes as they
 # are. Under DOS (0), Info-ZIP unzip converts the name from a DOS code page
@@ -848,6 +854,10 @@ def scan_archive(
 
 def _scan(raw: bytes, limit_bytes: int, keep: frozenset[str], scan: ArchiveScan) -> None:
     count, cd_offset, cd_end = _end_records(raw)
+    if count == 0:
+        raise ArchiveRefusedError("Archive has no entries")
+    if count > MAX_ENTRIES:
+        raise ArchiveRefusedError(f"Archive has more than {MAX_ENTRIES} entries ({count})")
     records = _central_records(raw, count, cd_offset, cd_end)
 
     names: list[str] = []
