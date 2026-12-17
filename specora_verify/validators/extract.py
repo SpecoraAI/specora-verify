@@ -39,7 +39,8 @@ line maps SIGINT, SIGTERM and SIGHUP to one), the run removes what it
 created, newest first, checking each entry's identity, and the target with
 it. Each creation and the record of it, and the whole cleanup, run with
 those signals held, so a signal cannot leave an entry the cleanup does not
-know about, and a second signal cannot cut the cleanup short. In a
+know about, and a second signal cannot cut the cleanup short (it ends the
+run once the cleanup is done). In a
 command-line run, a signal after step 4 (every file checked) no longer
 stops the run, so a run that finishes the extraction always reports it.
 Only regular files and folders are created, under the names the scan

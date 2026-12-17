@@ -2686,6 +2686,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
         )
 
     output = canonical_json_str(result.bundle_payload)
+    _signals.hold()  # the bundle is final: written whole, never disowned
     if args.out:
         args.out.write_text(output + "\n", encoding="utf-8")
     else:
@@ -3733,6 +3734,7 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
 
     # Output receipt
     receipt_json = receipt.to_json(indent=2)
+    _signals.hold()  # the receipt is final: written whole, never disowned
 
     if args.out:
         args.out.write_text(receipt_json, encoding="utf-8")
@@ -3877,6 +3879,7 @@ def cmd_certify_attest(args: argparse.Namespace) -> int:
 
     # Write attestation
     attestation_json = json.dumps(attestation, indent=2, sort_keys=True)
+    _signals.hold()  # the attestation is final: written whole, never disowned
     args.out.write_text(attestation_json, encoding="utf-8")
 
     from specora_verify.verdict import describe, exit_code_for
@@ -5525,6 +5528,7 @@ def cmd_stp_certify_attest(args: argparse.Namespace) -> int:
     )
 
     # Write attestation to output file
+    _signals.hold()  # the attestation is final: written whole, never disowned
     try:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(attestation, indent=2), encoding="utf-8")
@@ -5754,7 +5758,7 @@ def _main(argv: list[str] | None) -> NoReturn:
                 raise
             exit_code = stop.code
         except KeyboardInterrupt:
-            _signals.hold(signalled=True)
+            _signals.hold()
             print(format_error(_INTERRUPTED, output_format="text", code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             print("Verdict: ERROR")
@@ -5778,7 +5782,7 @@ def _main(argv: list[str] | None) -> NoReturn:
                 exit_code = _execute(args, parser)
             _signals.hold()
         except KeyboardInterrupt:
-            _signals.hold(signalled=True)
+            _signals.hold()
             # Interrupted (SIGINT, SIGTERM or SIGHUP): still one JSON document on stdout,
             # the error alone, since any partial result is not a verdict.
             from specora_verify.verdict import ERROR
@@ -5804,7 +5808,7 @@ def _main(argv: list[str] | None) -> NoReturn:
             exit_code = _execute(args, parser)
             _signals.hold()
         except KeyboardInterrupt:
-            _signals.hold(signalled=True)
+            _signals.hold()
             print(format_error(_INTERRUPTED, output_format=args.format, code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             sys.exit(EXIT_ERROR)

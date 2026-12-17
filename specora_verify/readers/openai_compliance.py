@@ -27,8 +27,7 @@ sign-off to run against a real enterprise export), the reader's
 mapping in ``_map_outcome`` are the three points that will need to
 be reconciled with production shape. The rest of the reader is
 structural: envelope parsing, timestamp normalization, duplicate
-detection, bundle assembly. see the reader design notes for the
-reconciliation checklist.
+detection, bundle assembly.
 
 First-class field decision: "authorized action" = ``decision.outcome``.
 ===================================================================

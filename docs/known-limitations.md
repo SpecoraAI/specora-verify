@@ -1,0 +1,60 @@
+# Known limitations in 2.0.0
+
+You run `specora-verify` in a script, a CI job or a terminal, and you act on
+its exit code. This page lists the cases where 2.0.0 behaves in a way you
+might not expect. None of them can turn a failed check into a pass: in each
+case the verdict and exit code still come from the checks, or the run ends by
+a signal and reports no verdict at all. We plan to address these in 2.0.x
+releases.
+
+## Signals
+
+**Two identical signals sent within about a millisecond count as one.** The
+operating system merges a signal with an identical one that has not been
+delivered yet. The run then behaves as after one signal: it stops with the
+`INTERRUPTED` result, or, once the result is decided, finishes writing it.
+Send the signal again to end the run at once. Two different signals (for
+example SIGTERM and then SIGINT) are never merged.
+
+**A second signal waits for a short protected step.** A few steps are never
+cut in half: one file operation during an extraction, and the removal of
+everything an interrupted extraction created. A signal that lands during such
+a step ends the run as soon as the step finishes. On a very slow or stalled
+file system that can take a while; SIGKILL ends the run at once but can leave
+the target folder behind, still private (mode 0700).
+
+**Signals in the first milliseconds are Python's, not ours.** While the
+Python interpreter starts, before any code of this package runs, SIGTERM and
+SIGHUP end the process with no output. SIGINT does the same in the first
+moments; a little later it prints a Python traceback ending in
+`KeyboardInterrupt` and exits with status 1, or ends the process by the
+signal. In both cases there is no verdict, so a script should treat the run as
+failed.
+
+## Output
+
+**Output that cannot be written is dropped without a message.** If stdout is
+a closed pipe, a closed terminal or a full disk, the rest of the output is
+discarded and the run exits with the result's own exit code. Nothing is
+printed about the lost output. When you redirect output to a file, check the
+exit code and, under `--format json`, that the file holds one whole JSON
+document before you use it.
+
+**`python -u` does not make the output unbuffered.** Run through the
+`specora-verify` command or `python -m specora_verify`, the tool writes stdout
+and stderr in blocks of up to 8 KiB even when Python is started with `-u`.
+The result and exit code are the same; only the timing of partial output
+differs.
+
+## Platforms and library use
+
+**Windows is not covered by the signal and output tests.** Those tests run on
+POSIX systems only. On a Windows console, text with non-ASCII characters (for
+example in the preview-reader warning) may display incorrectly.
+
+**Calling `cli.main` from your own program is not the command line.** Your
+program's own `sys.stdout` and `sys.stderr` are used as they are, so a closed
+stdout raises `BrokenPipeError` when your program next flushes it. The signal
+rule still applies while `main` runs: a second signal ends your whole process
+by that signal. See [the API reference](api.md) for the supported library
+interface.

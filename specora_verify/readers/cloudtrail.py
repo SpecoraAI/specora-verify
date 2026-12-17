@@ -306,8 +306,7 @@ class CloudTrailReader:
         event_name = event.get("eventName")
         if event_name not in _AR_EVENT_NAMES:
             # Non-AR Bedrock invocation — skip with a warning counter,
-            # not an error. The design doc calls this out explicitly
-            # (see b01-reader-design-notes-2026-Q2.md §4.3).
+            # not an error: only Automated Reasoning events are mapped.
             return _RecordOutcome(mapped=None, warning=None, skipped=True)
 
         event_version = forced_schema_version or event.get("eventVersion")

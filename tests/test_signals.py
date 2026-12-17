@@ -100,6 +100,31 @@ elif point == "entry_receipt":
         send()  # right after the receipt is on disk
         return code
     cli._write_pending_receipt = write_and_signal
+elif point == "entry_slow_parse":
+    import argparse
+    import time
+    parse_args = argparse.ArgumentParser.parse_args
+    def slow_parse(self, *args, **kwargs):
+        open(os.environ["SIGNAL_MARK"], "w").close()
+        time.sleep(3.0)  # a slow machine: the parse window held open
+        return parse_args(self, *args, **kwargs)
+    argparse.ArgumentParser.parse_args = slow_parse
+elif point == "entry_slow_cleanup":
+    import time
+    write_fd = extract._write_fd
+    calls = [0]
+    def write_and_signal(*args):
+        calls[0] += 1
+        if calls[0] == 2:
+            send()  # the first signal, during the extraction
+        return write_fd(*args)
+    extract._write_fd = write_and_signal
+    remove_created = extract._NewTree.remove_created
+    def slow_cleanup(self):
+        open(os.environ["SIGNAL_MARK"], "w").close()
+        time.sleep(1.5)  # a slow file system: the cleanup window held open
+        return remove_created(self)
+    extract._NewTree.remove_created = slow_cleanup
 elif point.startswith("entry"):
     release = _signals.release
     def release_and_signal():
@@ -225,14 +250,14 @@ def test_a_signal_while_the_result_is_printed_is_held(name, fmt, tmp_path):
 
 
 @posix_only
-@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
-def test_a_second_signal_does_not_cut_the_cleanup_short(name, tmp_path):
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_second_signal_during_cleanup_ends_the_run_once_the_cleanup_is_done(name, tmp_path):
+    """The cleanup is one blocked section: it finishes, then the second signal ends the run."""
     target = tmp_path / "out"
     proc = _run(tmp_path, "double", name, "--format", "json", *_VERIFY,
                 "--extract-to", str(target))  # fmt: skip
-    assert proc.returncode == 3, (proc.stdout, proc.stderr)
-    doc = json.loads(proc.stdout)
-    assert (doc["verdict"], doc["error"]["code"]) == ("ERROR", "INTERRUPTED")
+    assert proc.returncode == -getattr(signal, name), (proc.stdout, proc.stderr)
+    assert proc.stdout == ""
     assert "Traceback" not in proc.stderr
     assert not target.exists()
 
@@ -301,11 +326,12 @@ def test_a_signal_after_the_result_is_printed_does_not_change_the_status(name, t
 
 @posix_only
 @pytest.mark.parametrize("name", SIGNALS)
-def test_a_second_signal_after_the_interrupted_result_keeps_exit_3(name, tmp_path):
+def test_a_second_signal_after_the_interrupted_result_ends_the_run_by_it(name, tmp_path):
+    """The INTERRUPTED result is already whole; the second signal still ends the run."""
     target = tmp_path / "out"
     proc = _run(tmp_path, "entry_scan_late", name, "--format", "json", *_VERIFY,
                 "--extract-to", str(target))  # fmt: skip
-    assert proc.returncode == 3, (proc.stdout, proc.stderr)
+    assert proc.returncode == -getattr(signal, name), (proc.stdout, proc.stderr)
     doc = json.loads(proc.stdout)
     assert (doc["verdict"], doc["error"]["code"]) == ("ERROR", "INTERRUPTED")
     assert not target.exists()
@@ -371,7 +397,7 @@ class _Run:
     """The command through the entry point, stdout (and optionally stderr) on test pipes."""
 
     def __init__(self, tmp_path, point, argv, members=None, prefill=False, reader=None,
-                 closed=False, err_full=False, data=None):  # fmt: skip
+                 closed=False, err_full=False, data=None, nonblocking=False):  # fmt: skip
         import threading
 
         script = tmp_path / "scripts" / "signal_run.py"
@@ -383,6 +409,8 @@ class _Run:
                  for w in argv]  # fmt: skip
         self.read_end, self.write_end = os.pipe()
         self.filled = _fill(self.write_end) if prefill else 0
+        if nonblocking:
+            os.set_blocking(self.write_end, False)  # as a parent tool may leave it
         if closed:
             os.close(self.read_end)
             self.read_end = None
@@ -631,3 +659,249 @@ def test_a_signal_after_a_usage_error_prints_no_second_result(fmt, tmp_path):
         assert doc["error"]["code"] == "USAGE_ERROR"
     else:
         assert proc.stdout.count("Verdict:") == 1
+
+
+def _wait_for(mark, timeout=20.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while not mark.exists():
+        assert time.monotonic() < end, "the run never reached the injected delay"
+        time.sleep(0.01)
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize(("first", "second"), [("SIGTERM", "SIGTERM"), ("SIGINT", "SIGINT"),
+                                               ("SIGHUP", "SIGHUP"), ("SIGINT", "SIGTERM"),
+                                               ("SIGHUP", "SIGINT")])  # fmt: skip
+def test_a_second_signal_while_the_command_line_is_parsed_ends_the_run(
+    first, second, fmt, tmp_path, monkeypatch
+):
+    """stdout full and unread: the INTERRUPTED result waits, the second signal ends the run."""
+    import time
+
+    mark = tmp_path / "mark"
+    monkeypatch.setenv("SIGNAL_MARK", str(mark))
+    run = _Run(tmp_path, "entry_slow_parse", [*_fmt(fmt), *_VERIFY], prefill=True)
+    _wait_for(mark)
+    run.signal(first)
+    time.sleep(1.0)
+    assert run.proc.poll() is None, "the INTERRUPTED result waits for a reader"
+    run.signal(second)
+    started = time.monotonic()
+    code, _, _ = run.finish(timeout=20)
+    assert code == -getattr(signal, second)
+    assert time.monotonic() - started < 5
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize(("first", "second"), [("SIGTERM", "SIGINT"), ("SIGINT", "SIGHUP"),
+                                               ("SIGHUP", "SIGTERM")])  # fmt: skip
+def test_two_different_signals_within_a_millisecond_end_the_run(
+    first, second, fmt, tmp_path, monkeypatch
+):
+    mark = tmp_path / "mark"
+    monkeypatch.setenv("SIGNAL_MARK", str(mark))
+    run = _Run(tmp_path, "entry_slow_parse", [*_fmt(fmt), *_VERIFY], prefill=True)
+    _wait_for(mark)
+    os.kill(run.proc.pid, getattr(signal, first))
+    os.kill(run.proc.pid, getattr(signal, second))
+    code, _, _ = run.finish(timeout=20)
+    assert code in (-getattr(signal, first), -getattr(signal, second))
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("second", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_second_signal_during_extraction_cleanup_ends_the_run(second, fmt, tmp_path, monkeypatch):
+    """The cleanup finishes (one blocked section), then the second signal ends the run."""
+    import time
+
+    mark = tmp_path / "mark"
+    target = tmp_path / "out"
+    monkeypatch.setenv("SIGNAL_MARK", str(mark))
+    run = _Run(tmp_path, "entry_slow_cleanup", [*_fmt(fmt), *_VERIFY, "--extract-to",
+               str(target)], prefill=True)  # fmt: skip
+    _wait_for(mark)
+    time.sleep(0.2)
+    run.signal(second)
+    started = time.monotonic()
+    code, output, _ = run.finish(timeout=20)
+    assert code == -getattr(signal, second)
+    assert time.monotonic() - started < 5
+    assert output == b""
+    assert not target.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_an_inherited_non_blocking_stdout_gets_the_whole_result(fmt, ci, tmp_path):
+    """The run waits for the pipe instead of failing, and leaves its mode as it found it."""
+    point = "entry_bigjson" if fmt == "json" else "entry_bigtext"
+    argv = (["--ci"] if ci else []) + [*_fmt(fmt), *_VERIFY]
+    run = _Run(tmp_path, point, argv, members=_failed_members(), reader=(65536, 0.005),
+               nonblocking=True)  # fmt: skip
+    run.proc.wait(timeout=120)
+    assert not os.get_blocking(run.write_end), "the descriptor's mode was changed"
+    code, output, err = run.finish(timeout=120)
+    assert code == 2, err[-500:]
+    assert "Traceback" not in err
+    assert "FAILED" in _complete(fmt, code, output)
+
+
+@posix_only
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("both", [False, True])
+def test_a_terminal_that_goes_away_keeps_the_exit_code(fmt, ci, both, tmp_path):
+    """Writes to a closed terminal fail with EIO: discarded, no traceback, the result's code."""
+    import pty
+    import time
+
+    script = tmp_path / "scripts" / "signal_run.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(_SCRIPT)
+    bundle = tmp_path / "bundle.zip"
+    bundle.write_bytes(build(_failed_members()))
+    words = (["--ci"] if ci else []) + [*_fmt(fmt), *_VERIFY[:2], str(bundle), _VERIFY[3]]
+    point = "entry_bigjson" if fmt == "json" else "entry_bigtext"
+    primary, secondary = pty.openpty()
+    err_log = tmp_path / "stderr.txt"
+    with open(err_log, "wb") as err_file:
+        proc = subprocess.Popen(
+            [sys.executable, "-I", str(script), str(REPO), point, "SIGTERM", *words],
+            stdin=subprocess.DEVNULL,
+            stdout=secondary,
+            stderr=secondary if both else err_file,
+        )
+    os.close(secondary)
+    time.sleep(0.8)  # the terminal is full and nobody reads it
+    os.close(primary)  # the window is closed
+    try:
+        code = proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert code == 2
+    assert "Traceback" not in err_log.read_text(errors="replace")
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "case", ["receipt-text", "receipt-json", "read-stdout", "read-out", "read-out-json"]
+)
+def test_a_command_that_wrote_its_result_does_not_report_interrupted(case, tmp_path):
+    """stderr is full when the summary is printed; one signal then is held, not reported."""
+    import threading
+    import time
+
+    out = tmp_path / "result.json"
+    if case.startswith("receipt"):
+        artifact = tmp_path / "artifact.json"
+        artifact.write_text('{"a": 1}')
+        words = [
+            "emit-receipt",
+            "--artifact",
+            str(artifact),
+            "--allow-hash-only",
+            "--out",
+            str(out),
+        ]
+        if case == "receipt-json":
+            words = ["--format", "json", *words]
+    else:
+        fixture = REPO / "tests" / "fixtures" / "cloudtrail" / "minimal-valid.json"
+        words = ["read", "cloudtrail", "--input", str(fixture), "--key-id", "k1"]
+        if case != "read-stdout":
+            words += ["--out", str(out)]
+        if case == "read-out-json":
+            words = ["--format", "json", *words]
+    err_read, err_write = os.pipe()
+    _fill(err_write)
+    proc = subprocess.Popen(
+        [sys.executable, "-I", "-m", "specora_verify", *words],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=err_write,
+    )
+    os.close(err_write)
+    err = bytearray()
+
+    def late_reader():
+        time.sleep(2.0)
+        while data := os.read(err_read, 65536):
+            err.extend(data)
+
+    thread = threading.Thread(target=late_reader, daemon=True)
+    thread.start()
+    time.sleep(1.0)
+    assert proc.poll() is None, "the run should be waiting on its stderr"
+    proc.send_signal(signal.SIGTERM)
+    try:
+        stdout, _ = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    thread.join(timeout=10)
+    os.close(err_read)
+    assert proc.returncode == 0, bytes(err)[-300:]
+    assert b"INTERRUPTED" not in err and b"INTERRUPTED" not in stdout
+    if case == "read-stdout":
+        assert json.loads(stdout)
+    else:
+        assert json.loads(out.read_text())
+
+
+@posix_only
+@pytest.mark.parametrize("errno_name", ["ENOSPC", "EIO", "EPIPE", "ECONNRESET", "ENXIO"])
+def test_output_that_cannot_be_written_is_discarded(errno_name, tmp_path, monkeypatch):
+    import errno
+
+    from specora_verify import _signals
+
+    target = tmp_path / "out.txt"
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT)
+    try:
+        output = _signals._Output(fd)
+
+        def fail(_fd, _data):
+            raise OSError(getattr(errno, errno_name), errno_name)
+
+        monkeypatch.setattr(_signals.os, "write", fail)
+        assert output.write(b"result") == 6  # discarded, not raised
+        monkeypatch.undo()
+        os.write(fd, b"after")  # the descriptor now points at the null device
+    finally:
+        os.close(fd)
+    assert target.read_bytes() == b""
+
+
+@posix_only
+def test_a_non_blocking_output_is_waited_on_not_switched(monkeypatch):
+    from specora_verify import _signals
+
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    try:
+        real_write = os.write
+        calls = []
+
+        def busy_once(fd, data):
+            calls.append(len(data))
+            if len(calls) == 1:
+                raise BlockingIOError(11, "busy")
+            return real_write(fd, data)
+
+        monkeypatch.setattr(_signals.os, "write", busy_once)
+        assert _signals._Output(write_end).write(b"whole") == 5
+        assert calls == [5, 5]
+        assert os.read(read_end, 10) == b"whole"
+        assert not os.get_blocking(write_end)
+    finally:
+        os.close(read_end)
+        os.close(write_end)

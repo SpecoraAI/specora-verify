@@ -19,6 +19,10 @@ at least one item, every check it was asked to make ran, and every key it
 relied on is trusted by the caller. When a check did not run, the result
 names it. The evidence formats (Wire Spec v1.0) are unchanged.
 
+The cases where 2.0.0 behaves in a way you might not expect, none of which can
+turn a failed check into a pass, are listed in
+[`docs/known-limitations.md`](docs/known-limitations.md).
+
 ### Verdicts and exit codes
 
 - Every result has a verdict: `VERIFIED` (exit 0), `VERIFIED_LIMITED`
@@ -209,7 +213,8 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   umask that removes the owner's own access does not stop extraction.
   Success is reported only if `DIR`, as given, still leads to the folder
   created. On any failure, or on SIGINT, SIGTERM or SIGHUP, the run removes
-  what it created; a second signal does not cut that short. Once every file
+  what it created; a second signal does not cut that short, and ends the
+  run by that signal once the cleanup is done. Once every file
   is checked the files stay, even if the result then cannot be printed
   (for example because stdout is a closed pipe). Decoding holds
   at most 1 MiB of output in memory at a time. A target that exists or
@@ -218,25 +223,34 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   target during the run is outside the threat model. This is the supported
   way to unpack a verified bundle.
 - Signals and output. Before a result is decided, the first SIGINT (Ctrl-C),
-  SIGTERM or SIGHUP stops the run: under `--format json` one document,
-  verdict `ERROR`, code `INTERRUPTED`, exit 3; in text the output ends with
-  `Verdict: ERROR`. A signal inherited as ignored (as `nohup` does for
-  SIGHUP) stays ignored. Once a result is decided (the checks are done, an
-  extraction finished, a usage error is about to be printed, or a command
-  without a verdict, such as `canonicalize`, has started writing its
-  output), signals are held until the result is fully written with ordinary
-  blocking writes, however slowly the reader reads, and the run then exits
-  with the result's own code. A second signal while held (or the next signal
-  after one has stopped the run) ends the run at once by that signal, so a
-  reader that never reads cannot keep it running. A closed output (for
-  example `| head -c 100` or `| true`) never changes the exit code and
-  prints no traceback: the rest of the output is discarded and the run exits
-  with the result's own code, `--ci` included. These rules hold from the
-  moment the package's own code starts. While the Python interpreter itself
-  starts (a few to a few dozen milliseconds), SIGTERM and SIGHUP end the
-  process with no output; so does SIGINT in the first moments, and a little
-  later SIGINT prints a Python traceback ending in `KeyboardInterrupt` and
-  exits with status 1, or ends the process by the signal.
+  SIGTERM or SIGHUP stops the run. A verification command then prints, under
+  `--format json`, one document with verdict `ERROR` and code `INTERRUPTED`,
+  and in text ends with `Verdict: ERROR`; a command without a verdict (such
+  as `canonicalize` or `read`) prints only the `INTERRUPTED` error on stderr
+  (under `--format json` an error object with no `verdict` field). Either
+  way it exits 3. A signal inherited as ignored (as `nohup` does for SIGHUP)
+  stays ignored. Once a result is decided (the checks are done, an
+  extraction finished, a receipt or bundle is about to be written, a usage
+  error is about to be printed, or a command without a verdict has printed
+  its first text), signals are held until the result is fully written with
+  ordinary blocking writes, however slowly the reader reads, and the run
+  then exits with the result's own code. After the first signal, the next
+  one ends the run at once by that signal, wherever it lands, so a reader
+  that never reads cannot keep the run alive; the only wait is for a short
+  protected step already under way (one file operation, or removing what an
+  interrupted extraction created), which finishes first. Output that cannot
+  be written (a closed pipe such as `| head -c 100` or `| true`, a closed
+  terminal, a full disk) never changes the exit code and prints no
+  traceback: the rest is discarded and the run exits with the result's own
+  code, `--ci` included. A stdout that another program left non-blocking is
+  waited on; its mode is not changed. See [known
+  limitations](docs/known-limitations.md) for what these rules do not cover.
+  These rules hold from the moment the package's own code starts. While the
+  Python interpreter itself starts (a few to a few dozen milliseconds),
+  SIGTERM and SIGHUP end the process with no output; so does SIGINT in the
+  first moments, and a little later SIGINT prints a Python traceback ending
+  in `KeyboardInterrupt` and exits with status 1, or ends the process by the
+  signal.
 - The text report of every verification command ends with a `Verdict:`
   line stating the run's final verdict, with its limitations when it is
   `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON

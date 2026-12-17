@@ -178,8 +178,10 @@ it under one, for example `timeout 120 specora-verify bundle verify ...`.
 SIGTERM, SIGINT or SIGHUP during the checks stops the run with `ERROR`, exit
 `3`, and nothing extracted. Once the result is decided, a signal is held until
 the result is fully written, however slowly it is read, and the run exits with
-the result's code; a second signal ends the run at once by that signal. A closed
-output (for example `| head -c 100`) never changes the exit code.
+the result's code; after the first signal, the next one ends the run at once by
+that signal. Output that cannot be written (for example `| head -c 100`, or a
+closed terminal) never changes the exit code. See
+[known limitations](docs/known-limitations.md).
 
 `bundle verify` verifies no signature, so its verdict is `VERIFIED_LIMITED`
 (not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept
@@ -395,6 +397,7 @@ Supported GRC platforms (commercial connectors available from Specora):
 - **Trust model:** [docs/trust-model.md](docs/trust-model.md)
 - **Golden vectors guide:** [docs/vectors.md](docs/vectors.md)
 - **Reader reference:** [docs/readers/](docs/readers/)
+- **Known limitations in 2.0.0:** [docs/known-limitations.md](docs/known-limitations.md)
 - **Evidence Source API (for GRC integrations):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
 - **Installation guide:** [docs/installation.md](docs/installation.md)
 - **API reference (for library users):** [docs/api.md](docs/api.md)

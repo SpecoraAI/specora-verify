@@ -187,7 +187,7 @@ Corporate sponsorship of `specora-verify` by organizations other than Specora is
 
 ## 8. Future state (second phase: foundation-hosted)
 
-Per [market-pressure-test-2026.md §2.8](https://github.com/SpecoraAI/) ("Trust Bootstrap Plan"), the long-term plan is to move stewardship of `specora-verify`, the wire spec, and the golden vectors to a neutral foundation — **CNCF** is the primary target (cosign/Sigstore, in-toto, Open Policy Agent are already there), with **Linux Foundation** as the fallback.
+Our long-term plan is to move stewardship of `specora-verify`, the wire spec, and the golden vectors to a neutral foundation: **CNCF** is the primary target (cosign/Sigstore, in-toto, Open Policy Agent are already there), with **Linux Foundation** as the fallback.
 
 ### 8.1 Explicit multi-maintainer commitment
 
@@ -219,9 +219,9 @@ Every release:
 2. Produces a GitHub Release with a Sigstore-signed source tarball and wheel
 3. Publishes the wheel to PyPI via a protected GitHub Actions workflow (trusted publisher, no long-lived tokens)
 4. Updates the Homebrew tap (`SpecoraAI/tap`) once that tap exists
-5. Eventually publishes standalone binaries for Linux / macOS / Windows, each individually Sigstore-signed (planned alongside C01 ceremony)
+5. Eventually publishes standalone binaries for Linux / macOS / Windows, each individually Sigstore-signed (planned alongside the public root-signing ceremony)
 
-Release signing keys and Sigstore identity policies will be documented in `docs/release-signing.md` once the public root-signing ceremony (C01) has taken place.
+Release signing keys and Sigstore identity policies will be documented in `docs/release-signing.md` once the public root-signing ceremony has taken place.
 
 ## 10. Contact
 

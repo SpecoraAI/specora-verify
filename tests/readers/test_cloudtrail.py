@@ -10,8 +10,7 @@ an inline JSON Schema using the same ``jsonschema`` validator pattern
 as ``tests/test_wire_spec_schemas.py``. The CloudTrail reader bundle is
 a provider-shape envelope (``{metadata, records}``) that is distinct
 from the eight canonical wire-spec payload schemas in ``docs/schemas/``;
-this distinction is recorded in the design-notes §9 decisions log as a
-known divergence deferred to the canonical bundle schema (canonical reader bundle schema).
+this is a known divergence, deferred to the canonical bundle schema.
 """
 
 from __future__ import annotations

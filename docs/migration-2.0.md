@@ -168,9 +168,11 @@ producer cannot change, such as your CI configuration.
   modes 0644 and 0755 (less the umask) set, and success is reported only
   if `DIR`, as given, still leads to the folder created. On any failure,
   or SIGINT, SIGTERM or SIGHUP, the run removes what it created, newest
-  first, `DIR` included; a second signal does not cut that short. Once
-  the files are checked the result is decided (see the signal rule below). A run killed with SIGKILL can leave `DIR` behind, still mode
-  0700. A target that exists or cannot be created is a usage error (exit
+  first, `DIR` included; a second signal does not cut that short, and ends
+  the run by that signal once the cleanup is done. Once the files are
+  checked the result is decided (see the signal rule below). A run killed
+  with SIGKILL can leave `DIR` behind, still mode 0700. A target that
+  exists or cannot be created is a usage error (exit
   3) reported before verification. Threat model: another program running
   as the same user can change any file that user owns, including the files
   being written, and that is outside what extraction protects against.
@@ -300,14 +302,16 @@ producer cannot change, such as your CI configuration.
   exit 3). Fix: write the number as your JSON library prints a double, or
   with at most 17 significant digits.
 - **Signals and a closed output.** Before a result is decided, SIGINT,
-  SIGTERM or SIGHUP stops the run with the `INTERRUPTED` result, exit 3; a
+  SIGTERM or SIGHUP stops the run with the `INTERRUPTED` error, exit 3; a
   signal inherited as ignored stays ignored. Once a result is decided (or a
-  command without a verdict has started writing its output), signals are
-  held until the result is fully written with ordinary blocking writes,
-  however slowly the reader reads, and the run exits with the result's own
-  code. A second signal while held ends the run at once by that signal. A
-  closed output (`| head -c 100`, `| true`) never changes the exit code and
-  prints no traceback; 1.x printed a traceback and exited 1 or 120.
+  command without a verdict has printed its first text), signals are held
+  until the result is fully written with ordinary blocking writes, however
+  slowly the reader reads, and the run exits with the result's own code.
+  After the first signal, the next one ends the run at once by that signal
+  (after a short protected step already under way). Output that cannot be
+  written (closed pipe, closed terminal, full disk) never changes the exit
+  code and prints no traceback; 1.x printed a traceback and exited 1 or 120.
+  Details and limits: [known limitations](known-limitations.md).
 - **Key and registry files are read once.** The pin is checked on the same
   bytes that are used, so a pipe or process substitution such as
   `--registry <(cat reg.json)` works, and a file that changes during the run

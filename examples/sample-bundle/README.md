@@ -17,7 +17,7 @@ pip install "specora-verify[crypto]"
 
 The credential is signed by the **DEMO-ROOT** key, Specora's prelaunch issuer.
 Its subject carries `OU=for-demo-only-not-production`. DEMO-ROOT is **not** the
-production C01 ceremony root. Lane separation is enforced by the pinned issuer
+production root from the public root-signing ceremony. Lane separation is enforced by the pinned issuer
 fingerprint, never by the `specora-aid-cert-v1` format string, which is the
 same across lanes. See [`../../docs/issuer-key-pinning.md`](../../docs/issuer-key-pinning.md)
 for the pinning and rotation contract.

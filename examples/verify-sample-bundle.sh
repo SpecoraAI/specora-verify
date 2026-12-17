@@ -15,8 +15,8 @@
 #
 # The sample credential (examples/sample-bundle/sample-agent-identity.json) is
 # signed by the prelaunch DEMO-ROOT key. DEMO-ROOT is a pre-production demo
-# issuer (subject carries OU=for-demo-only-not-production). It is NOT the C01
-# production ceremony root. See docs/issuer-key-pinning.md for the lane
+# issuer (subject carries OU=for-demo-only-not-production). It is NOT the
+# production root from the public root-signing ceremony. See docs/issuer-key-pinning.md for the lane
 # distinction and the rotation contract.
 #
 # Requires the crypto extra: pip install "specora-verify[crypto]"

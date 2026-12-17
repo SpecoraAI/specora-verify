@@ -21,8 +21,9 @@ custom reader, or call canonicalization from non-CLI code.
   point. Treat it as an implementation detail. If a program calls
   `cli.main` anyway, its own output streams are used as they are, and it
   gets its own signal handlers and signal mask back when `main` returns.
-  One signal after the result is decided is dropped; a second ends the
-  process by that signal.
+  The first signal stops the run as on the command line (or, once the
+  result is decided, is held and then dropped); any later signal ends the
+  process at once by that signal.
 
 The byte-level guarantees of canonical JSON output, hashing, and
 signature verification are normative and match the wire spec exactly.
@@ -498,22 +499,33 @@ always agree with it. Error messages are carried in the document's `error`
 field rather than as separate JSON on stderr; `exit_code` is the code the
 process exits with, and `ci_mode` records a `--ci` mapping.
 
-In text output, the last line every verification command prints on stdout
-is `Verdict: ` followed by the same verdict, and for `VERIFIED_LIMITED` the
+In text output, the last line every verification command prints on stdout is
+`Verdict: ` followed by the same verdict, and for `VERIFIED_LIMITED` the
 reasons, as the JSON document would give for the same input; a usage error
 ends with `Verdict: ERROR`. When the verdict is not `VERIFIED`, a report's
-`Status:` line that says PASS also names the verdict. A run stopped by
-SIGINT, SIGTERM or SIGHUP prints, under `--format json`, one document with
-verdict `ERROR` and error code `INTERRUPTED`, and in text ends with
-`Verdict: ERROR`; it exits `3`. Once the result is decided (or a command
-without a verdict has started writing its output), signals are held until the result is fully written with ordinary blocking
-writes, however slowly the reader reads, and the run then exits with the
-result's own code. A second signal while held (or the next signal after one
-has stopped the run) ends the run at once by that signal, so a reader that
-never reads cannot keep it running. A closed output (for example
-`| head -c 100` or `| true`) never changes the exit code and prints no
-traceback: the rest of the output is discarded and the run exits with the
-result's own code, `--ci` included.
+`Status:` line that says PASS also names the verdict. Before a result is
+decided, the first SIGINT (Ctrl-C), SIGTERM or SIGHUP stops the run. A
+verification command then prints, under `--format json`, one document with
+verdict `ERROR` and code `INTERRUPTED`, and in text ends with `Verdict:
+ERROR`; a command without a verdict (such as `canonicalize` or `read`)
+prints only the `INTERRUPTED` error on stderr (under `--format json` an
+error object with no `verdict` field). Either way it exits 3. A signal
+inherited as ignored (as `nohup` does for SIGHUP) stays ignored. Once a
+result is decided (the checks are done, an extraction finished, a receipt or
+bundle is about to be written, a usage error is about to be printed, or a
+command without a verdict has printed its first text), signals are held
+until the result is fully written with ordinary blocking writes, however
+slowly the reader reads, and the run then exits with the result's own code.
+After the first signal, the next one ends the run at once by that signal,
+wherever it lands, so a reader that never reads cannot keep the run alive;
+the only wait is for a short protected step already under way (one file
+operation, or removing what an interrupted extraction created), which
+finishes first. Output that cannot be written (a closed pipe such as `| head
+-c 100` or `| true`, a closed terminal, a full disk) never changes the exit
+code and prints no traceback: the rest is discarded and the run exits with
+the result's own code, `--ci` included. A stdout that another program left
+non-blocking is waited on; its mode is not changed. See [known
+limitations](known-limitations.md) for what these rules do not cover.
 
 | Verdict | Exit code | Meaning |
 |---|---|---|
@@ -566,6 +578,29 @@ Signature checks need the `crypto` extra (`pip install "specora-verify[crypto]"`
 Without it, any command asked to check a signature or certificate exits `3`
 with `NOT_VERIFIED` and `CRYPTO_MISSING`. In the library, the same condition
 raises `specora_verify.errors.CryptoUnavailableError`.
+
+### Invariant codes in messages
+
+Some error messages end with an invariant code in parentheses, for example
+`Witness revoked (INV-ANCHOR-016): ...`. These codes are stable: a code keeps
+its meaning in every 2.x release, and a new check gets a new code. The verdict
+and exit code are what a script should act on; the code says which rule
+failed. These are every code the tool prints:
+
+| Code | Printed by | Meaning |
+|---|---|---|
+| `INV-ANCHOR-009` | `mirror verify-latest` | The anchor hash is not the same on every publication surface. |
+| `INV-ANCHOR-013` | `witness verify`, `witness verify-network` | The witness is not in the registry, or its signature does not verify against its registry key. |
+| `INV-ANCHOR-014` | `witness verify`, `witness verify-network` | The witness statement's anchor hash is not the expected anchor hash. |
+| `INV-ANCHOR-015` | `witness verify-network` | Fewer valid witnesses agree than the quorum requires. |
+| `INV-ANCHOR-016` | `witness verify`, `witness verify-network` | The witness is revoked in the registry. |
+| `INV-REG-001` | `registry verify`, `registry verify-chain` | The snapshot signature does not verify, or names a different key than the one supplied. |
+| `INV-REG-002` | `registry verify-chain` | The chain is broken: `previous_registry_hash` does not link to the prior snapshot (all zeros for the first). |
+| `INV-REG-003` | `registry verify-chain` | A witness or key revoked in an earlier snapshot is active again. |
+| `INV-REG-004` | `registry verify`, `registry verify-chain`, `registry info` | A `public_key_id` does not match the fingerprint of its key. |
+| `INV-REG-005` | `registry verify`, `registry verify-chain` | The `registry_hash` does not match the hash computed from the snapshot. |
+
+Other `INV-` names in the source code are comments and are never printed.
 
 ## Output formatters — `specora_verify.output`
 

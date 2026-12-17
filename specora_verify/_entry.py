@@ -45,7 +45,7 @@ def asks_for_json(words: list[str]) -> bool:
 
 
 def _interrupted_while_loading(words: list[str]) -> None:
-    _signals.hold(signalled=True)
+    _signals.hold()
     if asks_for_json(words):
         import json
 
@@ -67,9 +67,9 @@ def _interrupted_while_loading(words: list[str]) -> None:
 
 def run() -> None:
     """Install the signal handling, load the command line and run it."""
-    _signals.install(ends_process=True)
-    _signals.install_output()
     try:
+        _signals.install(ends_process=True)
+        _signals.install_output()
         from specora_verify.cli import main
     except KeyboardInterrupt:
         _interrupted_while_loading(sys.argv[1:])
@@ -77,6 +77,8 @@ def run() -> None:
         main()
     except KeyboardInterrupt:
         # Raised only while the command line is parsed: from the first
-        # printed byte on (a usage error or a result) signals are held,
-        # never raised, so this never prints a second result.
+        # printed text on (a usage error or a result) signals are held,
+        # never raised, so this never prints a second result. cli.main has
+        # already run release(); in this mode that keeps holding, so a
+        # second signal still ends the run while this result is written.
         _interrupted_while_loading(sys.argv[1:])
