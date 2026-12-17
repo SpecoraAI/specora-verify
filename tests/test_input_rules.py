@@ -1010,6 +1010,23 @@ def test_timestamp_patterns_take_ascii_digits_only(pattern_owner):
     assert not pattern.fullmatch(ARABIC_INDIC)
 
 
+@pytest.mark.parametrize(
+    "issued_at",
+    [ARABIC_INDIC, "2026-01-01T00:00:00Z\n", "2026-01-01T00:00:00+00:00", "2026-01-01 00:00:00Z"],
+)
+def test_certification_issued_at_takes_ascii_digits_and_z_only(issued_at):
+    """The attestation's own timestamp pattern, which lives inside the validator."""
+    from specora_verify.validators.certification import validate_attestation
+
+    vector = VECTORS / "certification" / "certification-attestation-1.0.0.json"
+    payload = json.loads(vector.read_text(encoding="utf-8"))
+    assert validate_attestation(payload).valid
+    payload["issued_at"] = issued_at
+    result = validate_attestation(payload)
+    assert not result.valid
+    assert "issued_at must be an RFC 3339 UTC timestamp ending in Z" in result.errors
+
+
 def test_a_revocation_list_with_non_ascii_digits_is_refused():
     from specora_verify.revocation import parse_revocation_list
     from specora_verify.signature import VerificationError

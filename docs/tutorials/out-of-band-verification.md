@@ -8,7 +8,7 @@ That is the job of `specora-verify run`. One command, one provider export, one s
 
 ---
 
-## Why this exists (Golden Circle)
+## Why this exists
 
 We believe AI that acts must prove it deserves to. Proof replaces promise.
 

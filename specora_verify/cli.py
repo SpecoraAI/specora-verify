@@ -1151,12 +1151,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # -------------------------------------------------------------------------
-    # STP Commands (PLATFORM-470)
+    # STP commands
     # -------------------------------------------------------------------------
 
     stp_parser = subparsers.add_parser(
         "stp",
-        help="Specora Trust Protocol operations (PLATFORM-470)",
+        help="Specora Trust Protocol operations",
     )
     stp_sub = stp_parser.add_subparsers(
         dest="stp_command",
@@ -2530,7 +2530,7 @@ def _load_json_file(
     return data  # type: ignore[no-any-return]
 
 
-# GAP-15: upstream per-record signature verification status. Recorded in bundle
+# Upstream per-record signature verification status. Recorded in bundle
 # metadata (``metadata.upstream_signatures``) and surfaced on stderr so a user
 # never mistakes an unverified signed export for a verified one. Three states:
 #   "verified"           — records carried upstream signatures AND --public-key
@@ -2598,7 +2598,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
 
     # Preview readers are schema-accurate against synthetic fixtures only. Warn
     # before producing a bundle so a user does not mistake a preview reader's
-    # output for one validated against a real upstream export (GAP-02).
+    # output for one validated against a real upstream export.
     if is_preview_reader(provider):
         print(
             f"warning: '{provider}' reader is [preview] — {PREVIEW_WARNING}",
@@ -2665,7 +2665,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
         )
         return EXIT_FAIL
 
-    # GAP-15: record the upstream-signature verification status in bundle
+    # Record the upstream-signature verification status in bundle
     # metadata. The bundle's content_hash covers {"records": ...} only, so
     # adding a metadata key here does not perturb it.
     sig_status = _classify_upstream_signatures(result, args.public_key)
@@ -2673,7 +2673,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
     if isinstance(metadata, dict):
         metadata["upstream_signatures"] = sig_status
 
-    # GAP-15: if the upstream records carried per-record signatures we did NOT
+    # If the upstream records carried per-record signatures we did NOT
     # verify (no --public-key supplied), warn loudly so a user does not assume
     # the upstream signatures were checked when they were merely passed through.
     if sig_status == UPSTREAM_SIG_PRESENT_UNVERIFIED:
@@ -5322,7 +5322,7 @@ def cmd_registry_info(args: argparse.Namespace) -> int:
 
 
 # =============================================================================
-# STP Command Handlers (PLATFORM-470)
+# STP command handlers
 # =============================================================================
 
 
@@ -5754,7 +5754,7 @@ def _main(argv: list[str] | None) -> NoReturn:
                 raise
             exit_code = stop.code
         except KeyboardInterrupt:
-            _signals.hold()
+            _signals.hold(signalled=True)
             print(format_error(_INTERRUPTED, output_format="text", code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             print("Verdict: ERROR")
@@ -5778,7 +5778,7 @@ def _main(argv: list[str] | None) -> NoReturn:
                 exit_code = _execute(args, parser)
             _signals.hold()
         except KeyboardInterrupt:
-            _signals.hold()
+            _signals.hold(signalled=True)
             # Interrupted (SIGINT, SIGTERM or SIGHUP): still one JSON document on stdout,
             # the error alone, since any partial result is not a verdict.
             from specora_verify.verdict import ERROR
@@ -5804,7 +5804,7 @@ def _main(argv: list[str] | None) -> NoReturn:
             exit_code = _execute(args, parser)
             _signals.hold()
         except KeyboardInterrupt:
-            _signals.hold()
+            _signals.hold(signalled=True)
             print(format_error(_INTERRUPTED, output_format=args.format, code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             sys.exit(EXIT_ERROR)

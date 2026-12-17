@@ -151,7 +151,7 @@ def test_cli_read_anthropic_with_upstream_public_key(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# GAP-15: upstream-signature verification status (warning + bundle metadata)
+# Upstream-signature verification status (warning + bundle metadata)
 # ---------------------------------------------------------------------------
 
 

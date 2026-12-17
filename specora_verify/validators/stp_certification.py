@@ -99,11 +99,11 @@ STP_TIER_REQUIREMENTS: dict[str, list[str]] = {
         "STP-REQ-205",
         "STP-REQ-206",
         # Enterprise additions
-        "STP-REQ-301",  # Evidence export to Evidence Ledger (CTRL-640)
+        "STP-REQ-301",  # Evidence export to Evidence Ledger
         "STP-REQ-302",  # SIEM streaming integration
         "STP-REQ-303",  # Human approval workflows (approval_token support)
         "STP-REQ-304",  # Hierarchical policy scoping (org > team > project)
-        "STP-REQ-305",  # Non-LLM action support (PLATFORM-460)
+        "STP-REQ-305",  # Non-LLM action support
         "STP-REQ-306",  # Multi-backend routing support (STPBackendType)
     ],
 }

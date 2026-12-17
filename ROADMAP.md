@@ -46,7 +46,7 @@ The full reader suite is five providers — all shipped:
 | OpenAI Compliance Platform | **shipped** | 2026-H1 |
 | LangSmith Fleet export | **shipped** | 2026-H1 |
 
-All five readers are shipped as of 2026-04-18. Each reader includes a library module + CLI subcommand + schema-mapping docs + integration tests against real fixture exports + end-to-end quickstart entry.
+All five readers are shipped as of 2026-04-18. Each reader has a library module, a CLI provider, schema-mapping docs under [docs/readers/](docs/readers/), integration tests against fixture exports, and an example script under [examples/](examples/). The step-by-step [quickstart](docs/quickstart.md) walks through the Anthropic reader only.
 
 ### Wire spec maintenance
 

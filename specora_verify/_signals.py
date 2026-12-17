@@ -1,40 +1,26 @@
-"""How the command line handles SIGINT, SIGTERM and SIGHUP.
+"""How the command line handles SIGINT, SIGTERM and SIGHUP, and a closed output.
 
-``install`` turns SIGTERM and SIGHUP into ``Stopped`` (a ``KeyboardInterrupt``
-subclass, which Python already raises for SIGINT), so a run that is stopped
-cleans up what it created and prints one result. A signal whose inherited
-disposition is "ignore" is left alone, so a run started with ``nohup`` keeps
-running when the terminal hangs up, as it should.
+- Before a result is decided, the first of these signals stops the run:
+  ``install`` turns SIGTERM and SIGHUP into ``Stopped`` (a
+  ``KeyboardInterrupt``, as Python already raises for SIGINT), the run
+  cleans up and gives the INTERRUPTED result. A signal inherited as ignored
+  (``nohup``) stays ignored.
+- ``hold`` marks the moment a result is decided (or a command starts
+  writing its output). From then on one signal is held: the result is
+  written in full with ordinary blocking writes, however slowly the reader
+  reads, and the run exits with the result's own code. A second signal while
+  held ends the run at once by that signal, so a reader that never reads
+  cannot trap the run.
+- ``blocked`` delays the signals for a short section (one file operation and
+  its bookkeeping, or the cleanup) so it is never cut in half.
+- The entry point (``install_output``) wraps stdout and stderr so that a
+  closed output (``EPIPE``, as with ``| head -c 100``) never raises: what is
+  left to write is discarded and the run exits with the result's own code.
+  The wrapper also holds signals from the first byte written to stdout.
 
-``blocked`` delays the three signals for the length of a short section (an
-operation and the bookkeeping that records it, or the removal of what a run
-created): a signal that arrives then is raised when the section ends, so the
-section is never cut in half.
-
-``hold`` marks the moment a run's result is decided (an extraction finished,
-the command returned, or a usage error is about to be printed). From then on
-the three signals no longer stop the run: they are recorded, and the run
-prints its result and exits with its own exit code.
-
-The command-line entry point (``ends_process=True``) also routes stdout and
-stderr through ``_PipeWriter`` when they are pipes or sockets
-(``install_output``). Writing then waits for the reader as usual, however
-slowly it reads, so a recorded signal never cuts the result short or changes
-the exit code. The one exception is a reader that has stopped: after a
-recorded signal, if the reader takes no bytes for ``STALL_SECONDS``, the run
-gives up on that output. For stdout it ends by the recorded signal (the
-reader then holds an incomplete result, and the exit status says the process
-was killed by that signal); for stderr it drops the rest of the diagnostics
-and goes on, so the result and exit code are unchanged. Without a recorded
-signal the run waits for the reader as any program does.
-
-``release`` writes out everything still buffered while signals are still
-recorded, so a result that fits in a buffer is covered too. Then, for the
-entry point, the three signals stay blocked and ignored until the process
-exits, so a later signal cannot change the exit status. A program that calls
-``cli.main`` itself (``ends_process=False``) gets its own handlers and
-signal mask back; a signal recorded after the result was decided is dropped,
-and its own output streams are used as they are.
+``release`` writes out what is buffered while still holding, then, for the
+entry point, ignores the three signals until the process exits. A program
+that calls ``cli.main`` itself gets its own handlers and signal mask back.
 """
 
 from __future__ import annotations
@@ -42,21 +28,14 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import select
 import signal
-import stat
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from typing import Any
 
 _NAMES = ("SIGINT", "SIGTERM", "SIGHUP")
 _CAN_MASK = hasattr(signal, "pthread_sigmask")
-
-# After a recorded signal, how long a reader may take no bytes at all before
-# the run gives up on that output.
-STALL_SECONDS = 3.0
 
 
 class Stopped(KeyboardInterrupt):
@@ -74,41 +53,35 @@ class _State:
     mask: set[int] | None = None
     ends_process = False
     holding = False
-    recorded: int | None = None
-    writers: list[_PipeWriter] = []
+    signalled = False
 
 
 def _numbers() -> set[int]:
     return {n for n in (getattr(signal, name, None) for name in _NAMES) if n is not None}
 
 
-def install(ends_process: bool = False) -> None:
-    """Handle SIGTERM and SIGHUP like SIGINT for this run, leaving ignored signals ignored.
+def _main_thread() -> bool:
+    return threading.current_thread() is threading.main_thread()
 
-    ``ends_process`` is for the command-line entry point only (see the module
-    docstring). Safe to call more than once; only the main thread can install
-    handlers.
-    """
-    if _State.active or threading.current_thread() is not threading.main_thread():
+
+def install(ends_process: bool = False) -> None:
+    """Handle SIGTERM and SIGHUP like SIGINT for this run, leaving ignored signals ignored."""
+    if _State.active or not _main_thread():
         return
     _State.ends_process = ends_process
-    handled: set[int] = set()
-    previous: dict[int, Any] = {}
+    _State.handled, _State.previous = set(), {}
     for number in _numbers():
         current = signal.getsignal(number)
         if current is signal.SIG_IGN:
             continue  # nohup and similar: the caller asked for this signal to be ignored
-        handled.add(number)
-        previous[number] = current
+        _State.handled.add(number)
+        _State.previous[number] = current
         if number != signal.SIGINT:
             signal.signal(number, _raise_stopped)
         elif current is not signal.default_int_handler:
             signal.signal(number, signal.default_int_handler)
-    _State.handled = handled
-    _State.previous = previous
     _State.mask = set(signal.pthread_sigmask(signal.SIG_BLOCK, set())) if _CAN_MASK else None
-    _State.holding = False
-    _State.recorded = None
+    _State.holding = _State.signalled = False
     _State.active = True
 
 
@@ -125,148 +98,8 @@ def blocked() -> Iterator[None]:
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
-class _PipeWriter(io.RawIOBase):
-    """Writes to a pipe or socket, waiting for the reader as long as it drains.
-
-    See the module docstring for when it stops waiting.
-    """
-
-    def __init__(self, fd: int, ends_by_signal: bool) -> None:
-        super().__init__()
-        self.fd = fd
-        self.ends_by_signal = ends_by_signal  # stdout: True; stderr: drop the rest
-        self.dropping = False
-        self.switched = False
-
-    def writable(self) -> bool:
-        return True
-
-    def fileno(self) -> int:
-        return self.fd
-
-    def write(self, data: Any) -> int:
-        view = memoryview(data).cast("B")
-        total = len(view)
-        stalled_since: float | None = None
-        while view and not self.dropping:
-            try:
-                written = os.write(self.fd, view)
-            except BlockingIOError:
-                written = 0
-            if written:
-                view = view[written:]
-                stalled_since = None
-                continue
-            # No progress: the descriptor is non-blocking (after a recorded
-            # signal, or as inherited) and the pipe is full.
-            now = time.monotonic()
-            if _State.recorded is None:
-                stalled_since = None
-                _wait_writable(self.fd, 0.5)
-                continue
-            if stalled_since is None:
-                stalled_since = now
-            if now - stalled_since >= STALL_SECONDS:
-                self._give_up()
-                break
-            _wait_writable(self.fd, STALL_SECONDS - (now - stalled_since))
-        return total
-
-    def switch_to_nonblocking(self) -> None:
-        with contextlib.suppress(OSError):
-            if os.get_blocking(self.fd):
-                os.set_blocking(self.fd, False)
-                self.switched = True
-
-    def restore_blocking(self) -> None:
-        if self.switched:
-            with contextlib.suppress(OSError):
-                os.set_blocking(self.fd, True)
-            self.switched = False
-
-    def _give_up(self) -> None:
-        recorded = _State.recorded
-        if self.ends_by_signal and recorded is not None:
-            _end_by(recorded)
-        self.dropping = True
-
-
-def _wait_writable(fd: int, timeout: float) -> None:
-    with contextlib.suppress(OSError, ValueError):
-        select.select([], [fd], [], max(timeout, 0.0))
-
-
-def _is_pipe(fd: int) -> bool:
-    try:
-        mode = os.fstat(fd).st_mode
-    except OSError:
-        return False
-    return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
-
-
-def install_output() -> None:
-    """Route stdout and stderr through ``_PipeWriter`` where they are pipes or sockets.
-
-    For the command-line entry point only, right after ``install``.
-    """
-    if not _State.active or not _State.ends_process or _State.writers:
-        return
-    for attr in ("stdout", "stderr"):
-        stream = getattr(sys, attr)
-        if stream is None:
-            continue
-        try:
-            fd = stream.fileno()
-        except (OSError, ValueError, AttributeError):
-            continue
-        if not _is_pipe(fd):
-            continue
-        stream.flush()
-        writer = _PipeWriter(fd, ends_by_signal=attr == "stdout")
-        wrapped = io.TextIOWrapper(
-            io.BufferedWriter(writer),
-            encoding=stream.encoding,
-            errors=stream.errors,
-            line_buffering=stream.line_buffering,
-            write_through=getattr(stream, "write_through", False),
-        )
-        setattr(sys, attr, wrapped)
-        _State.writers.append(writer)
-
-
-def _record(signum: int, frame: Any) -> None:
-    if _State.recorded is None:
-        _State.recorded = signum
-        for writer in _State.writers:
-            writer.switch_to_nonblocking()
-
-
-def hold() -> None:
-    """From now on, record the three signals instead of stopping (see the module docstring)."""
-    if not _State.active or _State.holding:
-        return
-    _State.holding = True
-    with blocked():  # all three switch together
-        for number in _State.handled:
-            signal.signal(number, _record)
-
-
-def _restore_blocking() -> None:
-    for writer in _State.writers:
-        writer.restore_blocking()
-
-
-def _flush_output() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        if stream is None:
-            continue
-        with contextlib.suppress(OSError, ValueError):
-            stream.flush()
-
-
 def _end_by(signum: int) -> None:
     """End the process by ``signum``, as if no handler had been installed."""
-    _restore_blocking()
     signal.signal(signum, signal.SIG_DFL)
     if _CAN_MASK:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signum})
@@ -274,38 +107,95 @@ def _end_by(signum: int) -> None:
     os._exit(128 + signum)  # only reached if the signal did not end the process
 
 
-def release() -> None:
-    """Write out what is buffered, then end the hold and restore or ignore the signals.
+def _held(signum: int, frame: Any) -> None:
+    if _State.signalled:
+        _end_by(signum)
+    _State.signalled = True
 
-    See the module docstring.
+
+def hold(signalled: bool = False) -> None:
+    """From now on hold one signal; a second ends the run by it.
+
+    ``signalled`` says the run was already stopped by a signal (it is about
+    to print INTERRUPTED), so the next signal is the second one.
     """
+    if not _State.active or not _main_thread():
+        return
+    _State.signalled = _State.signalled or signalled
+    if _State.holding:
+        return
+    _State.holding = True
+    with blocked():  # all three switch together
+        for number in _State.handled:
+            signal.signal(number, _held)
+
+
+class _Output(io.RawIOBase):
+    """stdout or stderr: blocking writes; a closed output is discarded, never raised."""
+
+    def __init__(self, fd: int, holds: bool) -> None:
+        super().__init__()
+        self.fd, self.holds = fd, holds
+
+    def writable(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        return self.fd
+
+    def isatty(self) -> bool:
+        return os.isatty(self.fd)
+
+    def write(self, data: Any) -> int:
+        if self.holds:
+            hold()  # output has started: one signal no longer cuts it
+        try:
+            return os.write(self.fd, data)
+        except BrokenPipeError:
+            # Nobody reads any more: send the rest to the null device, so the
+            # run still exits with its own code.
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.fd)
+            os.close(null)
+            return len(memoryview(data))
+
+
+def install_output() -> None:
+    """Wrap stdout and stderr in ``_Output`` (command-line entry point only)."""
+    for attr in ("stdout", "stderr"):
+        stream = getattr(sys, attr)
+        try:
+            fd = stream.fileno()
+        except (OSError, ValueError, AttributeError):
+            continue
+        stream.flush()
+        wrapped = io.TextIOWrapper(
+            io.BufferedWriter(_Output(fd, holds=attr == "stdout")),
+            encoding=stream.encoding,
+            errors=stream.errors,
+            line_buffering=stream.line_buffering,
+        )
+        setattr(sys, attr, wrapped)
+
+
+def release() -> None:
+    """Write out what is buffered while holding, then ignore (entry point) or restore."""
     if not _State.active:
         return
-    hold()  # a signal from here on is recorded, never raised
-    _flush_output()
+    hold()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            stream.flush()
     if _CAN_MASK:
         signal.pthread_sigmask(signal.SIG_BLOCK, _numbers())
-    _restore_blocking()
-    _State.holding = False
-    _State.recorded = None
+    _State.active = _State.holding = False
     if _State.ends_process:
-        # The process ends with the result just written: drop recorded
-        # signals and ignore later ones until it has exited.
+        # The process ends with the result just written: ignore later
+        # signals until it has exited.
         for number in _State.handled:
             signal.signal(number, signal.SIG_IGN)
-        _State.active = False
         return
-    if _CAN_MASK and _State.mask is not None:
-        pending = signal.sigpending() & _numbers()
-        # Setting a pending signal to "ignore" discards it (POSIX), so the run
-        # returns the result it printed.
-        for number in pending:
-            saved = signal.signal(number, signal.SIG_IGN)
-            signal.signal(number, saved)
     for number, handler in _State.previous.items():
         signal.signal(number, handler)
     if _CAN_MASK and _State.mask is not None:
         signal.pthread_sigmask(signal.SIG_SETMASK, _State.mask)
-    _State.active = False
-    _State.previous = {}
-    _State.handled = set()

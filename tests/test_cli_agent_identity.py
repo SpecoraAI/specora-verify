@@ -1,4 +1,4 @@
-"""CLI tests for `specora-verify agent-identity verify` (GAP-12).
+"""CLI tests for `specora-verify agent-identity verify`.
 
 The onboarding wizard tells a customer to run this exact command on the
 certificate they download. These tests pin that the command verifies a real
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs the cryptography package ([crypto] extra)",
 )
 
-# The GAP-01 published sample credential + the pinned DEMO-ROOT public key
+# The published sample credential + the pinned DEMO-ROOT public key
 # (offline copy of api.specora.ai/.well-known/specora-demo-root.json).
 SAMPLE = (
     Path(__file__).resolve().parent.parent

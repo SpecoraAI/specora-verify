@@ -176,7 +176,10 @@ kind). Lowering `--max-uncompressed-bytes` lowers the worst case in
 proportion. The verifier has no time limit of its own; to bound the time, run
 it under one, for example `timeout 120 specora-verify bundle verify ...`.
 SIGTERM, SIGINT or SIGHUP during the checks stops the run with `ERROR`, exit
-`3`, and nothing extracted.
+`3`, and nothing extracted. Once the result is decided, a signal is held until
+the result is fully written, however slowly it is read, and the run exits with
+the result's code; a second signal ends the run at once by that signal. A closed
+output (for example `| head -c 100`) never changes the exit code.
 
 `bundle verify` verifies no signature, so its verdict is `VERIFIED_LIMITED`
 (not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept

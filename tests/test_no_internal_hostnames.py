@@ -1,4 +1,4 @@
-"""CI guard: no internal hostnames or internal URLs in the public repo (GAP-16).
+"""CI guard: no internal hostnames or internal URLs in the public repo.
 
 `specora-verify` is a PUBLIC, world-readable repository. A committed internal
 hostname leaks internal infrastructure topology and, worse, can mislead an

@@ -198,7 +198,7 @@ class LangSmithReader:
     )
     supported_schema_versions: tuple[str, ...] = _SUPPORTED_VERSIONS
     # Preview: schema-accurate against synthetic fixtures, not yet validated
-    # against a real LangSmith Fleet export. Tracked in GAP-02.
+    # against a real LangSmith Fleet export.
     preview: bool = True
 
     def read(

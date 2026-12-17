@@ -118,7 +118,7 @@ STP_ACTION_TYPES: list[str] = [
     # System Operations
     "command_execute",
     "network_request",
-    # Non-LLM Actions (PLATFORM-460)
+    # Non-LLM actions
     "deploy_service",
     "database_operation",
     "document_access",
@@ -165,7 +165,7 @@ STP_ATTESTATION_STATUSES: list[str] = [
 
 
 # =============================================================================
-# Backend Types (6 values) - PLATFORM-460
+# Backend types (6 values)
 # =============================================================================
 
 STP_BACKEND_TYPES: list[str] = [

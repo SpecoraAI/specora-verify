@@ -45,7 +45,7 @@ def asks_for_json(words: list[str]) -> bool:
 
 
 def _interrupted_while_loading(words: list[str]) -> None:
-    _signals.hold()
+    _signals.hold(signalled=True)
     if asks_for_json(words):
         import json
 
@@ -77,6 +77,6 @@ def run() -> None:
         main()
     except KeyboardInterrupt:
         # Raised only while the command line is parsed: from the first
-        # printed byte on (a usage error or a result) signals are recorded,
+        # printed byte on (a usage error or a result) signals are held,
         # never raised, so this never prints a second result.
         _interrupted_while_loading(sys.argv[1:])

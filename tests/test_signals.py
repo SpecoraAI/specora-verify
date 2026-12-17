@@ -9,9 +9,11 @@
 - A signal the caller set to be ignored (``nohup``) stays ignored.
 - A signal while the command line is still loading still gives one result.
 - A signal while the command line is parsed gives one result.
-- A signal while the result is written: a reader that drains, however
-  slowly, gets the whole result and the run's own exit code; a reader that
-  takes nothing for STALL_SECONDS makes the run end by the signal.
+- A signal while the result is written is held: the reader gets the whole
+  result, however slowly it reads, and the run's own exit code. A second
+  signal ends the run by that signal, so a reader that never reads cannot
+  trap it.
+- A closed output never changes the exit code and prints no traceback.
 - A signal after a usage error was printed prints no second result.
 - Through the installed entry point, a signal after the result is printed,
   or a second one after an interrupted run printed its result, does not
@@ -76,13 +78,15 @@ elif point == "entry_bigtext":
     def finish_text_big(*args, **kwargs):
         return "padding line\\n" * 160_000 + finish_text(*args, **kwargs)  # about 2 MiB
     cli._finish_text = finish_text_big
+elif point == "entry_plain":
+    pass
 elif point == "entry_pause":
     import time
-    flush_output = _signals._flush_output
-    def pause_then_flush():
+    release_now = _signals.release
+    def pause_then_release():
         time.sleep(0.3)  # as if the process were descheduled before writing out
-        flush_output()
-    _signals._flush_output = pause_then_flush
+        release_now()
+    _signals.release = pause_then_release
 elif point == "entry_usage_sig":
     release = _signals.release
     def signal_then_release():
@@ -322,37 +326,6 @@ def test_a_signal_while_the_command_line_is_parsed_gives_one_result(name, fmt, t
 
 
 @posix_only
-@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
-def test_a_run_whose_output_nobody_reads_still_ends_on_a_signal(name, tmp_path):
-    """stdout is a pipe nobody reads, the result is larger than the pipe holds."""
-    import time
-
-    script = tmp_path / "scripts" / "signal_run.py"
-    script.parent.mkdir(exist_ok=True)
-    script.write_text(_SCRIPT)
-    bundle = tmp_path / "bundle.zip"
-    bundle.write_bytes(build(honest_members()))
-    proc = subprocess.Popen(
-        [sys.executable, "-I", str(script), str(REPO), "entry_bigout", name,
-         "--format", "json", *_VERIFY[:2], str(bundle), _VERIFY[3]],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )  # fmt: skip
-    try:
-        time.sleep(2.0)  # long enough to block writing the result
-        assert proc.poll() is None, "the run should be blocked on its output"
-        proc.send_signal(getattr(signal, name))
-        code = proc.wait(timeout=10)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        assert proc.stdout is not None
-        proc.stdout.close()
-    assert code == -getattr(signal, name)
-
-
-@posix_only
 @pytest.mark.parametrize("name", SIGNALS)
 def test_a_signal_after_the_receipt_is_written_keeps_the_receipt_verdict(name, tmp_path):
     fixtures = REPO / "tests" / "fixtures" / "mirror"
@@ -370,83 +343,103 @@ def test_a_signal_after_the_receipt_is_written_keeps_the_receipt_verdict(name, t
     assert written["verdict"] == doc["verdict"]
 
 
-# A signal while the result is written: a reader that drains gets all of it
-# and the run's own exit code; a reader that takes nothing for
-# STALL_SECONDS after the signal makes the run end by the signal.
+# A signal while the result is written: held, so the reader gets the whole
+# result and the run's own exit code; a second signal ends the run by it.
 
 
-def _start(tmp_path, point, name_words, members=None, prefill=False, reader="none"):
-    import threading
+def _failed_members():
+    from tests.zipbuild import Member, manifest
 
-    script = tmp_path / "scripts" / "signal_run.py"
-    script.parent.mkdir(exist_ok=True)
-    script.write_text(_SCRIPT)
-    bundle = tmp_path / "bundle.zip"
-    bundle.write_bytes(build(members or honest_members()))
-    point_name, words = name_words[0], name_words[1:]
-    argv = [str(bundle) if w == "BUNDLE" else w for w in words]
-    read_end, write_end = os.pipe()
+    return [Member("manifest.json", manifest({"notes.txt": b"listed"})),
+            Member("notes.txt", b"changed")]  # fmt: skip
+
+
+def _fill(fd):
+    """Fill a pipe to capacity, as another writer would; return the byte count."""
+    os.set_blocking(fd, False)
     filled = 0
-    if prefill:  # someone else already filled the pipe
-        os.set_blocking(write_end, False)
-        try:
-            while True:
-                filled += os.write(write_end, b"P" * 4096)
-        except BlockingIOError:
-            pass
-        os.set_blocking(write_end, True)
-    proc = subprocess.Popen(
-        [sys.executable, "-I", str(script), str(REPO), point, point_name, *argv],
-        stdout=write_end,
-        stderr=subprocess.DEVNULL,
-    )
-    os.close(write_end)
-    got = bytearray()
+    try:
+        while True:
+            filled += os.write(fd, b"P" * 4096)
+    except BlockingIOError:
+        pass
+    os.set_blocking(fd, True)
+    return filled
 
-    def read_all(chunk, pause, start_after):
+
+class _Run:
+    """The command through the entry point, stdout (and optionally stderr) on test pipes."""
+
+    def __init__(self, tmp_path, point, argv, members=None, prefill=False, reader=None,
+                 closed=False, err_full=False, data=None):  # fmt: skip
+        import threading
+
+        script = tmp_path / "scripts" / "signal_run.py"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(_SCRIPT)
+        bundle = tmp_path / "bundle.zip"
+        bundle.write_bytes(build(members or honest_members()))
+        words = [str(bundle) if w == "BUNDLE" else (str(data) if w == "DATA" else w)
+                 for w in argv]  # fmt: skip
+        self.read_end, self.write_end = os.pipe()
+        self.filled = _fill(self.write_end) if prefill else 0
+        if closed:
+            os.close(self.read_end)
+            self.read_end = None
+        err_read = None
+        if err_full:
+            err_read, err_write = os.pipe()
+            _fill(err_write)
+            stderr = err_write
+        else:
+            stderr = subprocess.PIPE
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", str(script), str(REPO), point, "SIGTERM", *words],
+            stdout=self.write_end,
+            stderr=stderr,
+        )
+        self.err_read = err_read
+        if err_full:
+            os.close(stderr)
+        self.got = bytearray()
+        self.thread = None
+        if reader is not None and self.read_end is not None:
+            self.thread = threading.Thread(target=self._read, args=reader, daemon=True)
+            self.thread.start()
+
+    def _read(self, chunk, pause):
         import time
 
-        time.sleep(start_after)
         while True:
-            data = os.read(read_end, chunk)
+            exited = self.proc.poll() is not None
+            data = os.read(self.read_end, 1 << 20 if exited else chunk)
             if not data:
                 return
-            got.extend(data)
-            time.sleep(pause)
+            self.got.extend(data)
+            if not exited:
+                time.sleep(pause)
 
-    thread = None
-    if reader == "slow":
-        thread = threading.Thread(target=read_all, args=(16384, 0.005, 0.0), daemon=True)
-    elif reader == "late":
-        thread = threading.Thread(target=read_all, args=(65536, 0.0, 1.2), daemon=True)
-    if thread is not None:
-        thread.start()
-    return proc, read_end, thread, got, filled
+    def signal(self, name):
+        self.proc.send_signal(getattr(signal, name))
 
-
-def _signal_during_output(tmp_path, point, name, fmt, members=None, prefill=False, reader="none"):
-    import time
-
-    words = [name] + (["--format", "json"] if fmt == "json" else []) + list(_VERIFY)
-    proc, read_end, thread, got, filled = _start(tmp_path, point, words, members, prefill, reader)
-    try:
-        time.sleep(0.4)
-        alive = proc.poll() is None
-        proc.send_signal(getattr(signal, name))
-        started = time.monotonic()
-        code = proc.wait(timeout=20)
-        waited = time.monotonic() - started
-        if thread is not None:
-            thread.join(timeout=20)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        os.close(read_end)
-    return alive, code, waited, bytes(got[filled:])
+    def finish(self, timeout=60):
+        os.close(self.write_end)
+        try:
+            code = self.proc.wait(timeout=timeout)
+            err = self.proc.stderr.read() if self.proc.stderr else b""
+            if self.thread is not None:
+                self.thread.join(timeout=timeout)
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+            for fd in (self.read_end, self.err_read):
+                if fd is not None:
+                    os.close(fd)
+        return code, bytes(self.got[self.filled :]), err.decode(errors="replace")
 
 
-def _assert_complete(fmt, code, output):
+def _complete(fmt, code, output):
     text = output.decode()
     if fmt == "json":
         doc = json.loads(text)
@@ -457,62 +450,173 @@ def _assert_complete(fmt, code, output):
     return last
 
 
-@posix_only
-@pytest.mark.parametrize("fmt", ["json", "text"])
-def test_a_slow_reader_gets_a_large_result_whole_despite_a_signal(fmt, tmp_path):
-    point = "entry_bigjson" if fmt == "json" else "entry_bigtext"
-    alive, code, _, output = _signal_during_output(tmp_path, point, "SIGTERM", fmt, reader="slow")
-    assert alive, "the signal must arrive while the result is written"
-    assert code == 0
-    assert "VERIFIED_LIMITED" in _assert_complete(fmt, code, output)
+def _fmt(fmt):
+    return ["--format", "json"] if fmt == "json" else []
 
 
 @posix_only
 @pytest.mark.parametrize("fmt", ["json", "text"])
-@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
-def test_a_reader_that_starts_late_gets_a_small_result_whole(name, fmt, tmp_path):
-    """The pipe is full when the result is written; the reader drains it after the signal."""
-    alive, code, _, output = _signal_during_output(
-        tmp_path, "entry_plain", name, fmt, prefill=True, reader="late"
-    )
-    assert alive
-    assert code == 0
-    assert "VERIFIED_LIMITED" in _assert_complete(fmt, code, output)
+@pytest.mark.parametrize("speed", ["4KiB-per-5ms", "100B-per-s"])
+def test_a_slow_reader_gets_the_whole_result_despite_a_signal(speed, fmt, tmp_path):
+    import time
+
+    if speed == "4KiB-per-5ms":  # about 2 MiB of result
+        point, prefill, reader = (
+            ("entry_bigjson" if fmt == "json" else "entry_bigtext"),
+            False,
+            (4096, 0.005),
+        )
+    else:  # the pipe is full when the small result is written
+        point, prefill, reader = "entry_plain", True, (100, 1.0)
+    run = _Run(tmp_path, point, [*_fmt(fmt), *_VERIFY], prefill=prefill, reader=reader)
+    time.sleep(1.5)
+    assert run.proc.poll() is None, "the signal must arrive while the result is written"
+    run.signal("SIGTERM")
+    code, output, err = run.finish(timeout=120)
+    assert code == 0, err
+    assert "VERIFIED_LIMITED" in _complete(fmt, code, output)
+    assert "Traceback" not in err
 
 
 @posix_only
 @pytest.mark.parametrize("fmt", ["json", "text"])
 def test_a_failed_result_keeps_its_exit_code_when_writing_is_delayed(fmt, tmp_path):
-    """FAILED stays exit 2, never 1, with a pause before the final write-out."""
-    from tests.zipbuild import Member, manifest
+    import time
 
-    members = [Member("manifest.json", manifest({"notes.txt": b"listed"})),
-               Member("notes.txt", b"changed")]  # fmt: skip
-    alive, code, _, output = _signal_during_output(
-        tmp_path, "entry_pause", "SIGTERM", fmt, members=members, prefill=True, reader="late"
-    )
-    assert alive
+    run = _Run(tmp_path, "entry_pause", [*_fmt(fmt), *_VERIFY], members=_failed_members(),
+               prefill=True, reader=(65536, 0.0))  # fmt: skip
+    time.sleep(0.2)
+    run.signal("SIGTERM")
+    code, output, _ = run.finish()
     assert code == 2
-    assert "FAILED" in _assert_complete(fmt, code, output)
+    assert "FAILED" in _complete(fmt, code, output)
 
 
 @posix_only
 @pytest.mark.parametrize(("fmt", "size"), [("json", "small"), ("text", "small"),
                                             ("json", "large"), ("text", "large")])  # fmt: skip
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
-def test_with_no_reader_the_run_ends_by_the_signal(name, fmt, size, tmp_path):
-    from specora_verify._signals import STALL_SECONDS
+def test_with_no_reader_one_signal_waits_and_a_second_ends_the_run(name, fmt, size, tmp_path):
+    import time
 
     if size == "small":
         point, prefill = "entry_plain", True
     else:
         point, prefill = ("entry_bigjson" if fmt == "json" else "entry_bigtext"), False
-    alive, code, waited, _ = _signal_during_output(
-        tmp_path, point, name, fmt, prefill=prefill, reader="none"
-    )
-    assert alive
+    run = _Run(tmp_path, point, [*_fmt(fmt), *_VERIFY], prefill=prefill)
+    time.sleep(1.0)
+    run.signal(name)
+    time.sleep(1.5)
+    assert run.proc.poll() is None, "one signal is held while the result waits for a reader"
+    run.signal(name)
+    started = time.monotonic()
+    code, _, _ = run.finish(timeout=20)
     assert code == -getattr(signal, name)
-    assert waited < STALL_SECONDS + 5
+    assert time.monotonic() - started < 5
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_an_interrupted_run_with_no_reader_ends_on_the_second_signal(fmt, tmp_path):
+    """The first signal stops the run; the INTERRUPTED result then waits; the second ends it."""
+    import time
+
+    run = _Run(tmp_path, "entry_scan_late", [*_fmt(fmt), *_VERIFY], prefill=True)
+    time.sleep(1.0)
+    assert run.proc.poll() is None
+    run.signal("SIGTERM")  # the scan point already sent the first one
+    code, _, _ = run.finish(timeout=20)
+    assert code == -signal.SIGTERM
+
+
+@posix_only
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize(("fmt", "size"), [("json", "small"), ("text", "small"),
+                                            ("json", "large"), ("text", "large")])  # fmt: skip
+def test_a_closed_output_keeps_the_exit_code_and_prints_no_traceback(fmt, size, ci, tmp_path):
+    point = (
+        "entry_plain"
+        if size == "small"
+        else ("entry_bigjson" if fmt == "json" else "entry_bigtext")
+    )
+    argv = (["--ci"] if ci else []) + [*_fmt(fmt), *_VERIFY]
+    run = _Run(tmp_path, point, argv, members=_failed_members(), closed=True)
+    code, _, err = run.finish()
+    assert code == 2, err
+    assert "Traceback" not in err
+    assert "BrokenPipe" not in err
+
+
+@posix_only
+def test_a_closed_stdout_and_a_full_stderr_still_exit_with_the_result(tmp_path):
+    run = _Run(tmp_path, "entry_bigjson", ["--format", "json", *_VERIFY],
+               members=_failed_members(), closed=True, err_full=True)  # fmt: skip
+    code, _, _ = run.finish(timeout=20)
+    assert code == 2
+
+
+@posix_only
+def test_a_full_stderr_waits_and_a_second_signal_ends_the_run(tmp_path):
+    import time
+
+    run = _Run(tmp_path, "entry_plain", ["bundle", "verify", "--bogus"], reader=(65536, 0.0),
+               err_full=True)  # fmt: skip
+    time.sleep(1.0)
+    run.signal("SIGTERM")
+    time.sleep(1.0)
+    assert run.proc.poll() is None, "a usage error waits for its stderr reader"
+    run.signal("SIGTERM")
+    code, _, _ = run.finish(timeout=20)
+    assert code == -signal.SIGTERM
+
+
+@posix_only
+def test_another_writer_on_the_same_pipe_is_unaffected(tmp_path):
+    """The run never changes the pipe's blocking mode, which other writers share."""
+    import threading
+    import time
+
+    run = _Run(tmp_path, "entry_bigjson", ["--format", "json", *_VERIFY], reader=(4096, 0.005))
+    errors = []
+    stop = threading.Event()
+
+    def sibling():
+        while not stop.is_set():
+            try:
+                os.write(run.write_end, b"S" * 4096)
+            except BlockingIOError:
+                errors.append("BlockingIOError")
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=sibling, daemon=True)
+    thread.start()
+    time.sleep(1.0)
+    run.signal("SIGTERM")
+    blocking_seen = []
+    while run.proc.poll() is None:
+        blocking_seen.append(os.get_blocking(run.write_end))
+        time.sleep(0.05)
+    stop.set()
+    thread.join(timeout=5)
+    blocking_seen.append(os.get_blocking(run.write_end))
+    run.finish()
+    assert errors == []
+    assert all(blocking_seen)
+
+
+@posix_only
+def test_a_command_without_a_verdict_is_not_cut_once_output_has_started(tmp_path):
+    import time
+
+    data = tmp_path / "big.json"
+    data.write_text(json.dumps({f"k{i:07d}": "v" * 20 for i in range(80_000)}))
+    run = _Run(tmp_path, "entry_plain", ["canonicalize", "DATA"], reader=(4096, 0.005), data=data)
+    time.sleep(1.0)
+    assert run.proc.poll() is None
+    run.signal("SIGTERM")
+    code, output, err = run.finish()
+    assert code == 0, err
+    assert json.loads(output.decode()) == json.loads(data.read_text())
 
 
 @posix_only

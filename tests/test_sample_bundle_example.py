@@ -1,4 +1,4 @@
-"""GAP-01: the shipped sample credential must verify against the published
+"""The shipped sample credential must verify against the published
 DEMO-ROOT key, and the verify example must exit 0.
 
 These tests are hermetic (no network): they pin the DEMO-ROOT public key and

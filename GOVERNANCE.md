@@ -16,7 +16,7 @@ It is written to be compatible with the [CNCF Project Governance guidance](https
 
 Anything outside that scope — commercial product surfaces, dashboards, billing, policy engines, inline proxies — is explicitly not part of this project and lives in separate, commercially-stewarded repositories.
 
-## 2. Current state (Horizon A — Specora-stewarded)
+## 2. Current state (first phase: Specora-stewarded)
 
 At launch (2026-06-14), `specora-verify` is stewarded by Specora, Inc. All initial maintainers are Specora employees. This is a deliberate starting point, not an end state. The long-term goal (§8 Future state) is to transition stewardship to a neutral foundation so the verifier is provably independent of any single vendor — including Specora itself.
 
@@ -185,7 +185,7 @@ Disclosure is not a prohibition; it is so other reviewers can weight the context
 
 Corporate sponsorship of `specora-verify` by organizations other than Specora is welcomed once the project has an independent governance layer (see §8). Until then, sponsorship offers should be directed to `opensource@specora.ai`. Sponsorship does not grant decision-making authority, seats on the maintainer team, or influence over the roadmap.
 
-## 8. Future state (Horizon B — Foundation-hosted)
+## 8. Future state (second phase: foundation-hosted)
 
 Per [market-pressure-test-2026.md §2.8](https://github.com/SpecoraAI/) ("Trust Bootstrap Plan"), the long-term plan is to move stewardship of `specora-verify`, the wire spec, and the golden vectors to a neutral foundation — **CNCF** is the primary target (cosign/Sigstore, in-toto, Open Policy Agent are already there), with **Linux Foundation** as the fallback.
 
@@ -232,5 +232,5 @@ Release signing keys and Sigstore identity policies will be documented in `docs/
 
 ## 11. Document history
 
-- 2026-04-14 — v1 drafted at repo creation alongside initial A01 import.
+- 2026-04-14: v1 drafted at repo creation alongside the initial import.
 - 2026-04-15: v2 (this version): expanded for CNCF Sandbox application readiness. Added project scope, maintainer promotion criteria, RFC process, security escalation, conflict-of-interest rules, multi-maintainer commitment. No breaking changes to decision-making authority.

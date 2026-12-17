@@ -1,4 +1,4 @@
-"""GAP-02: preview readers must be labeled and must warn on use.
+"""Preview readers must be labeled and must warn on use.
 
 OpenAI Compliance Platform and LangSmith Fleet readers are schema-accurate
 against synthetic fixtures but have not been validated against a real upstream
