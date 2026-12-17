@@ -73,9 +73,9 @@ policy. It is **frozen** in the sense that:
 - A wire-spec minor-or-major bump that touches §3 of the spec MUST
   include a canonicalizer version bump in the same PR.
 
-This rule is enforced at two layers:
+This rule is checked in two ways:
 
-1. **Maintainer review checks:** a change to the canonicalizer, or a wire-spec change without a matching canonicalizer change, is flagged before merge.
+1. **Maintainer checklist:** items 2 and 3 of [maintainer-checklist.md](maintainer-checklist.md). Every change must leave the existing golden vectors passing and unedited, and a change to the verifier's canonicalization, hashing or signing code, or to section 3 or 4 of a wire spec, gets a code-owner review that confirms the matching wire-spec version change and new vectors. The producer-side canonicalizer's source is not in this repository, so its source cannot be checked here; a change in its output shows up as failing vectors.
 2. **This document** — human review under the Review Requirement clause above.
 
 ## 4. Schema evolution

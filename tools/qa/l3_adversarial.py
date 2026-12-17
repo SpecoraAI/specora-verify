@@ -427,7 +427,7 @@ def aid_suite():
         aid_accepted(bound2, iss_hex, now),
     )
 
-    # AID-12 REVOKED-but-cryptographically-valid cert (THM-AID-REV gap)
+    # AID-12 REVOKED-but-cryptographically-valid cert (revocation is out of band)
     revoked = mint_cert(ISSUER, issued_at="2026-05-08T12:00:00Z", not_after="2026-06-07T12:00:00Z")
     revoked_accepted = aid_accepted(revoked, iss_hex, now)
     record(
@@ -437,7 +437,7 @@ def aid_suite():
         FLAG,
         revoked_accepted,
         note="offline validator has NO revocation channel; a revoked cert "
-        "returns valid=True. THM-AID-REV is the relying party's job via "
+        "returns valid=True. Revocation is the relying party's job via "
         "a side-channel ledger. A PASS here != 'not revoked'.",
     )
 

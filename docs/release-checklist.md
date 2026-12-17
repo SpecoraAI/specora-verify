@@ -13,14 +13,14 @@ out-of-band verification anchor resolves.
 > items below are post-flip verification an operator runs against the live
 > artifacts (Sigstore signature checks), not pending publish work.
 
-## L0 — In-repo correctness (must be green before flip)
+## L0: In-repo correctness (must be green before a release)
 
 These are fully verifiable from the repo with no network and no publish step.
 
 - [ ] `grep -rn RELEASE-DATE-TBD CHANGELOG.md docs/` prints nothing: every
       release date placeholder is replaced with the real date.
 - [ ] `pytest -q` — full suite green.
-- [ ] `python -m specora_verify vectors verify` — 18/18 golden vectors pass.
+- [ ] `python -m specora_verify vectors verify`: every vector passes and the last line is `Verdict: VERIFIED`.
 - [ ] `ruff check . && ruff format --check .`
 - [ ] `mypy --strict specora_verify`
 - [ ] `python tools/qa/run_all.py` — the independent QA harnesses (L2 byte-parity,
@@ -38,13 +38,10 @@ These are fully verifiable from the repo with no network and no publish step.
 ## L1 — Distribution & verification anchors (the cold-install gate)
 
 Each item is what a stranger needs in order to obtain and independently verify
-the tool. **All must be GREEN at flip.** Verify with:
+the tool. **All must be GREEN before a release.** Verify with:
 
 ```bash
-# pre-flip (today): confirms the public surface is cleanly absent
-python tools/qa/check_l1_distribution.py --expect-prelaunch
-
-# flip day and after: every anchor MUST resolve or the gate fails
+# every anchor MUST resolve or the gate fails
 python tools/qa/check_l1_distribution.py
 ```
 

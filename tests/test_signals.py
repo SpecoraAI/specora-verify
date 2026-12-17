@@ -8,6 +8,8 @@
 - A second signal during cleanup does not cut the cleanup short.
 - A signal the caller set to be ignored (``nohup``) stays ignored.
 - A signal while the command line is still loading still gives one result.
+- A signal while the command line is parsed gives one result.
+- A run whose output nobody reads still ends on SIGTERM.
 - Through the installed entry point, a signal after the result is printed,
   or a second one after an interrupted run printed its result, does not
   change the exit status.
@@ -53,7 +55,26 @@ if point == "load":
 
 from specora_verify import _signals, cli
 from specora_verify.validators import bundle, extract
-if point.startswith("entry"):
+if point == "entry_parse":
+    build_parser = cli.build_parser
+    def build_and_signal():
+        send()  # while the command line is being parsed
+        return build_parser()
+    cli.build_parser = build_and_signal
+elif point == "entry_bigout":
+    finish_json = cli._finish_json
+    def finish_big(*args, **kwargs):
+        document, other = finish_json(*args, **kwargs)
+        return document + " " * (8 << 20), other  # far more than a pipe holds
+    cli._finish_json = finish_big
+elif point == "entry_receipt":
+    write_receipt = cli._write_pending_receipt
+    def write_and_signal(*args, **kwargs):
+        code = write_receipt(*args, **kwargs)
+        send()  # right after the receipt is on disk
+        return code
+    cli._write_pending_receipt = write_and_signal
+elif point.startswith("entry"):
     release = _signals.release
     def release_and_signal():
         release()
@@ -262,3 +283,66 @@ def test_a_second_signal_after_the_interrupted_result_keeps_exit_3(name, tmp_pat
     doc = json.loads(proc.stdout)
     assert (doc["verdict"], doc["error"]["code"]) == ("ERROR", "INTERRUPTED")
     assert not target.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("name", SIGNALS)
+def test_a_signal_while_the_command_line_is_parsed_gives_one_result(name, fmt, tmp_path):
+    proc = _run(tmp_path, "entry_parse", name, "--format", fmt, *_VERIFY)
+    assert proc.returncode == 3, (proc.stdout, proc.stderr)
+    assert "Traceback" not in proc.stderr
+    if fmt == "json":
+        doc = json.loads(proc.stdout)
+        assert (doc["verdict"], doc["error"]["code"]) == ("ERROR", "INTERRUPTED")
+    else:
+        assert proc.stdout.strip().splitlines()[-1] == "Verdict: ERROR"
+
+
+@posix_only
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_run_whose_output_nobody_reads_still_ends_on_a_signal(name, tmp_path):
+    """stdout is a pipe nobody reads, the result is larger than the pipe holds."""
+    import time
+
+    script = tmp_path / "scripts" / "signal_run.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(_SCRIPT)
+    bundle = tmp_path / "bundle.zip"
+    bundle.write_bytes(build(honest_members()))
+    proc = subprocess.Popen(
+        [sys.executable, "-I", str(script), str(REPO), "entry_bigout", name,
+         "--format", "json", *_VERIFY[:2], str(bundle), _VERIFY[3]],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    try:
+        time.sleep(2.0)  # long enough to block writing the result
+        assert proc.poll() is None, "the run should be blocked on its output"
+        proc.send_signal(getattr(signal, name))
+        code = proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        assert proc.stdout is not None
+        proc.stdout.close()
+    assert code == -getattr(signal, name)
+
+
+@posix_only
+@pytest.mark.parametrize("name", SIGNALS)
+def test_a_signal_after_the_receipt_is_written_keeps_the_receipt_verdict(name, tmp_path):
+    fixtures = REPO / "tests" / "fixtures" / "mirror"
+    receipt = tmp_path / "r.json"
+    proc = _run(tmp_path, "entry_receipt", name, "--format", "json", "mirror", "verify-latest",
+                "--skip-signatures", "--offline",
+                "--local-github", str(fixtures / "valid-github.json"),
+                "--local-s3", str(fixtures / "valid-s3.json"), "--quorum", "2",
+                "--emit-receipt", str(receipt))  # fmt: skip
+    written = json.loads(receipt.read_text())
+    doc = json.loads(proc.stdout)
+    assert "INTERRUPTED" not in proc.stdout, proc.stdout
+    # The opt-in flag makes VERIFIED_LIMITED exit 0 (docs/api.md).
+    assert (doc["verdict"], doc["exit_code"], proc.returncode) == ("VERIFIED_LIMITED", 0, 0)
+    assert written["verdict"] == doc["verdict"]

@@ -40,9 +40,10 @@ created, newest first, checking each entry's identity, and the target with
 it. Each creation and the record of it, and the whole cleanup, run with
 those signals held, so a signal cannot leave an entry the cleanup does not
 know about, and a second signal cannot cut the cleanup short. In a
-command-line run, signals are held from step 4 on, so a run that finishes
-the extraction always reports it. Only regular files and folders are
-created, under the names the scan validated.
+command-line run, a signal after step 4 (every file checked) no longer
+stops the run, so a run that finishes the extraction always reports it.
+Only regular files and folders are created, under the names the scan
+validated.
 
 Threat model: another program running as the same user can change any file
 that user owns, including files this run is writing; extraction does not try
@@ -348,7 +349,10 @@ class _NewTree:
             if rel == "":
                 if self.root_fd is not None and os.fstat(self.root_fd).st_nlink == 0:
                     # The folder this run created is already gone; whatever has
-                    # the name now is not ours, even if it reuses the inode.
+                    # the name now is not ours, even if it reuses the inode. Not
+                    # every file system reports a removed folder this way (APFS
+                    # keeps st_nlink above 0); there the identity check below is
+                    # the only guard.
                     return True
                 info = os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)
                 if _identity(info) != identity:
@@ -456,8 +460,8 @@ def extract_scanned(raw: bytes, scan: ArchiveScan, target: Path | str) -> list[s
                     tree.write_file(entry, raw, scan)
                 written.append(entry)
             tree.recheck(scan)
-            # From here a command-line run holds signals until it has printed
-            # its result, so a finished extraction is always reported.
+            # From here a signal no longer stops a command-line run, so a
+            # finished extraction is always reported.
             _signals.hold()
             os.umask(mask)
             tree.set_final_modes(mask)

@@ -27,15 +27,13 @@ A CNCF Slack channel will be requested once the project is accepted into CNCF Sa
 
 ### Cadence
 
-Starting **2026-07** (one month after the 2026-06-14 public flip), `specora-verify` holds a **monthly community call** on the first Thursday of each month, 15:00 UTC, 60 minutes.
-
-The cadence starts post-K14 deliberately — there is no value in holding a community call while the repo is still private. Once the flip happens, the monthly rhythm begins immediately.
+`specora-verify` plans a **monthly community call** on the first Thursday of each month, 15:00 UTC, 60 minutes. The first call is not yet scheduled; it will be announced in GitHub Discussions.
 
 ### Format
 
 - **Agenda** published 24 hours in advance as a GitHub Discussion with the `community-call` label
 - **Open to anyone** — contributors, users, curious observers, downstream maintainers
-- **Recorded** and posted to the project's YouTube channel (to be created pre-K14)
+- **Recorded** and posted publicly (where is not yet decided)
 - **Notes** committed to `community/meeting-notes/YYYY-MM-DD.md` within 48 hours of the call
 - **Standing agenda items**:
   1. Release status and upcoming releases

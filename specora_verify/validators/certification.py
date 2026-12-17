@@ -672,7 +672,7 @@ def validate_attestation(
         errors.append(f"Invalid tier: {tier} (Wire Spec v1.0 defines only 'enterprise')")
 
     if "issued_at" in payload and not (
-        isinstance(payload["issued_at"], str) and timestamp.match(payload["issued_at"])
+        isinstance(payload["issued_at"], str) and timestamp.fullmatch(payload["issued_at"])
     ):
         errors.append("issued_at must be an RFC 3339 UTC timestamp ending in Z")
 
@@ -688,7 +688,7 @@ def validate_attestation(
             if not nonempty_str(integration.get("version")):
                 errors.append("integration.version must be a non-empty string")
             vendor = integration.get("vendor_id")
-            if not (isinstance(vendor, str) and uuid.match(vendor)):
+            if not (isinstance(vendor, str) and uuid.fullmatch(vendor)):
                 errors.append("integration.vendor_id must be a lowercase UUID")
 
     evidence = payload.get("evidence_hashes")
@@ -702,7 +702,7 @@ def validate_attestation(
                     + ", ".join(sorted(WIRE_SPEC_EVIDENCE_KEYS))
                 )
             for key, value in sorted(evidence.items()):
-                if not (isinstance(value, str) and hex64.match(value)):
+                if not (isinstance(value, str) and hex64.fullmatch(value)):
                     errors.append(f"evidence_hashes.{key} must be 64 lowercase hex characters")
 
     if "proof_surface_url" in payload and not nonempty_str(payload["proof_surface_url"]):

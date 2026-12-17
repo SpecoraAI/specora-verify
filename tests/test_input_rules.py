@@ -884,20 +884,50 @@ class TestPassElevenInputRules:
         assert "larger than" in doc["error"]["message"]
 
     @pytest.mark.parametrize(
-        ("text", "shown"),
-        [('{"a": 1e-999999}', "0.0"), ('{"c": 0.10000000000000000555}', "0.1")],
+        ("text", "why"),
+        [
+            ('{"a": 1e-999999}', "does not round-trip"),
+            ('{"a": 1.2345678901234567e-320}', "does not round-trip"),
+            ('{"c": 0.10000000000000000555}', "more significant digits"),
+        ],
     )
-    def test_a_number_a_double_cannot_hold_is_refused(self, text, shown):
+    def test_a_number_that_does_not_round_trip_is_refused(self, text, why):
         from specora_verify.jsonload import InputShapeError, loads_strict
 
-        with pytest.raises(InputShapeError, match=f"would be read as {shown}"):
+        with pytest.raises(InputShapeError, match=why):
             loads_strict(text)
 
     def test_exact_numbers_still_load(self):
         from specora_verify.jsonload import loads_strict
 
-        assert loads_strict('{"a": 0.1, "b": 1.50, "c": 2e3, "d": 1e-300}') == {
-            "a": 0.1, "b": 1.5, "c": 2000.0, "d": 1e-300}  # fmt: skip
+        assert loads_strict('{"a": 0.1, "b": 1.50, "c": 2e3, "d": 1e-300, "e": -0.0}') == {
+            "a": 0.1, "b": 1.5, "c": 2000.0, "d": 1e-300, "e": -0.0}  # fmt: skip
+
+    @pytest.mark.parametrize(
+        ("literal", "value"),
+        [("0.10000000000000001", 0.1), ("4.9E-324", 5e-324), ("1.5000000000000000000000", 1.5)],
+    )
+    def test_faithful_longer_spellings_are_accepted(self, literal, value):
+        """C's %.17g and Java's shortest subnormal, and padded zeros."""
+        from specora_verify.jsonload import loads_strict
+
+        assert loads_strict(f'{{"a": {literal}}}') == {"a": value}
+
+    def test_every_double_round_trips_in_its_usual_spellings(self):
+        import math
+        import struct
+
+        from specora_verify.jsonload import loads_strict
+
+        rnd = __import__("random").Random(1)
+        for _ in range(20_000):
+            value = struct.unpack("<d", rnd.getrandbits(64).to_bytes(8, "little"))[0]
+            if math.isnan(value) or math.isinf(value):
+                continue
+            for literal in (repr(value), f"{value:.17g}", repr(value).upper()):
+                if "e" not in literal.lower() and "." not in literal:
+                    literal += ".0"
+                assert loads_strict(f'{{"a": {literal}}}')["a"] == value, literal
 
     def test_a_revoked_key_without_a_reason_says_so(self, tmp_path):
         from specora_verify.fingerprint import derive_key_id
@@ -935,3 +965,26 @@ class TestCertifyAttestTiers:
 
         with pytest.raises(ValueError, match="enterprise"):
             generate_attestation(tmp_path, tier, "2026-01-01T00:00:00Z", "x", "1.0.0")
+
+
+def test_a_registry_over_4_mib_is_refused_before_it_is_parsed(tmp_path, capsys):
+    from specora_verify.cli import MAX_KEY_OR_REGISTRY_BYTES
+
+    assert MAX_KEY_OR_REGISTRY_BYTES == 4 << 20
+    statements = tmp_path / "st"
+    statements.mkdir()
+    registry = tmp_path / "reg.json"
+    registry.write_text("[" + ",".join(["{}"] * ((4 << 20) // 3 + 10)) + "]")
+    code, out = _run(["--format", "json", "witness", "verify-network", "--statements-dir",
+                      str(statements), "--registry", str(registry)], capsys)  # fmt: skip
+    doc = json.loads(out)
+    assert code == 3
+    assert "larger than 4 MiB" in json.dumps(doc)
+
+
+@pytest.mark.parametrize("field", ["id", "org_id", "root_hash", "created_at"])
+def test_a_trailing_newline_does_not_pass_a_pattern(field):
+    manifest = _vector("manifest/proof-manifest-1.0.0.json")
+    assert validate_manifest(manifest).valid
+    manifest[field] = manifest[field] + "\n"
+    assert not validate_manifest(manifest).valid

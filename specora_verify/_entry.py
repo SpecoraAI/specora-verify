@@ -3,14 +3,18 @@
 The ``specora-verify`` script and ``python -m specora_verify`` start here, so
 SIGTERM and SIGHUP are handled from the first moment Python runs this
 package's code instead of only once the command-line module has loaded. A
-signal that arrives while it loads still ends the run with one result:
-under ``--format json`` one document with verdict ERROR and code
-INTERRUPTED, in text ``Verdict: ERROR``, exit 3.
+signal that arrives while it loads, or while the command line is parsed,
+still ends the run with one result: under ``--format json`` one document
+with verdict ERROR and code INTERRUPTED, in text ``Verdict: ERROR``, exit 3.
+
+Before this module runs, the interpreter itself starts (a few to a few dozen
+milliseconds). No Python code runs then, so a signal in that window has its
+default effect: SIGTERM, SIGINT and SIGHUP end the process at once, with no
+output.
 """
 
 from __future__ import annotations
 
-import json
 import sys
 
 from specora_verify import _signals
@@ -40,6 +44,8 @@ def asks_for_json(words: list[str]) -> bool:
 def _interrupted_while_loading(words: list[str]) -> None:
     _signals.hold()
     if asks_for_json(words):
+        import json
+
         document = {
             "valid": False,
             "verdict": "ERROR",
@@ -63,4 +69,9 @@ def run() -> None:
         from specora_verify.cli import main
     except KeyboardInterrupt:
         _interrupted_while_loading(sys.argv[1:])
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        # Raised only before the command's own handling starts (while the
+        # command line is parsed); later interrupts are handled inside main.
+        _interrupted_while_loading(sys.argv[1:])

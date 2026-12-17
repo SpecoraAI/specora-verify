@@ -291,10 +291,22 @@ producer cannot change, such as your CI configuration.
   only white space is a usage error too. JSON inputs with `NaN` or
   `Infinity`, a number too large to hold, or nesting deeper than 100 are
   refused as not JSON (`PARSE_ERROR`, exit 3).
+- **JSON numbers must round-trip through a double.** A number with a
+  fraction or exponent is accepted when the double it is read as, written
+  with the literal's own number of significant digits (trailing zeros
+  aside), gives back the literal's digits. `0.1`, `1.50`, `2e3`,
+  `0.10000000000000001` (C `%.17g`) and `4.9E-324` (Java) are accepted.
+  `1e-999999` (1.x read it as 0.0), `0.10000000000000000555` (more than 17
+  significant digits) and a 17-digit subnormal are refused (`PARSE_ERROR`,
+  exit 3). Fix: write the number as your JSON library prints a double, or
+  with at most 17 significant digits.
 - **Key and registry files are read once.** The pin is checked on the same
   bytes that are used, so a pipe or process substitution such as
   `--registry <(cat reg.json)` works, and a file that changes during the run
-  cannot pass a pin with one content and be used with another.
+  cannot pass a pin with one content and be used with another. A key or
+  registry file larger than 4 MiB is refused as a usage error (exit 3)
+  without being read in full; real keys and registries are a few
+  kilobytes.
 - **`stp vectors verify`** needs `--vectors-dir`; this release ships no STP
   message vectors. Do not use it as an install check. The vector checks that
   ship are listed in the README.
@@ -387,8 +399,9 @@ signature check alone; read the receipt's `verdict` and `result`.
   `allow_unauthenticated=True`.
 - `loads_strict` raises `NonStandardNumberError` (a `json.JSONDecodeError`)
   for `NaN`, `Infinity` and `-Infinity`, and `InputShapeError` (also a
-  `json.JSONDecodeError`) for a number too large to hold, an over-long
-  integer, or nesting deeper than `MAX_NESTING` (100).
+  `json.JSONDecodeError`) for a number too large to hold, a number that
+  does not round-trip through a double, an over-long integer, or nesting
+  deeper than `MAX_NESTING` (100).
 - Functions that take a key or registry path also take its content, so a
   caller can read the file once: `load_witness_registry_data(content)`, and
   `public_key_data=` on `verify_chain_file`, `verify_external_anchor_file`,

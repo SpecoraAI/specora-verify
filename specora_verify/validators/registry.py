@@ -372,7 +372,7 @@ def parse_registry_snapshot(data: dict[str, Any]) -> RegistrySnapshot:
 
     # Validate generated_at
     generated_at = data["generated_at"]
-    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.match(generated_at):
+    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.fullmatch(generated_at):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"Invalid generated_at format: {generated_at}",
@@ -380,7 +380,7 @@ def parse_registry_snapshot(data: dict[str, Any]) -> RegistrySnapshot:
 
     # Validate previous_registry_hash
     prev_hash = data["previous_registry_hash"]
-    if not isinstance(prev_hash, str) or not HEX64_PATTERN.match(prev_hash):
+    if not isinstance(prev_hash, str) or not HEX64_PATTERN.fullmatch(prev_hash):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"Invalid previous_registry_hash format: {prev_hash}",
@@ -396,7 +396,7 @@ def parse_registry_snapshot(data: dict[str, Any]) -> RegistrySnapshot:
 
     # Validate registry_hash
     registry_hash = data["registry_hash"]
-    if not isinstance(registry_hash, str) or not HEX64_PATTERN.match(registry_hash):
+    if not isinstance(registry_hash, str) or not HEX64_PATTERN.fullmatch(registry_hash):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"Invalid registry_hash format: {registry_hash}",
@@ -404,7 +404,9 @@ def parse_registry_snapshot(data: dict[str, Any]) -> RegistrySnapshot:
 
     # Validate registry_key_id
     registry_key_id = data["registry_key_id"]
-    if not isinstance(registry_key_id, str) or not REGISTRY_KEY_ID_PATTERN.match(registry_key_id):
+    if not isinstance(registry_key_id, str) or not REGISTRY_KEY_ID_PATTERN.fullmatch(
+        registry_key_id
+    ):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"Invalid registry_key_id format: {registry_key_id}",
@@ -522,7 +524,7 @@ def _parse_registry_witness(data: dict[str, Any], index: int) -> RegistryWitness
 
     # Validate registered_at
     registered_at = data["registered_at"]
-    if not isinstance(registered_at, str) or not TIMESTAMP_PATTERN.match(registered_at):
+    if not isinstance(registered_at, str) or not TIMESTAMP_PATTERN.fullmatch(registered_at):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"witnesses[{index}].registered_at invalid format: {registered_at}",
@@ -576,7 +578,7 @@ def _parse_registry_key(data: dict[str, Any], witness_index: int, key_index: int
 
     # Validate public_key_id format
     public_key_id = data["public_key_id"]
-    if not isinstance(public_key_id, str) or not WITNESS_KEY_ID_PATTERN.match(public_key_id):
+    if not isinstance(public_key_id, str) or not WITNESS_KEY_ID_PATTERN.fullmatch(public_key_id):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"{prefix}.public_key_id invalid format: {public_key_id}",
@@ -621,7 +623,7 @@ def _parse_registry_key(data: dict[str, Any], witness_index: int, key_index: int
 
     # Validate created_at
     created_at = data["created_at"]
-    if not isinstance(created_at, str) or not TIMESTAMP_PATTERN.match(created_at):
+    if not isinstance(created_at, str) or not TIMESTAMP_PATTERN.fullmatch(created_at):
         raise VerificationError(
             ERR_SNAPSHOT_SCHEMA,
             f"{prefix}.created_at invalid format: {created_at}",
@@ -630,7 +632,7 @@ def _parse_registry_key(data: dict[str, Any], witness_index: int, key_index: int
     # Validate optional revoked_at
     revoked_at = data.get("revoked_at")
     if revoked_at is not None:
-        if not isinstance(revoked_at, str) or not TIMESTAMP_PATTERN.match(revoked_at):
+        if not isinstance(revoked_at, str) or not TIMESTAMP_PATTERN.fullmatch(revoked_at):
             raise VerificationError(
                 ERR_SNAPSHOT_SCHEMA,
                 f"{prefix}.revoked_at invalid format: {revoked_at}",

@@ -252,7 +252,7 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
 
     # Validate generated_at timestamp
     generated_at = data["generated_at"]
-    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.match(generated_at):
+    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.fullmatch(generated_at):
         raise VerificationError(
             ERR_REVOCATION_SCHEMA,
             f"Invalid generated_at timestamp: {generated_at} (expected ISO8601 UTC with Z suffix)",
@@ -294,7 +294,7 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
 
         # Validate derived_key_id format
         derived_key_id = key_data["derived_key_id"]
-        if not isinstance(derived_key_id, str) or not KEY_ID_PATTERN.match(derived_key_id):
+        if not isinstance(derived_key_id, str) or not KEY_ID_PATTERN.fullmatch(derived_key_id):
             raise VerificationError(
                 ERR_REVOCATION_SCHEMA,
                 f"keys[{i}].derived_key_id invalid format: {derived_key_id} "
@@ -303,7 +303,7 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
 
         # Validate fingerprint_sha256 format
         fingerprint = key_data["fingerprint_sha256"]
-        if not isinstance(fingerprint, str) or not HEX64_PATTERN.match(fingerprint):
+        if not isinstance(fingerprint, str) or not HEX64_PATTERN.fullmatch(fingerprint):
             raise VerificationError(
                 ERR_REVOCATION_SCHEMA,
                 f"keys[{i}].fingerprint_sha256 invalid format: must be 64 lowercase hex chars",
@@ -329,7 +329,7 @@ def parse_revocation_list(data: dict[str, Any]) -> RevocationList:
         # Validate optional effective_at
         effective_at = key_data.get("effective_at")
         if effective_at is not None:
-            if not isinstance(effective_at, str) or not TIMESTAMP_PATTERN.match(effective_at):
+            if not isinstance(effective_at, str) or not TIMESTAMP_PATTERN.fullmatch(effective_at):
                 raise VerificationError(
                     ERR_REVOCATION_SCHEMA,
                     f"keys[{i}].effective_at invalid format: {effective_at}",

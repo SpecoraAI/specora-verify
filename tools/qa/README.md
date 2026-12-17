@@ -23,8 +23,7 @@ python tools/qa/l4_schema_fuzz.py
 ( cd tools/qa/l2-go && go run main.go )
 
 # L1 — online distribution gate (see docs/release-checklist.md)
-python tools/qa/check_l1_distribution.py --expect-prelaunch   # before 2026-06-14
-python tools/qa/check_l1_distribution.py                      # on/after flip day
+python tools/qa/check_l1_distribution.py
 ```
 
 Install the verification extras into a venv first:

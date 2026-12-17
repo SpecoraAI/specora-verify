@@ -9,9 +9,12 @@ Consistency rules (from wire spec v1.0 section 2 and its schemas):
 - ``period_end`` is not before ``period_start``;
 - a proof or attestation manifest is not finalized (``created_at``) before
   its period starts;
-- an anchor payload's ``first_seq`` and ``last_seq`` are both set or both
-  null; when set, ``last_seq >= first_seq``, and ``leaf_count`` is at least 1
-  and at most the number of sequence positions in the range;
+- an anchor payload's ``first_seq`` and ``last_seq`` are both integers (the
+  published schema allows no null), ``last_seq >= first_seq``, and
+  ``leaf_count`` is at least 1 and at most the number of sequence positions
+  in the range;
+- identifiers, hashes and timestamps match their whole pattern (a trailing
+  newline is not accepted);
 - fields that name a format, contract or algorithm carry the value this
   verifier implements (for example ``hash_algorithm`` is ``sha256``).
 """
@@ -79,21 +82,21 @@ def _validate_field_type(
     if expected_type == "uuid":
         if not isinstance(value, str):
             return f"'{field_name}' must be a string (UUID), got {type(value).__name__}"
-        if not UUID_PATTERN.match(value):
+        if not UUID_PATTERN.fullmatch(value):
             return f"'{field_name}' must be lowercase hyphenated UUID, got '{value}'"
         return None
 
     if expected_type == "hex64":
         if not isinstance(value, str):
             return f"'{field_name}' must be a string (hex), got {type(value).__name__}"
-        if not HEX_HASH_PATTERN.match(value):
+        if not HEX_HASH_PATTERN.fullmatch(value):
             return f"'{field_name}' must be 64-char lowercase hex, got '{value}'"
         return None
 
     if expected_type == "iso8601_utc":
         if not isinstance(value, str):
             return f"'{field_name}' must be a string (timestamp), got {type(value).__name__}"
-        if not TIMESTAMP_PATTERN.match(value):
+        if not TIMESTAMP_PATTERN.fullmatch(value):
             return (
                 f"'{field_name}' must be ISO8601 UTC with Z suffix "
                 f"(YYYY-MM-DDTHH:MM:SSZ), got '{value}'"
@@ -137,7 +140,7 @@ _TIMESTAMP_FIELDS = ("period_start", "period_end", "created_at", "receipt_timest
 
 def _parse_timestamp(value: Any) -> datetime | None:
     """Parse a ``YYYY-MM-DDTHH:MM:SSZ`` string; None if it is not one."""
-    if not isinstance(value, str) or not TIMESTAMP_PATTERN.match(value):
+    if not isinstance(value, str) or not TIMESTAMP_PATTERN.fullmatch(value):
         return None
     try:
         return datetime.strptime(value, _TIMESTAMP_FORMAT)
@@ -156,7 +159,7 @@ def _check_consistency(spec_id: str, payload: dict[str, Any]) -> list[str]:
     parsed: dict[str, datetime] = {}
     for name in _TIMESTAMP_FIELDS:
         value = payload.get(name)
-        if isinstance(value, str) and TIMESTAMP_PATTERN.match(value):
+        if isinstance(value, str) and TIMESTAMP_PATTERN.fullmatch(value):
             ts = _parse_timestamp(value)
             if ts is None:
                 errors.append(f"'{name}' is not a real calendar date and time: '{value}'")

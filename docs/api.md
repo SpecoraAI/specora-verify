@@ -501,7 +501,11 @@ ends with `Verdict: ERROR`. When the verdict is not `VERIFIED`, a report's
 `Status:` line that says PASS also names the verdict. A run stopped by
 SIGINT, SIGTERM or SIGHUP prints, under `--format json`, one document with
 verdict `ERROR` and error code `INTERRUPTED`, and in text ends with
-`Verdict: ERROR`; it exits `3`.
+`Verdict: ERROR`; it exits `3`. A program that calls `cli.main` itself
+gets its own signal handlers back when `main` returns; a signal that
+arrived after the result was decided is dropped, so `main` returns that
+result, unless the result could not be written, in which case the signal
+is sent again to the program's own handler.
 
 | Verdict | Exit code | Meaning |
 |---|---|---|

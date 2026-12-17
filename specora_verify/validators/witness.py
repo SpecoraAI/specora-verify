@@ -402,7 +402,7 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
 
     # Validate generated_at timestamp
     generated_at = data["generated_at"]
-    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.match(generated_at):
+    if not isinstance(generated_at, str) or not TIMESTAMP_PATTERN.fullmatch(generated_at):
         raise VerificationError(
             ERR_REGISTRY_SCHEMA,
             f"Invalid generated_at timestamp: {generated_at} (expected ISO8601 UTC with Z suffix)",
@@ -492,7 +492,9 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
 
         # Validate public_key_id format
         public_key_id = witness_data["public_key_id"]
-        if not isinstance(public_key_id, str) or not WITNESS_KEY_ID_PATTERN.match(public_key_id):
+        if not isinstance(public_key_id, str) or not WITNESS_KEY_ID_PATTERN.fullmatch(
+            public_key_id
+        ):
             raise VerificationError(
                 ERR_REGISTRY_SCHEMA,
                 f"witnesses[{i}].public_key_id invalid format: {public_key_id} "
@@ -537,7 +539,7 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
 
         # Validate registered_at
         registered_at = witness_data["registered_at"]
-        if not isinstance(registered_at, str) or not TIMESTAMP_PATTERN.match(registered_at):
+        if not isinstance(registered_at, str) or not TIMESTAMP_PATTERN.fullmatch(registered_at):
             raise VerificationError(
                 ERR_REGISTRY_SCHEMA,
                 f"witnesses[{i}].registered_at invalid format: {registered_at}",
@@ -546,7 +548,7 @@ def parse_witness_registry(data: dict[str, Any]) -> WitnessRegistry:
         # Validate optional revoked_at
         revoked_at = witness_data.get("revoked_at")
         if revoked_at is not None:
-            if not isinstance(revoked_at, str) or not TIMESTAMP_PATTERN.match(revoked_at):
+            if not isinstance(revoked_at, str) or not TIMESTAMP_PATTERN.fullmatch(revoked_at):
                 raise VerificationError(
                     ERR_REGISTRY_SCHEMA,
                     f"witnesses[{i}].revoked_at invalid format: {revoked_at}",
@@ -653,17 +655,17 @@ def validate_witness_statement(
 
     # Validate witness_statement_id format
     statement_id = statement.get("witness_statement_id", "")
-    if not STATEMENT_ID_PATTERN.match(statement_id):
+    if not STATEMENT_ID_PATTERN.fullmatch(statement_id):
         errors.append(f"Invalid witness_statement_id format: {statement_id} (expected: ws-<uuid>)")
 
     # Validate timestamps
     for field_name in ["timestamp", "verification_timestamp"]:
         ts = statement.get(field_name, "")
-        if not TIMESTAMP_PATTERN.match(ts):
+        if not TIMESTAMP_PATTERN.fullmatch(ts):
             errors.append(f"Invalid {field_name} format: {ts} (expected ISO8601 UTC with Z)")
 
     # Validate anchor_hash
-    if not anchor_hash or not HEX64_PATTERN.match(anchor_hash):
+    if not anchor_hash or not HEX64_PATTERN.fullmatch(anchor_hash):
         errors.append(f"Invalid anchor_hash: must be 64 lowercase hex chars, got: {anchor_hash}")
 
     # Validate anchor_index
@@ -691,7 +693,7 @@ def validate_witness_statement(
 
     # Validate witness_public_key_id format
     public_key_id = statement.get("witness_public_key_id", "")
-    if not WITNESS_KEY_ID_PATTERN.match(public_key_id):
+    if not WITNESS_KEY_ID_PATTERN.fullmatch(public_key_id):
         errors.append(
             f"Invalid witness_public_key_id format: {public_key_id} (expected wpk-<16 hex chars>)"
         )

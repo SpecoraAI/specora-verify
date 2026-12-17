@@ -35,10 +35,11 @@ nothing is shared or carried between streams. A stream that needs more is
 refused. ``ENTRY_FLOOR`` is more than one dynamic block of any shape needs,
 so a short file in a single block of any kind passes. The test suite checks
 that zlib output at every level, strategy and memory level stays within the
-budget. So the time spent on block and table work is bounded by the
-stream's own length, never by its declared size or by how many blocks or
-code tables it declares; the slowest honest zlib output costs about as much
-per compressed byte as any shape the budget lets through.
+budget. So the time spent on block and table work is bounded by both the
+stream's own length and its declared size, never by how many blocks or
+code tables it declares. It is not bounded to what ordinary input costs:
+streams built to be slow can take about five times as long per compressed
+byte as ordinary text (the README gives measured figures).
 """
 
 from __future__ import annotations

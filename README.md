@@ -165,7 +165,20 @@ receipt states its `verdict` and the `limitations` that apply.
 with the listed hash and size, and that the archive holds no file the manifest
 does not list. It decompresses each entry itself and hashes those bytes. It
 also refuses archives over 1 GiB unless `--max-uncompressed-bytes` raises the
-limit. It verifies no signature, so its verdict is `VERIFIED_LIMITED`
+limit.
+
+Time to check an archive grows with its size. Ordinary bundles take about
+0.2 microseconds per byte of archive on our test machine. A bundle built to be
+slow to decompress can take about 4.6 times as long per byte (about 0.85
+microseconds), so the worst case at the default 1 GiB limit is about 6.5
+minutes of CPU time (we measured 6.1 minutes for a 432 MB archive of that
+kind). Lowering `--max-uncompressed-bytes` lowers the worst case in
+proportion. The verifier has no time limit of its own; to bound the time, run
+it under one, for example `timeout 120 specora-verify bundle verify ...`.
+SIGTERM, SIGINT or SIGHUP during the checks stops the run with `ERROR`, exit
+`3`, and nothing extracted.
+
+`bundle verify` verifies no signature, so its verdict is `VERIFIED_LIMITED`
 (not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept
 that explicitly. A manifest that lists zero artifacts is `NO_EVIDENCE` (exit
 `2`). Signature checks need the `crypto` extra; without it, a command asked to
@@ -192,7 +205,9 @@ find it, symbolic links included (`lnk/../out` is created where
 `mkdir lnk/../out` would create it).
 The new folder stays private (mode 0700) until every file is written and
 checked again, and only then gets its final modes. If the run fails or is
-stopped with Ctrl-C, SIGTERM or SIGHUP, it removes what it created.
+stopped with Ctrl-C, SIGTERM or SIGHUP, it removes what it created. Once
+every file is checked the files stay, even if the result then cannot be
+printed (for example because stdout is a closed pipe).
 Another program running as the same user and changing files in the target during the run is outside what this protects against. This is the extraction the verdict speaks for.
 
 Other unzip tools do not always read an archive the way the verifier does, so

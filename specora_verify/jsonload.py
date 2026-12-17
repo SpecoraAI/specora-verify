@@ -6,8 +6,9 @@ shows the first value, this tool hashes the last. Every JSON input this tool
 reads is loaded here instead, and a repeated key is an error. So are NaN,
 Infinity and -Infinity, which Python accepts but JSON does not, a number too
 large to hold (such as ``1e999999``, which Python would read as infinity),
-a number a double cannot hold as written (such as ``1e-999999``, which
-Python would read as 0.0, or ``0.10000000000000000555``, read as 0.1),
+a number that does not round-trip through a double (such as
+``1e-999999``, which Python would read as 0.0; the rule is in
+``_finite_float``),
 and nesting deeper than ``MAX_NESTING`` arrays and objects, which no input of
 this tool needs and which later processing could not handle.
 
@@ -19,14 +20,14 @@ from __future__ import annotations
 
 import json
 import math
-from decimal import Decimal
+import re
 from pathlib import Path
 from typing import Any
 
 MAX_NESTING = 100
-# A double needs at most 17 significant digits; a longer literal with a
-# fraction or exponent is not compared digit by digit, it is refused.
-_MAX_FLOAT_TOKEN = 64
+# A double needs at most 17 significant digits to be written exactly enough
+# to read back; a literal with more claims precision a double does not have.
+MAX_SIGNIFICANT_DIGITS = 17
 
 
 class DuplicateKeyError(json.JSONDecodeError):
@@ -91,21 +92,43 @@ def _reject_constant(token: str) -> Any:
     raise NonStandardNumberError(token)
 
 
-def _finite_float(token: str) -> float:
-    """A number with a fraction or exponent, refused unless a double holds it as written.
+def _digits(mantissa: str) -> str:
+    """The significant digits of a decimal mantissa, without leading or trailing zeros."""
+    return mantissa.replace("-", "").replace("+", "").replace(".", "").strip("0")
 
-    A literal that a double cannot hold would be hashed as a different number
-    than the one in the file: ``1e-999999`` reads as 0.0 and
-    ``0.10000000000000000555`` as 0.1. Such a number is refused, as one too
-    large to hold already is. A literal equals its double when the shortest
-    form of that double has the same decimal value (``0.1``, ``1.50``, ``2e3``).
+
+def _finite_float(token: str) -> float:
+    """A number with a fraction or exponent, refused unless it round-trips through a double.
+
+    The rule: write the double the literal is read as with as many
+    significant digits as the literal has (trailing zeros aside, at most
+    ``MAX_SIGNIFICANT_DIGITS``); the literal is accepted when that gives back
+    its own digits. So every literal a correct printer writes for a double is
+    accepted: the shortest form (``0.1``), padded forms (``1.50``, ``2e3``)
+    and 17-digit forms such as C's ``%.17g`` (``0.10000000000000001``) or
+    Java's ``4.9E-324``. Refused are literals the double does not give back:
+    one that underflows to zero (``1e-999999`` would be read as 0.0), one with
+    more significant digits than a double holds
+    (``0.10000000000000000555``), and one whose last digits a double cannot
+    carry (a 17-digit subnormal, for example). One too large to hold is
+    refused as before.
     """
     value = float(token)
     if math.isinf(value):
         raise InputShapeError(f"the number {token[:40]} is too large to hold")
-    if len(token) > _MAX_FLOAT_TOKEN or Decimal(token) != Decimal(repr(value)):
+    digits = _digits(re.split("[eE]", token, maxsplit=1)[0])
+    if not digits:  # the literal is a zero
+        return value
+    if len(digits) > MAX_SIGNIFICANT_DIGITS:
         raise InputShapeError(
-            f"the number {token[:40]} cannot be held exactly (it would be read as {value!r})"
+            f"the number {token[:40]} has more significant digits than a double holds "
+            f"(it would be read as {value!r})"
+        )
+    written = _digits(f"{value:.{len(digits) - 1}e}".partition("e")[0])
+    if written != digits:
+        raise InputShapeError(
+            f"the number {token[:40]} does not round-trip through a double "
+            f"(it would be read as {value!r})"
         )
     return value
 

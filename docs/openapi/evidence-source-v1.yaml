@@ -27,8 +27,6 @@ info:
 servers:
   - url: https://api.specora.ai/v1/evidence
     description: Production
-  - url: https://api.staging.specora.ai/v1/evidence
-    description: Staging (test keys only)
 
 security:
   - BearerAuth: []

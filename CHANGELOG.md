@@ -129,11 +129,27 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
 
 - Every JSON input is parsed strictly: a repeated object key
   (`DUPLICATE_KEY`) and `NaN`, `Infinity` or `-Infinity` are refused, and
-  so are a number too large to hold (such as `1e999999`), an integer longer
-  than Python converts, and arrays and objects nested more than 100 deep
-  (`PARSE_ERROR`, exit 3). A JSON
+  so are a number too large to hold (such as `1e999999`), a number with a
+  fraction or exponent that does not round-trip through a double, an
+  integer longer than Python converts, and arrays and objects nested more
+  than 100 deep (`PARSE_ERROR`, exit 3). A JSON
   value that is not an object where one is required is `FAILED`,
   `NOT_AN_OBJECT`, exit 2.
+- Key and registry files (`--public-key`, `--issuer-key-file`,
+  `--registry`) larger than 4 MiB are refused as a usage error (exit 3)
+  without being read in full, so an unpinned registry cannot use much
+  memory.
+- The number rule: write the double a literal is read as with as many
+  significant digits as the literal has (trailing zeros aside); the literal
+  is accepted when that gives back its own digits. Every spelling a correct
+  printer writes is accepted, including padded ones (`1.50`, `2e3`) and
+  17-digit ones such as C's `%.17g` (`0.10000000000000001`) or Java's
+  `4.9E-324`. Refused: a literal that underflows to zero (`1e-999999`,
+  which would be read as 0.0), one with more than 17 significant digits
+  (`0.10000000000000000555`, which a double cannot carry), and one whose
+  last digits a double cannot carry (a 17-digit subnormal). 1.x read these
+  silently as a different number, so two readers of the same file could
+  hash different values. Integers are not affected.
 - `--expected`, `--expected-hash` and `--expected-seal` take 64 lowercase hex
   characters; an empty or malformed value is a usage error, exit 3.
 - Two options that cannot be combined are refused (`CONFLICTING_OPTIONS`,
@@ -193,7 +209,9 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   umask that removes the owner's own access does not stop extraction.
   Success is reported only if `DIR`, as given, still leads to the folder
   created. On any failure, or on SIGINT, SIGTERM or SIGHUP, the run removes
-  what it created; a second signal does not cut that short. Decoding holds
+  what it created; a second signal does not cut that short. Once every file
+  is checked the files stay, even if the result then cannot be printed
+  (for example because stdout is a closed pipe). Decoding holds
   at most 1 MiB of output in memory at a time. A target that exists or
   cannot be created is a usage error found before verification, exit 3.
   Another program running as the same user and changing files in the
@@ -201,12 +219,18 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   way to unpack a verified bundle.
 - A run stopped by SIGINT (Ctrl-C), SIGTERM or SIGHUP prints one JSON
   document under `--format json`, verdict `ERROR`, code `INTERRUPTED`, exit
-  3, and in text ends with `Verdict: ERROR`; this holds from the moment the
-  command starts, before its modules are loaded. Once an extraction has
-  finished, these signals are held until the result is printed, so a run
-  that wrote the files always reports them, and once a result is printed a
-  later signal no longer changes the exit status. A signal the caller set to be
-  ignored (as `nohup` does for SIGHUP) stays ignored.
+  3, and in text ends with `Verdict: ERROR`. This holds from the moment the
+  package's own code starts, while the command line loads and is parsed
+  included. Before that, while the Python interpreter itself starts (a few
+  to a few dozen milliseconds), no code of this package runs, and such a
+  signal ends the process at once with no output. Once the result is
+  decided (an extraction finished, or the checks are done), a later signal
+  no longer changes it: the run prints its result and exits with it, so a
+  run that wrote the files always reports them. If that output cannot be
+  written because stdout or stderr is a pipe or socket nobody reads, the
+  run does not wait: the signal ends the process (status killed by that
+  signal). A signal the caller set to be ignored (as `nohup` does for
+  SIGHUP) stays ignored.
 - The text report of every verification command ends with a `Verdict:`
   line stating the run's final verdict, with its limitations when it is
   `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON
@@ -249,6 +273,12 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   Unicode normalization is ignored, and a file used as a directory.
 - `bundle verify --max-uncompressed-bytes N` limits the archive size and its
   declared uncompressed size; the default is 1073741824 (1 GiB).
+- Known cost: a bundle built to be slow to decompress can take about 4.6
+  times as long per byte as an ordinary one (about 0.85 against 0.19
+  microseconds per archive byte in our measurements); the worst case at the
+  default limit is about 6.5 minutes of CPU time. It scales with
+  `--max-uncompressed-bytes`. There is no built-in time limit; run the
+  verifier under one (for example `timeout`) to bound it.
 - `validate_bundle_v1_1` reports `valid` only for a bundle with at least one
   record whose outer signature (wire spec section 2.8) verifies with a
   producer key the caller supplies. `identities_valid` gives the certificate

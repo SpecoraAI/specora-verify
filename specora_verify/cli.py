@@ -466,8 +466,10 @@ def build_parser() -> argparse.ArgumentParser:
             "When the run passes in full (exit 0; for a bundle, which carries no "
             "signature, that needs --allow-unauthenticated), create DIR and write into it "
             "exactly the file bytes that were checked (regular files and folders only, "
-            "modes 0644 and 0755 less the umask). DIR must not exist, and the folder that "
-            "holds it must not be a symbolic link. Nothing is written on any other exit code."
+            "modes 0644 and 0755 less the umask). DIR must not exist; the folder that "
+            "holds it is found as mkdir would find it, symbolic links included. On any "
+            "other result nothing is left behind. Once every file is checked the files "
+            "stay, even if the result then cannot be printed (for example a closed pipe)."
         ),
     )
 
@@ -1978,7 +1980,7 @@ def _input_path(value: str) -> Path:
 
 # The most _read_input_once reads from one key or registry file; a larger
 # file (or an endless pipe) is refused rather than read into memory.
-MAX_KEY_OR_REGISTRY_BYTES = 64 << 20
+MAX_KEY_OR_REGISTRY_BYTES = 4 << 20
 
 
 def _read_input_once(
@@ -2351,6 +2353,9 @@ def _write_pending_receipt(args: argparse.Namespace, exit_code: int) -> int:
     if isinstance(nested, dict) and "verdict" in nested:
         nested["verdict"] = verdict
         nested["limitations"] = limitations
+    # The verdict is final from here: a signal no longer stops the run, so a
+    # written receipt is always reported.
+    _signals.hold()
     try:
         args.emit_receipt.write_text(
             json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8"
@@ -5887,7 +5892,7 @@ def _expected_value_usage_error(args: argparse.Namespace) -> int | None:
     """
     for attr, flag in _EXPECTED_VALUE_OPTIONS.items():
         value = getattr(args, attr, None)
-        if value is None or _HEX64_LOWER.match(value):
+        if value is None or _HEX64_LOWER.fullmatch(value):
             continue
         shown = "an empty value" if not value.strip() else f"'{value}'"
         message = (

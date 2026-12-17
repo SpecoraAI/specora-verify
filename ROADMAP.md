@@ -4,13 +4,13 @@ This is the public roadmap for `specora-verify`. It is 6-month granularity and c
 
 **This roadmap is intentionally scoped to the OSS verifier.** Commercial product plans, revenue targets, customer pipelines, and internal business strategy are not part of this document. If you are looking for those, they belong in a different repository and are not public.
 
-Last updated: 2026-04-16.
+Last updated: 2026-12-17.
 
-## Horizon 1 — 2026-H1 (current, through 2026-06-14)
+## Horizon 1: 2026-H1 (past)
 
 ### Shipped
 
-- **v1.0.0 release** — initial Apache 2.0 public release (planned flip 2026-06-14). Private working history since 2026-04-14.
+- **v1.0.0 release**: initial Apache 2.0 release (tagged 2026-06-05), followed by v1.1.0 (tagged 2026-06-12). The repository is public.
 - **Wire spec v1.0** — `docs/wire-spec-v1.0.md` with 8 JSON Schemas in `docs/schemas/`.
 - **Schema conformance tests** — `tests/test_wire_spec_schemas.py` executes every golden vector against every schema.
 - **Versioning policy** — `docs/versioning-policy.md` describing the SemVer contract and Frozen Canonicalizer lock-step rule.
@@ -20,12 +20,18 @@ Last updated: 2026-04-16.
 - **Reader #2: Anthropic Compliance API** — `specora_verify/readers/anthropic.py`, `docs/readers/anthropic.md`, end-to-end CLI subcommand, integration tests.
 - **Governance v2** — expanded [GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md) for CNCF Sandbox application readiness.
 
-### In progress
+### Carried into Horizon 2
 
 - **Installation docs**: package install, `pipx` install, Homebrew install, standalone binary install (depends on the public signing ceremony).
-- **API reference** — full library reference for programmatic use.
+- **API reference**: full library reference for programmatic use.
 
-## Horizon 2 — 2026-H2 (2026-06-14 → 2026-12-31)
+## Horizon 2: 2026-H2 (current, through 2026-12-31)
+
+### Release 2.0.0 (in preparation)
+
+`specora-verify` 2.0.0 changes exit codes and output across many commands and
+tightens what it accepts; see [CHANGELOG.md](CHANGELOG.md) and
+[docs/migration-2.0.md](docs/migration-2.0.md). No release date is set.
 
 ### Reader suite completion (DONE)
 
@@ -44,13 +50,13 @@ All five readers are shipped as of 2026-04-18. Each reader includes a library mo
 ### Wire spec maintenance
 
 - **v1.0 → v1.0.x** — bug-fix amendments that preserve bundle compatibility. Expected: clarifications to reserved fields, test-vector corrections, schema comments.
-- **v1.1 planning** — begins 2026-Q4 once the first external contributions have surfaced the real-world gaps. Candidate scope: multi-signature attestations, longer-lived anchor witness lists, additional reader normalization rules. No breaking changes in v1.x.
+- **Wire spec v1.1**: [docs/wire-spec-v1.1.md](docs/wire-spec-v1.1.md) adds the optional agent identity claim; v1.0 remains the only spec ratified for production. Further v1.x scope (candidates: multi-signature attestations, longer-lived anchor witness lists, additional reader normalization rules) is not yet scheduled. No breaking changes in v1.x.
 - **RFC process** — RFCs that affect v1.1 land under `docs/rfcs/` per [GOVERNANCE.md §5](GOVERNANCE.md).
 
 ### Trust bootstrap (§8 of GOVERNANCE.md)
 
 - **CNCF Sandbox application submission**: not yet submitted, and no new date is set. Pre-submission review by an external OSS advisor.
-- **External security audit engagement** — target engagement signed 2026-Q3; scoping complete 2026-Q4; first report 2027-Q1. Firm candidates: Trail of Bits, NCC Group, Cure53, Include Security. The audit covers the verifier CLI, wire spec, canonicalization, and release pipeline.
+- **External security audit**: no engagement has been announced, and no dates are set. The earlier targets (engagement signed 2026-Q3, first report 2027-Q1) have passed. When it happens, the audit is to cover the verifier CLI, wire spec, canonicalization, and release pipeline.
 
 ## Horizon 3 — 2027-H1 (2027-01-01 → 2027-06-30)
 
@@ -68,7 +74,7 @@ Earlier versions of this roadmap said that Lean and TLA+ proofs covered the cano
 
 ### CNCF Sandbox acceptance (target)
 
-Target CNCF TOC review and Sandbox acceptance: 2027-Q1.
+Not yet scheduled: the application has not been submitted (see Horizon 2), so no review or acceptance date is set.
 
 ## Beyond 2027-H1
 
