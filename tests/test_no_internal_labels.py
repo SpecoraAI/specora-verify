@@ -1,18 +1,24 @@
 """CI guard: no internal planning or ticket labels in the public repo.
 
 `specora-verify` is public. Labels from internal planning (ticket ids, epic
-ids, phase names, milestone codes, private design-note names) mean nothing to
-a reader, and searching for them one prefix at a time has missed some before.
-This guard scans every git-tracked text file, case-insensitively, for:
+ids, phase names, milestone codes, names of internal planning documents) mean
+nothing to a reader, and searching for them one prefix at a time has missed
+some before. This guard matches them by shape, never by a list of real names,
+in every git-tracked text file, case-insensitively:
 
-  * ticket ids: ``PLATFORM-nnn``, ``CTRL-nnn``, ``GAP-nn``, ``AID-n``, with
-    ``-``, ``_``, a space or nothing between prefix and number
-  * epic ids: ``EPIC-...``, ``Epic B04``, ``EPIC_B04``, and the bare epic shape
-    ``A01`` to ``E09`` as a word of its own (not inside a hash)
-  * milestone and phase labels: ``K14`` (also ``pre-K14``, ``_K14``),
-    ``Horizon A`` / ``Horizon-B`` / ``Horizon_C``
-  * ``demo lane`` and private design-note names (``design notes``,
-    ``market-pressure``, ``-notes-2026``)
+  * ticket ids: a tracker prefix (``PLATFORM``, ``CTRL``, ``GAP``, ``AID``)
+    and a number, with ``-``, ``_``, a space or nothing between them
+  * epic ids: ``EPIC`` followed by ``-`` or by a letter and two digits, and a
+    bare letter A to E plus ``0`` plus a digit as a word of its own (not
+    inside a hash)
+  * milestone codes ``K10`` to ``K19``, and phase labels ``Horizon A`` to
+    ``Horizon C`` with any separator
+  * ``demo lane``
+  * planning-document names: ``design notes``, a letter and two digits
+    followed by ``-reader-design``, and file names with ``-notes-`` or
+    ``-test-`` followed by a year (``name-notes-2099.md``)
+
+The samples below are made up; they only have the shape of a label.
 
 A prefix such as ``id=``, ``docs/``, ``pre-`` or ``_`` does not hide a label:
 only a letter or digit right before it does (so ``SPECIFIC`` is not ``EPIC``).
@@ -43,11 +49,12 @@ _PATTERNS = {
     "case id": re.compile(_EDGE + r"AID" + _SEP + r"[0-9]", re.IGNORECASE),
     "epic id": re.compile(_EDGE + r"EPIC(?:-|[ _]?[A-Z][0-9]{2}" + _END + r")", re.IGNORECASE),
     "epic shape": re.compile(_EDGE + r"[A-E]0[0-9]" + _END, re.IGNORECASE),
-    "milestone": re.compile(_EDGE + r"K14" + _END, re.IGNORECASE),
+    "milestone": re.compile(_EDGE + r"K1[0-9]" + _END, re.IGNORECASE),
     "phase": re.compile(_EDGE + r"Horizon" + _SEP + r"[A-C]" + _END, re.IGNORECASE),
     "demo lane": re.compile(r"demo" + _SEP + r"lane", re.IGNORECASE),
-    "design note": re.compile(
-        r"design" + _SEP + r"notes|market" + _SEP + r"pressure|-notes-[0-9]{4}", re.IGNORECASE
+    "planning document": re.compile(
+        r"design" + _SEP + r"notes|[a-z][0-9]{2}-reader-design|-(?:notes|test)-20[0-9]{2}",
+        re.IGNORECASE,
     ),
 }
 
@@ -55,7 +62,7 @@ _PATTERNS = {
 _ALLOWED: dict[str, frozenset[str]] = {
     # Published golden vector; vector files are never edited in place.
     "specora_verify/vectors/agent-identity/revoked.json": frozenset({"demo lane"}),
-    # The adversarial QA harness numbers its own test cases AID-00 to AID-14.
+    # The adversarial QA harness numbers its own test cases (AID and two digits).
     "tools/qa/l3_adversarial.py": frozenset({"case id"}),
 }
 
@@ -108,53 +115,59 @@ def test_no_internal_labels():
 
 
 _CAUGHT = [
-    "see PLATFORM-470",
-    "platform-460",
-    "(GAP-15)",
-    "gap-02",
-    "CTRL-640",
-    "AID-3",
-    "aid-12",
-    "EPIC-B04",
-    "(epic-a03)",
-    "the K14 date",
-    "k14",
+    "see PLATFORM-999",
+    "platform-998",
+    "(GAP-99)",
+    "gap-98",
+    "CTRL-999",
+    "AID-9",
+    "aid-99",
+    "EPIC-Z99",
+    "(epic-z98)",
+    "the K19 date",
+    "k19",
     "Horizon A",
     "horizon c",
     "Demo lane",
     "demo_lane",
     "demo-lane",
     "DEMO LANE",
-    # forms an earlier version of this guard missed
-    "pre-K14 launch",
-    "post-K14",
-    "_K14",
-    "id=GAP-02",
-    "docs/GAP-15.md",
-    "GAP_15",
-    "PLATFORM 470",
-    "Epic B04",
-    "EPIC_B04",
+    # prefixed and separated forms
+    "pre-K19 launch",
+    "post-K19",
+    "_K19",
+    "id=GAP-99",
+    "docs/GAP-99.md",
+    "GAP_99",
+    "PLATFORM 999",
+    "Epic Z99",
+    "EPIC_Z99",
     "Horizon-A",
-    "production C01 ceremony root",
-    "see b01-reader-design-notes-2026-Q2.md",
+    "production E09 ceremony root",
+    "see x99-reader-design-notes-2099-Q9.md",
+    "x99-reader-design",
     "the design-notes log",
-    "market-pressure-test",
+    "per example-test-2099.md",
+    "see example-notes-2099.md",
 ]
 _NOT_CAUGHT = [
     "SPECIFIC",
-    "abcK14xyz",
+    "abcK19xyz",
+    "K20",
     "map-1",
     "sha256:c003f1c1e6b7",
-    "key-a03b",
-    "A010",
-    "0b01",
+    "key-e09b",
+    "E010",
+    "0e09",
+    "F09",
     "anthropic-compliance-test-key-a03",
     "Horizon 3",
     "needs a design note reviewed",
     "Horizon D",
     "gapless",
     "aid the reader",
+    "a reader design choice",
+    "test-1999",
 ]
 
 
@@ -167,7 +180,7 @@ def test_the_patterns_catch_each_label():
 
 def test_a_file_that_is_not_utf8_fails_the_guard(tmp_path, monkeypatch):
     bad = tmp_path / "notes.md"
-    bad.write_bytes(b"PLATFORM-470 \xff")
+    bad.write_bytes(b"PLATFORM-999 \xff")
     monkeypatch.setattr(sys.modules[__name__], "_REPO_ROOT", tmp_path)
     monkeypatch.setattr(sys.modules[__name__], "_tracked_files", lambda: ["notes.md"])
     assert _hits() == ["notes.md: not valid UTF-8, so it cannot be checked"]
