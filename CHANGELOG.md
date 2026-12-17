@@ -79,6 +79,11 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   the file has that SHA-256, and `REGISTRY_SHA256_MISMATCH`, exit 2, when it
   does not. Without it, a passing result is `VERIFIED_LIMITED` with
   `key_not_pinned`, exit 1 (2 under `--ci`).
+- Every key and registry file (`--public-key`, `--registry`,
+  `--issuer-key-file`) is read exactly once: the bytes checked against a pin
+  are the bytes used, also when the file is a pipe or changes during the
+  run, so `--registry <(cat reg.json)` works with a pin. A key or registry
+  file that is empty or holds only white space is a usage error, exit 3.
 - `verify` JSON gains `signature_valid`, the signature check alone; `valid`
   is false when the revocation list rejects the key, so a revoked key never
   shows `valid: true` next to `FAILED`.
@@ -86,6 +91,12 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   `verify-external-anchor-chain`, the `mirror` commands) with a field
   outside the set its hash covers fails, exit 2, since its signature does
   not cover that field. A log entry's optional `schema_version` must be 1.
+  An external anchor's required `anchor_key_id` is the one exception: it is
+  a label that neither the hash nor the signature covers. Every anchor
+  command (the two above and both `mirror` commands) says in its text and
+  JSON output (`anchor_key_id_check`) that it is not authenticated, and
+  compares it only with `--expect-anchor-key-id KEY_ID`, under which any
+  other value fails, exit 2. The anchor hash is unchanged.
 - `verify` and `emit-receipt` decide key trust with `--revocation-list`: a key
   the list names as active gives `VERIFIED`; no list, or a list that does not
   name the key, gives `VERIFIED_LIMITED` with `key_trust_unknown`; a retired
@@ -117,7 +128,10 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
 ### Input parsing and options
 
 - Every JSON input is parsed strictly: a repeated object key
-  (`DUPLICATE_KEY`) and `NaN`, `Infinity` or `-Infinity` are refused. A JSON
+  (`DUPLICATE_KEY`) and `NaN`, `Infinity` or `-Infinity` are refused, and
+  so are a number too large to hold (such as `1e999999`), an integer longer
+  than Python converts, and arrays and objects nested more than 100 deep
+  (`PARSE_ERROR`, exit 3). A JSON
   value that is not an object where one is required is `FAILED`,
   `NOT_AN_OBJECT`, exit 2.
 - `--expected`, `--expected-hash` and `--expected-seal` take 64 lowercase hex
@@ -161,7 +175,8 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   unless given the value to compare (`--expected-hash`, `--expected`,
   `--expected-seal`). Without it, a passing input is `VERIFIED_LIMITED` with
   `not_authenticated`, exit 1, as for `bundle verify`;
-  `--allow-unauthenticated` gives exit 0.
+  `--allow-unauthenticated` gives exit 0. The text report ends with that
+  verdict line on stdout.
 - `bundle verify` requires a supported `schema_version` (`1.1.0`), every
   listed artifact with its hash and size, no unlisted file, no duplicate
   entry or listing.
@@ -169,10 +184,17 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   a new folder when the run passes in full (exit 0, which for a bundle needs
   `--allow-unauthenticated`), and nothing on any other exit code: regular
   files and folders only, under the checked names, modes 0644 and 0755 less
-  the umask, through a temporary folder renamed into place.
-  `--extract-into-empty-dir` fills an existing empty folder and keeps it,
-  with its own mode and owner. This is the supported way to unpack a
-  verified bundle.
+  the umask. `--extract-into-empty-dir` fills an existing empty folder and
+  keeps it, with its own mode and owner. The target folder is opened once,
+  never through a symbolic link, and every entry is created inside it with
+  exclusive creation; each file gets its name only once its bytes are
+  checked. An entry that appears in the folder from elsewhere during the run
+  stops the extraction, and on any failure only what the run created is
+  removed. A target that cannot be read or written, or that is not
+  usable, is a usage error found before verification, exit 3. This is the
+  supported way to unpack a verified bundle.
+- With `--format json`, an interrupted run (Ctrl-C) prints one JSON
+  document, verdict `ERROR`, code `INTERRUPTED`, exit 3.
 - `bundle verify` accepts only a canonical subset of the ZIP format and
   refuses any other archive with a reason (exit 2): one end record at the
   very end and no comment; a ZIP64 end record only when a field needs it,
@@ -185,7 +207,10 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   refused); only extra fields that carry times, owner ids, the Java marker
   or ZIP64 sizes; regular files and empty directories only; between 1 and
   100,000 entries; a deflated entry at most twice its size plus 1024 bytes
-  long. It parses the
+  long; and deflate streams that need no more decoding work for their
+  blocks and code tables than their declared size allows, a budget no
+  common compressor comes near, so checking any accepted archive stays
+  within a few times the cost of ordinary compressed text. It parses the
   archive itself, decompresses each entry and hashes those bytes. As a
   second line of defence, the test suite checks that the archives it
   accepts in its corpus unpack to those bytes with Python `zipfile`,

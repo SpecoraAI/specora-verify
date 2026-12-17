@@ -274,14 +274,38 @@ def _verify_log(world: World) -> list[Expect]:
     ]
 
 
+# anchor_key_id is a label outside anchor_hash and the signature: a changed
+# label passes unless --expect-anchor-key-id names the value, and then fails.
+KEY_ID = ["--expect-anchor-key-id", "test-key"]
+OTHER_KEY_ID = ["--expect-anchor-key-id", "another-key"]
+
+
+def _key_id_cases(base: list[str], relabelled: list[str], world: World) -> list[Expect]:
+    """Match, mismatch and absent --expect-anchor-key-id, with the key pinned."""
+    pinned = _pinned(world)
+    return [
+        ([*base, *pinned, *KEY_ID], V),
+        ([*base, *pinned, *OTHER_KEY_ID], F),
+        ([*relabelled, *pinned], V),
+        ([*relabelled, *pinned, *KEY_ID], F),
+        ([*base, "--expect-anchor-key-id", ""], E),
+    ]
+
+
 def _external_anchor(world: World) -> list[Expect]:
     d = world.dir("ext")
     anchor = _anchor(1, GENESIS, world.key)
     path = _write(d / "a.json", anchor)
     added = _write(d / "a-added-field.json", {**anchor, "anchor_index": 5})
     changed = _write(d / "a-changed.json", {**anchor, "chain_head_index": 5})
+    relabelled = _write(d / "a-keyid.json", {**anchor, "anchor_key_id": "attacker-key-0001"})
     return [
         *_keyed_cases(["verify-external-anchor", str(path)], world, "--skip-signature", no_key=L),
+        *_key_id_cases(
+            ["verify-external-anchor", str(path)],
+            ["verify-external-anchor", str(relabelled)],
+            world,
+        ),  # fmt: skip
         (["verify-external-anchor", str(added), *_pinned(world)], F),
         (["verify-external-anchor", str(changed), *_pinned(world)], F),
     ]
@@ -296,12 +320,17 @@ def _external_anchor_chain(world: World) -> list[Expect]:
     added = world.dir("extchain-added-field")
     _write(added / "anchor-0001.json", first)
     _write(added / "anchor-0002.json", {**second, "prev_anchor_hash": "0" * 64})
+    relabelled = world.dir("extchain-keyid")
+    _write(relabelled / "anchor-0001.json", first)
+    _write(relabelled / "anchor-0002.json", {**second, "anchor_key_id": "attacker-key-0001"})
     broken = world.dir("extchain-broken")
     _write(broken / "anchor-0001.json", first)
     _write(broken / "anchor-0002.json", _anchor(2, "0" * 64, world.key))
     return [
         *_keyed_cases(["verify-external-anchor-chain", str(d)], world, "--skip-signatures",
                       no_key=L),
+        *_key_id_cases(["verify-external-anchor-chain", str(d)],
+                       ["verify-external-anchor-chain", str(relabelled)], world),
         (["verify-external-anchor-chain", str(added), *_pinned(world)], F),
         (["verify-external-anchor-chain", str(broken), *_pinned(world)], F),
         (["verify-external-anchor-chain", str(world.dir("empty-anchors"))], F),
@@ -313,8 +342,12 @@ def _mirror_latest(world: World) -> list[Expect]:
     base = _latest(world.dir("latest"), anchor)
     other = _latest(world.dir("latest-other"), _anchor(1, GENESIS, world.other))
     added = _latest(world.dir("latest-added-field"), {**anchor, "note": "added"})
+    relabelled = _latest(
+        world.dir("latest-keyid"), {**anchor, "anchor_key_id": "attacker-key-0001"}
+    )
     return [
         *_keyed_cases(base, world, "--skip-signatures", no_key=L),
+        *_key_id_cases(base, relabelled, world),
         ([*other, "--public-key", str(world.pem)], F),
         ([*added, *_pinned(world)], F),
     ]
@@ -322,8 +355,15 @@ def _mirror_latest(world: World) -> list[Expect]:
 
 def _mirror_anchors(world: World) -> list[Expect]:
     first = _anchor(1, GENESIS, world.key)
-    base = _anchor_dirs(world.dir("anchors"), [first, _anchor(2, first["anchor_hash"], world.key)])
-    return _keyed_cases(base, world, "--skip-signatures", no_key=L)
+    second = _anchor(2, first["anchor_hash"], world.key)
+    base = _anchor_dirs(world.dir("anchors"), [first, second])
+    relabelled = _anchor_dirs(
+        world.dir("anchors-keyid"), [first, {**second, "anchor_key_id": "attacker-key-0001"}]
+    )
+    return [
+        *_keyed_cases(base, world, "--skip-signatures", no_key=L),
+        *_key_id_cases(base, relabelled, world),
+    ]
 
 
 def _registry(world: World) -> tuple[list[Expect], list[Expect]]:

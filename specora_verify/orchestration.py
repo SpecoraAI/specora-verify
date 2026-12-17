@@ -161,6 +161,7 @@ def _read_provider(
     input_path: Path,
     key_id: str,
     public_key_path: Path | None,
+    public_key_data: bytes | None = None,
     schema_version: str | None,
     strict: bool,
 ) -> ReadResult:
@@ -172,6 +173,7 @@ def _read_provider(
             input_path=input_path,
             key_id=key_id,
             public_key_path=public_key_path,
+            public_key_data=public_key_data,
             schema_version=schema_version,
             strict=strict,
         )
@@ -217,6 +219,7 @@ def run_pipeline(
     schema_version: str | None = None,
     strict: bool = True,
     allow_empty: bool = False,
+    public_key_data: bytes | None = None,
 ) -> RunResult:
     """Run the full out-of-band verification pipeline.
 
@@ -236,6 +239,10 @@ def run_pipeline(
     ``allow_empty`` is true, so the pipeline never signs an empty bundle
     by default.
 
+    ``public_key_data``, when given, is the upstream public key's bytes and
+    is used instead of reading ``public_key_path``, so a key the caller
+    pinned by fingerprint is the key the reader uses.
+
     Raises:
         EmptyInputError: the export had zero records and ``allow_empty`` is false.
         OrchestrationError: on orchestration-layer failure.
@@ -248,6 +255,7 @@ def run_pipeline(
         input_path=input_path,
         key_id=key_id,
         public_key_path=public_key_path,
+        public_key_data=public_key_data,
         schema_version=schema_version,
         strict=strict,
     )

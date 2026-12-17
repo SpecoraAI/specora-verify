@@ -11,6 +11,7 @@ failure leaves nothing behind.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -192,19 +193,19 @@ def test_an_existing_private_folder_is_kept_and_filled(tmp_path, capsys):
         os.close(held)
 
 
-def test_a_failed_move_into_an_existing_folder_leaves_it_empty(tmp_path, monkeypatch):
+def test_a_failure_in_an_existing_folder_leaves_it_empty(tmp_path, monkeypatch):
     target = tmp_path / "out"
     target.mkdir()
-    real_rename = os.rename
+    real_link = os.link
     calls = []
 
     def failing(src, dst, *args, **kwargs):
         calls.append(dst)
         if len(calls) == 2:
-            raise OSError("no space left")
-        return real_rename(src, dst, *args, **kwargs)
+            raise OSError(errno.ENOSPC, "no space left")
+        return real_link(src, dst, *args, **kwargs)
 
-    monkeypatch.setattr(extract_module.os, "rename", failing)
+    monkeypatch.setattr(extract_module.os, "link", failing)
     result = verify_bundle(
         _bundle(tmp_path), extract_to=target, extract_into_empty_dir=True,
         allow_unauthenticated=True,
@@ -343,7 +344,7 @@ def test_extract_into_empty_dir_needs_extract_to(tmp_path, capsys):
     assert "needs --extract-to" in out
 
 
-def test_extraction_error_is_an_error_verdict_in_json(tmp_path, capsys):
+def test_an_unusable_target_is_a_usage_error_before_any_work(tmp_path, capsys):
     target = tmp_path / "out"
     target.mkdir()
     (target / "keep.txt").write_text("keep")
@@ -354,9 +355,26 @@ def test_extraction_error_is_an_error_verdict_in_json(tmp_path, capsys):
     )  # fmt: skip
     data = json.loads(out)
     assert code == 3
+    assert (data["verdict"], data["error"]["code"]) == ("ERROR", "USAGE_ERROR")
+    assert "already exists" in data["error"]["message"]
+
+
+def test_extraction_error_is_an_error_verdict_in_json(tmp_path, capsys, monkeypatch):
+    def failing(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(extract_module.os, "link", failing)
+    code, out = _run(
+        ["--format", "json", "bundle", "verify", str(_bundle(tmp_path)),
+         "--allow-unauthenticated", "--extract-to", str(tmp_path / "out")],
+        capsys,
+    )  # fmt: skip
+    data = json.loads(out)
+    assert code == 3
     assert data["verdict"] == "ERROR"
     assert data["limitations"] == []
-    assert "already exists" in data["extraction_error"]
+    assert "no space left" in data["extraction_error"]
+    assert not (tmp_path / "out").exists()
 
 
 def test_longest_accepted_name_is_written_below_a_deep_target(tmp_path):

@@ -159,6 +159,7 @@ class CloudTrailReader:
         *,
         key_id: str,
         public_key_path: Path | None = None,
+        public_key_data: bytes | None = None,
         schema_version: str | None = None,
         strict: bool = True,
     ) -> ReadResult:

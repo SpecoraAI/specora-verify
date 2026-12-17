@@ -349,10 +349,22 @@ def load_witness_registry(path: Path | str) -> WitnessRegistry:
             f"Witness registry file not found: {path}",
         )
 
+    return load_witness_registry_data(path.read_bytes())
+
+
+def load_witness_registry_data(content: bytes | str) -> WitnessRegistry:
+    """Parse and validate a witness registry from the bytes of its file.
+
+    Callers that pin the registry by its SHA-256 hash those same bytes, so
+    the registry checked against the pin is the registry used.
+
+    Raises:
+        VerificationError: If the content is not UTF-8 JSON or is malformed
+    """
     try:
-        content = path.read_text(encoding="utf-8")
-        data = loads_strict(content)
-    except json.JSONDecodeError as e:
+        text = content.decode("utf-8") if isinstance(content, bytes) else content
+        data = loads_strict(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
         raise VerificationError(
             ERR_REGISTRY_PARSE,
             f"Failed to parse witness registry: {e}",

@@ -48,7 +48,11 @@ Deflate streams
     output, a bad stored-block length check and trailing bytes. Both must
     agree on the length. A deflated entry may be at most twice its size plus
     1024 bytes long (``MAX_DEFLATE_OVERHEAD``), so an entry that holds few or
-    no bytes, a folder entry included, cannot carry a long stream.
+    no bytes, a folder entry included, cannot carry a long stream. The
+    walker's decoding work for the whole archive is budgeted (see
+    ``deflate_check``) in proportion to the entries' declared sizes, so
+    streams made of many empty blocks or code tables are refused instead of
+    taking time out of proportion to the archive's size.
 
 Extra fields (local and central)
     Only these ids, each with its documented layout: 0x5455 (extended
@@ -92,7 +96,11 @@ import unicodedata
 import zlib
 from dataclasses import dataclass, field
 
-from specora_verify.validators.deflate_check import DeflateRefusedError, check_deflate
+from specora_verify.validators.deflate_check import (
+    DeflateBudget,
+    DeflateRefusedError,
+    check_deflate,
+)
 
 LOCAL_SIG = b"PK\x03\x04"
 CENTRAL_SIG = b"PK\x01\x02"
@@ -687,7 +695,7 @@ def _check_flags(rec: _Central) -> None:
 
 
 def _check_entry(
-    raw: bytes, rec: _Central, start: int, limit: int, name: str
+    raw: bytes, rec: _Central, start: int, limit: int, name: str, budget: DeflateBudget
 ) -> tuple[int, EntryDigest | None, bytes | None, tuple[int, int]]:
     """Check one entry at ``start``.
 
@@ -761,7 +769,7 @@ def _check_entry(
             raise ArchiveRefusedError("is a directory entry that is not empty")
         if rec.method == METHOD_DEFLATED:
             # jar writes directory entries as an empty deflate stream.
-            _inflate(data, rec)
+            _inflate(data, rec, budget)
         return end, None, None, (data_at, data_end)
 
     if rec.method == METHOD_STORED:
@@ -780,11 +788,13 @@ def _check_entry(
         content = bytes(data) if len(data) <= _KEEP_LIMIT else None
         digest = EntryDigest(hashlib.sha256(data).hexdigest(), len(data))
         return end, digest, content, (data_at, data_end)
-    digest, content = _inflate(data, rec)
+    digest, content = _inflate(data, rec, budget)
     return end, digest, content, (data_at, data_end)
 
 
-def _inflate(data: memoryview, rec: _Central) -> tuple[EntryDigest, bytes | None]:
+def _inflate(
+    data: memoryview, rec: _Central, budget: DeflateBudget
+) -> tuple[EntryDigest, bytes | None]:
     """Decompress one entry, never producing more than its declared size."""
     if len(data) > 2 * rec.usize + MAX_DEFLATE_OVERHEAD:
         raise ArchiveRefusedError(
@@ -829,7 +839,7 @@ def _inflate(data: memoryview, rec: _Central) -> tuple[EntryDigest, bytes | None
     if crc != rec.crc:
         raise ArchiveRefusedError("CRC-32 does not match its data")
     try:
-        walked = check_deflate(data, rec.usize)
+        walked = check_deflate(data, rec.usize, budget)
     except DeflateRefusedError as exc:
         raise ArchiveRefusedError(f"has compressed data that {exc}") from None
     if walked != produced:
@@ -907,6 +917,7 @@ def _scan(raw: bytes, limit_bytes: int, keep: frozenset[str], scan: ArchiveScan)
         )
 
     position = 0
+    budget = DeflateBudget()  # decoding work for every deflate stream in the archive
     for rec, name in zip(records, names, strict=True):
         if rec.offset != position:
             if rec.offset < position:
@@ -916,7 +927,9 @@ def _scan(raw: bytes, limit_bytes: int, keep: frozenset[str], scan: ArchiveScan)
                 "between entries, or out of central directory order)"
             )
         try:
-            position, digest, content, span = _check_entry(raw, rec, position, cd_offset, name)
+            position, digest, content, span = _check_entry(
+                raw, rec, position, cd_offset, name, budget
+            )
         except ArchiveRefusedError as exc:
             raise ArchiveRefusedError(f"Archive entry {name!r} {exc}") from None
         if digest is not None:

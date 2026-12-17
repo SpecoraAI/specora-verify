@@ -635,11 +635,15 @@ def create_anchor_chain_receipt(
 # =============================================================================
 
 
-def check_anchor_hashes(labelled: list[tuple[str, SourceResult]]) -> list[str]:
+def check_anchor_hashes(
+    labelled: list[tuple[str, SourceResult]], expected_anchor_key_id: str | None = None
+) -> list[str]:
     """Recompute each full anchor's anchor_hash from its body.
 
     This needs no key, so it runs whether or not signatures are checked. A
-    DNS TXT record carries only a hash prefix and is not checked here.
+    DNS TXT record carries only a hash prefix and is not checked here. With
+    ``expected_anchor_key_id``, an anchor whose anchor_key_id differs fails
+    too (a label check: neither the hash nor the signature covers it).
 
     Returns:
         One error message per anchor whose body is malformed or does not hash
@@ -653,8 +657,13 @@ def check_anchor_hashes(labelled: list[tuple[str, SourceResult]]) -> list[str]:
             continue
         if not result.reachable or not isinstance(result.anchor_data, dict):
             continue
-        outcome = verify_external_anchor(result.anchor_data, None, verify_signature=False)
-        if not (outcome.schema_valid and outcome.hash_valid):
+        outcome = verify_external_anchor(
+            result.anchor_data,
+            None,
+            verify_signature=False,
+            expected_anchor_key_id=expected_anchor_key_id,
+        )
+        if not outcome.valid:
             detail = "; ".join(outcome.errors) or "anchor hash could not be recomputed"
             errors.append(f"{label}: {detail}")
     return errors

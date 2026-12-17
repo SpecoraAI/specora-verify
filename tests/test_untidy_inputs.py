@@ -58,7 +58,7 @@ def test_empty_key_path_is_a_usage_error(tmp_path, capsys):
     )
     assert code == 3, out
     assert "INTERNAL_ERROR" not in out, out
-    assert "USAGE_ERROR" in out, out
+    assert "--public-key: needs a file path, got an empty value" in out, out
 
 
 def test_empty_issuer_key_hex_with_key_file_is_refused(tmp_path, capsys):

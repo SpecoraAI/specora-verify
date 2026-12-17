@@ -63,6 +63,15 @@ EXTERNAL_ANCHOR_REQUIRED_FIELDS = [
     "anchor_key_id",
 ]
 
+# anchor_key_id names the signing key, but neither anchor_hash nor the anchor
+# signature covers it, so anyone can change it without breaking either. It is
+# the one required field outside the hash. It is compared only with a value the
+# caller gives (--expect-anchor-key-id), and even a match is a label check.
+ANCHOR_KEY_ID_NOTE = (
+    "anchor_key_id is a label that neither anchor_hash nor the signature covers; "
+    "it is NOT authenticated, and is only compared with --expect-anchor-key-id"
+)
+
 
 @dataclass
 class ExternalAnchorVerificationResult:
@@ -80,10 +89,17 @@ class ExternalAnchorVerificationResult:
     schema_valid: bool = True
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # The anchor's anchor_key_id as stated; a label, never authenticated.
+    anchor_key_id: str = ""
+    # True only when it was compared with an expected value and matched.
+    anchor_key_id_matched: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "valid": self.valid,
+            "anchor_key_id": self.anchor_key_id,
+            "anchor_key_id_authenticated": False,
+            "anchor_key_id_matched": self.anchor_key_id_matched,
             "chain_head_index": self.chain_head_index,
             "anchor_hash": self.anchor_hash,
             "previous_anchor_hash": self.previous_anchor_hash,
@@ -164,6 +180,7 @@ def validate_external_anchor_schema(anchor: dict[str, Any]) -> tuple[bool, list[
 
     # Every other field would be outside anchor_hash, so the anchor signature
     # would not cover it. Such an anchor is refused rather than reported as checked.
+    # anchor_key_id is the one required field outside the hash; see ANCHOR_KEY_ID_NOTE.
     uncovered = sorted(set(anchor) - set(EXTERNAL_ANCHOR_REQUIRED_FIELDS))
     if uncovered:
         errors.append(
@@ -193,6 +210,7 @@ def verify_external_anchor(
     public_key_bytes: bytes | None = None,
     *,
     verify_signature: bool = True,
+    expected_anchor_key_id: str | None = None,
 ) -> ExternalAnchorVerificationResult:
     """Verify a single external anchor.
 
@@ -200,6 +218,8 @@ def verify_external_anchor(
         anchor: External anchor dictionary
         public_key_bytes: Ed25519 public key bytes (32 bytes) for signature verification
         verify_signature: Whether to verify the signature (requires cryptography)
+        expected_anchor_key_id: When given, the anchor fails unless its
+            anchor_key_id is exactly this value (see ANCHOR_KEY_ID_NOTE)
 
     Returns:
         ExternalAnchorVerificationResult with verification status
@@ -268,8 +288,20 @@ def verify_external_anchor(
     elif verify_signature and public_key_bytes is None:
         warnings.append("Signature verification skipped: no public key provided")
 
+    stated_key_id = anchor["anchor_key_id"]
+    key_id_ok = True
+    if expected_anchor_key_id is not None:
+        key_id_ok = stated_key_id == expected_anchor_key_id
+        if not key_id_ok:
+            errors.append(
+                f"anchor_key_id {stated_key_id!r} is not the expected "
+                f"{expected_anchor_key_id!r} (--expect-anchor-key-id)"
+            )
+
     return ExternalAnchorVerificationResult(
-        valid=hash_valid and signature_valid,
+        valid=hash_valid and signature_valid and key_id_ok,
+        anchor_key_id=stated_key_id if isinstance(stated_key_id, str) else repr(stated_key_id),
+        anchor_key_id_matched=expected_anchor_key_id is not None and key_id_ok,
         chain_head_index=anchor.get("chain_head_index", 0),
         anchor_hash=anchor.get("anchor_hash", ""),
         previous_anchor_hash=anchor.get("previous_external_anchor_hash", ""),
@@ -287,6 +319,7 @@ def verify_external_anchor_chain(
     public_key_bytes: bytes | None = None,
     *,
     verify_signatures: bool = True,
+    expected_anchor_key_id: str | None = None,
 ) -> ExternalAnchorChainResult:
     """Verify external anchor chain integrity.
 
@@ -327,6 +360,7 @@ def verify_external_anchor_chain(
             anchor,
             public_key_bytes=public_key_bytes,
             verify_signature=verify_signatures,
+            expected_anchor_key_id=expected_anchor_key_id,
         )
         anchor_results.append(result)
 
@@ -367,6 +401,8 @@ def verify_external_anchor_file(
     public_key_path: Path | None = None,
     *,
     verify_signature: bool = True,
+    public_key_data: str | None = None,
+    expected_anchor_key_id: str | None = None,
 ) -> ExternalAnchorVerificationResult:
     """Verify external anchor from file.
 
@@ -374,6 +410,10 @@ def verify_external_anchor_file(
         path: Path to external anchor JSON file
         public_key_path: Path to public key file
         verify_signature: Whether to verify signature
+        public_key_data: The public key's text, used instead of reading
+            ``public_key_path``, so a caller that pins the key by
+            fingerprint verifies with the bytes it checked.
+        expected_anchor_key_id: Fail unless anchor_key_id is this value.
 
     Returns:
         ExternalAnchorVerificationResult
@@ -397,12 +437,13 @@ def verify_external_anchor_file(
 
     # Load public key if provided
     public_key_bytes = None
-    if public_key_path is not None:
+    if public_key_data is not None or public_key_path is not None:
         try:
             from specora_verify.signature import load_public_key
 
-            public_key_data = public_key_path.read_text(encoding="utf-8")
-            public_key = load_public_key(public_key_data)
+            if public_key_data is None and public_key_path is not None:
+                public_key_data = public_key_path.read_text(encoding="utf-8")
+            public_key = load_public_key(public_key_data or "")
 
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -421,6 +462,7 @@ def verify_external_anchor_file(
         anchor,
         public_key_bytes=public_key_bytes,
         verify_signature=verify_signature,
+        expected_anchor_key_id=expected_anchor_key_id,
     )
 
 
@@ -429,6 +471,8 @@ def verify_external_anchor_chain_dir(
     public_key_path: Path | None = None,
     *,
     verify_signatures: bool = True,
+    public_key_data: str | None = None,
+    expected_anchor_key_id: str | None = None,
 ) -> ExternalAnchorChainResult:
     """Verify external anchor chain from directory of anchor files.
 
@@ -436,6 +480,10 @@ def verify_external_anchor_chain_dir(
         directory: Path to directory containing anchor JSON files
         public_key_path: Path to public key file
         verify_signatures: Whether to verify signatures
+        public_key_data: The public key's text, used instead of reading
+            ``public_key_path``, so a caller that pins the key by
+            fingerprint verifies with the bytes it checked.
+        expected_anchor_key_id: Fail unless every anchor_key_id is this value.
 
     Returns:
         ExternalAnchorChainResult
@@ -476,12 +524,13 @@ def verify_external_anchor_chain_dir(
 
     # Load public key if provided
     public_key_bytes = None
-    if public_key_path is not None:
+    if public_key_data is not None or public_key_path is not None:
         try:
             from specora_verify.signature import load_public_key
 
-            public_key_data = public_key_path.read_text(encoding="utf-8")
-            public_key = load_public_key(public_key_data)
+            if public_key_data is None and public_key_path is not None:
+                public_key_data = public_key_path.read_text(encoding="utf-8")
+            public_key = load_public_key(public_key_data or "")
 
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -500,4 +549,5 @@ def verify_external_anchor_chain_dir(
         anchors,
         public_key_bytes=public_key_bytes,
         verify_signatures=verify_signatures,
+        expected_anchor_key_id=expected_anchor_key_id,
     )

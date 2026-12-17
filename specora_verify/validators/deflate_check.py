@@ -18,6 +18,20 @@ particular it refuses:
   the final block.
 
 The caller compares the length returned here with what zlib produced.
+
+Decoding work is budgeted. Work is counted in units of at most about 0.07
+microseconds each: ``BLOCK_WORK`` for each block, one per code length a
+dynamic block header declares, and, for each decoding table not already
+cached, one per code length plus ``LONG_CODE_WORK`` for each code longer
+than the first table level. A ``DeflateBudget`` shared by every stream of an
+archive starts at ``WORK_FLOOR``, and each stream adds ``WORK_PER_BYTE``
+units for each byte of its declared size. A stream that needs more is
+refused. zlib output needs at most about 4.3 units per byte at any level,
+strategy and memory level (the most is memory level 1, whose blocks hold
+128 symbols), and ordinary settings need far less, so the budget bounds the
+time spent on an archive by its declared size, never by how many blocks or
+code tables its streams declare. A stream flushed every few bytes can need
+more and is accepted only within the floor.
 """
 
 from __future__ import annotations
@@ -37,6 +51,21 @@ _CODES, _LITERALS, _DISTANCES = "code length", "literal/length", "distance"
 
 class DeflateRefusedError(Exception):
     """The deflate stream is outside what every common inflater accepts."""
+
+
+BLOCK_WORK = 12
+LONG_CODE_WORK = 6
+WORK_FLOOR = 1 << 20
+WORK_PER_BYTE = 6
+
+
+class DeflateBudget:
+    """Decoding work still allowed for the deflate streams of one archive."""
+
+    __slots__ = ("remaining",)
+
+    def __init__(self, floor: int = WORK_FLOOR) -> None:
+        self.remaining = floor
 
 
 # Bit reversal of one byte; a code of up to 15 bits is reversed two bytes at a time.
@@ -60,8 +89,10 @@ _CACHE: dict[tuple[bool, tuple[int, ...]], tuple[list[int], int]] = {}
 _CACHE_LIMIT = 256
 
 
-def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[list[int], int]:
-    """Decoding table for a code set, and the number of bits its first level uses.
+def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[tuple[list[int], int], int]:
+    """Decoding table for a code set with the bits its first level uses, and its work.
+
+    The work is 0 for a cached table and the building cost otherwise.
 
     A first-level entry is ``(symbol << 4) | code_length`` for a code no longer
     than the first level, 0 for a bit pattern no code starts with, or
@@ -71,12 +102,14 @@ def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[list[int], 
     key = (kind == _CODES, tuple(lengths))
     cached = _CACHE.get(key)
     if cached is not None:
-        return cached
+        return cached, 0
     built = _build_table(key[1], kind)
     if len(_CACHE) >= _CACHE_LIMIT:
         _CACHE.clear()
     _CACHE[key] = built
-    return built
+    root = built[1]
+    work = len(lengths) + LONG_CODE_WORK * sum(map(root.__lt__, lengths))
+    return built, work
 
 
 def _build_table(lengths: tuple[int, ...], kind: str) -> tuple[list[int], int]:
@@ -125,8 +158,8 @@ def _build_table(lengths: tuple[int, ...], kind: str) -> tuple[list[int], int]:
     return table, root
 
 
-_FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed")
-_FIXED_DIST = _table([5] * 32, "fixed")
+_FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed")[0]
+_FIXED_DIST = _table([5] * 32, "fixed")[0]
 
 
 class _Bits:
@@ -178,7 +211,10 @@ class _Bits:
         return offset
 
 
-def _code_lengths(bits: _Bits) -> tuple[tuple[list[int], int], tuple[list[int], int] | None]:
+def _code_lengths(
+    bits: _Bits,
+) -> tuple[tuple[list[int], int], tuple[list[int], int] | None, int]:
+    """Read a dynamic block header: its two decoding tables and the work it took."""
     hlit = bits.take(5) + 257
     hdist = bits.take(5) + 1
     hclen = bits.take(4) + 4
@@ -187,9 +223,10 @@ def _code_lengths(bits: _Bits) -> tuple[tuple[list[int], int], tuple[list[int], 
     cl = [0] * 19
     for i in range(hclen):
         cl[_CL_ORDER[i]] = bits.take(3)
-    table, maxbits = _table(cl, _CODES)
+    (table, maxbits), work = _table(cl, _CODES)
     mask = (1 << maxbits) - 1
     total = hlit + hdist
+    work += hclen + total
     lengths: list[int] = []
     while len(lengths) < total:
         while bits.count < 16:
@@ -219,15 +256,17 @@ def _code_lengths(bits: _Bits) -> tuple[tuple[list[int], int], tuple[list[int], 
     dist = lengths[hlit:]
     if lit[256] == 0:
         raise DeflateRefusedError("has a block with no end-of-block code")
-    lit_table = _table(lit, _LITERALS)
+    lit_table, lit_work = _table(lit, _LITERALS)
+    work += lit_work
     if not any(dist):
         if hlit > 257:
             raise DeflateRefusedError(
                 "has a block that declares length codes but no distance codes, which "
                 "some inflaters refuse"
             )
-        return lit_table, None
-    return lit_table, _table(dist, _DISTANCES)
+        return lit_table, None, work
+    dist_table, dist_work = _table(dist, _DISTANCES)
+    return lit_table, dist_table, work + dist_work
 
 
 def _codes(
@@ -300,16 +339,23 @@ def _codes(
     return produced
 
 
-def check_deflate(data: bytes | memoryview, limit: int) -> int:
+def check_deflate(data: bytes | memoryview, limit: int, budget: DeflateBudget | None = None) -> int:
     """Walk ``data`` as one raw deflate stream; return the number of bytes it decodes to.
 
-    Raises DeflateRefusedError for a stream outside the accepted forms, for
-    output longer than ``limit``, or for bytes after the final block.
+    ``budget`` is the decoding work left for the archive the stream belongs
+    to; without one the stream has a budget of its own. Raises
+    DeflateRefusedError for a stream outside the accepted forms, for output
+    longer than ``limit``, for bytes after the final block, or for a stream
+    that needs more decoding work than the budget allows.
     """
+    if budget is None:
+        budget = DeflateBudget()
+    budget.remaining += WORK_PER_BYTE * limit
     bits = _Bits(data)
     produced = 0
     final = 0
     while not final:
+        budget.remaining -= BLOCK_WORK
         final = bits.take(1)
         kind = bits.take(2)
         if kind == 0:
@@ -330,10 +376,16 @@ def check_deflate(data: bytes | memoryview, limit: int) -> int:
         elif kind == 1:
             produced = _codes(bits, _FIXED_LIT, _FIXED_DIST, produced, limit)
         elif kind == 2:
-            lit, dist = _code_lengths(bits)
+            lit, dist, work = _code_lengths(bits)
+            budget.remaining -= work
             produced = _codes(bits, lit, dist, produced, limit)
         else:
             raise DeflateRefusedError("uses the reserved block type")
+        if budget.remaining < 0:
+            raise DeflateRefusedError(
+                "needs more decoding work for its blocks and code tables than its size "
+                "allows, which no common compressor writes"
+            )
         if bits.consumed() > len(data) * 8:
             raise DeflateRefusedError("ends before its final block does")
     if (bits.consumed() + 7) // 8 != len(data):

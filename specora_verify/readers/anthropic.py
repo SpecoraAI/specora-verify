@@ -142,6 +142,7 @@ class AnthropicReader:
         *,
         key_id: str,
         public_key_path: Path | None = None,
+        public_key_data: bytes | None = None,
         schema_version: str | None = None,
         strict: bool = True,
     ) -> ReadResult:
@@ -179,7 +180,16 @@ class AnthropicReader:
         except OSError as exc:
             raise ReaderIOError(str(input_path), f"read failed: {exc}") from exc
 
-        public_key_bytes = self._load_public_key(public_key_path) if public_key_path else None
+        # A caller that pinned the key by fingerprint passes the bytes it
+        # hashed, so the key checked against the pin is the key used.
+        if public_key_data is not None:
+            public_key_bytes: bytes | None = self._parse_public_key(
+                public_key_data, public_key_path or "--public-key"
+            )
+        elif public_key_path:
+            public_key_bytes = self._load_public_key(public_key_path)
+        else:
+            public_key_bytes = None
 
         mapped_records: list[dict[str, Any]] = []
         warnings: list[str] = []
@@ -478,6 +488,10 @@ class AnthropicReader:
             raw = Path(path).read_bytes()
         except OSError as exc:
             raise ReaderIOError(str(path), f"public key read failed: {exc}") from exc
+        return AnthropicReader._parse_public_key(raw, path)
+
+    @staticmethod
+    def _parse_public_key(raw: bytes, path: Path | str) -> bytes:
         # Accept either raw 32-byte Ed25519 keys or hex-encoded 64-char strings.
         if len(raw) == 32:
             return raw

@@ -511,6 +511,8 @@ def verify_chain_file(
     path: Path | str,
     public_key_path: Path | str | None = None,
     verify_signatures: bool = True,
+    *,
+    public_key_data: str | None = None,
 ) -> ChainVerificationResult:
     """Load and verify chain from file.
 
@@ -518,6 +520,10 @@ def verify_chain_file(
         path: Path to chain file (JSON array or NDJSON)
         public_key_path: Path to public key file (optional)
         verify_signatures: Whether to verify signatures
+        public_key_data: The public key's text, used instead of reading
+            ``public_key_path``. A caller that pins the key by fingerprint
+            passes the text it computed the fingerprint from, so the key
+            checked against the pin is the key used.
 
     Returns:
         ChainVerificationResult with verification details
@@ -532,8 +538,8 @@ def verify_chain_file(
         )
 
     # Load public key if provided
-    public_key: bytes | str | None = None
-    if public_key_path:
+    public_key: bytes | str | None = public_key_data
+    if public_key_data is None and public_key_path:
         pk_path = Path(public_key_path) if isinstance(public_key_path, str) else public_key_path
         if not pk_path.exists():
             return ChainVerificationResult(

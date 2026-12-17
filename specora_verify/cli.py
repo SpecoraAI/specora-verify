@@ -274,7 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         required=True,
         help="Path to public key file (PEM or base64)",
     )
@@ -292,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_log_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to public key file for signature verification (optional)",
     )
     verify_log_parser.add_argument(
@@ -319,7 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     key_info_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         required=True,
         help="Path to public key file (PEM or base64)",
     )
@@ -346,7 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     emit_receipt_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to public key file (PEM or base64)",
     )
     emit_receipt_parser.add_argument(
@@ -781,7 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_verify.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Ed25519 public key (PEM, raw or base64) of the attestation's issuer.",
     )
 
@@ -797,7 +797,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_external_anchor_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to public key file for signature verification (optional)",
     )
     verify_external_anchor_parser.add_argument(
@@ -818,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_external_chain_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to public key file for signature verification (optional)",
     )
     verify_external_chain_parser.add_argument(
@@ -867,7 +867,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_latest.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help=(
             "Ed25519 public key (PEM or base64). Each published anchor's hash and "
             "signature are verified with it. Without it the result is "
@@ -938,7 +938,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_anchors.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help=(
             "Ed25519 public key (PEM or base64). Each published anchor's hash and "
             "signature are verified with it. Without it the result is "
@@ -1004,7 +1004,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_verify.add_argument(
         "--registry",
-        type=Path,
+        type=_input_path,
         help="Path to witness registry JSON file",
     )
     witness_verify.add_argument(
@@ -1028,7 +1028,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_verify_network.add_argument(
         "--registry",
-        type=Path,
+        type=_input_path,
         required=True,
         help="Path to witness registry JSON file",
     )
@@ -1063,7 +1063,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_registry_info.add_argument(
         "--registry",
-        type=Path,
+        type=_input_path,
         required=True,
         help="Path to witness registry JSON file",
     )
@@ -1093,7 +1093,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to registry signing public key (PEM or base64 file)",
     )
     registry_verify.add_argument(
@@ -1126,7 +1126,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify_chain.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         help="Path to registry signing public key (PEM or base64 file)",
     )
     registry_verify_chain.add_argument(
@@ -1471,7 +1471,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_anthropic.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Optional Ed25519 public key (raw 32 bytes or 64-char hex) "
@@ -1512,7 +1512,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_azure_cl.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Refused (exit 3): Azure Confidential Ledger receipts are "
@@ -1554,7 +1554,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_cloudtrail.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Refused (exit 3): CloudTrail has no per-event signatures; integrity "
@@ -1605,7 +1605,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_openai.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Refused (exit 3): OpenAI Compliance Platform does not emit "
@@ -1653,7 +1653,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_langsmith.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Refused (exit 3): LangSmith Fleet does not emit per-trace "
@@ -1738,7 +1738,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--public-key",
-        type=Path,
+        type=_input_path,
         default=None,
         help=(
             "Optional upstream provider public key, used to verify per-record "
@@ -1790,7 +1790,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     aid_verify.add_argument(
         "--issuer-key-file",
-        type=Path,
+        type=_input_path,
         default=None,
         help="File containing the issuer public key as hex (offline)",
     )
@@ -1825,6 +1825,13 @@ def build_parser() -> argparse.ArgumentParser:
         _add_expect_fingerprint(key_parser, "--public-key")
     _add_expect_fingerprint(aid_verify, "--issuer-key-hex, --issuer-key-file or --issuer-url")
     _add_expect_fingerprint(certify_verify, "--public-key")
+    for anchor_parser in (
+        verify_external_anchor_parser,
+        verify_external_chain_parser,
+        mirror_verify_latest,
+        mirror_verify_anchors,
+    ):
+        _add_expect_anchor_key_id(anchor_parser)
 
     return parser
 
@@ -1875,6 +1882,62 @@ def _add_expect_fingerprint(subparser: argparse.ArgumentParser, key_option: str)
     )
 
 
+def _anchor_key_id_value(value: str) -> str:
+    """argparse type for --expect-anchor-key-id: any non-empty label."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("needs a key id, got an empty value")
+    return value
+
+
+def _add_expect_anchor_key_id(subparser: argparse.ArgumentParser) -> None:
+    """Add --expect-anchor-key-id to a command that checks external anchors."""
+    subparser.add_argument(
+        "--expect-anchor-key-id",
+        metavar="KEY_ID",
+        type=_anchor_key_id_value,
+        help=(
+            "Fail unless every anchor's anchor_key_id is exactly this value. "
+            "anchor_key_id is a label that neither anchor_hash nor the signature "
+            "covers, so it is not authenticated; this compares the label only."
+        ),
+    )
+
+
+def _report_anchor_key_id(output: str, args: argparse.Namespace) -> str:
+    """State in the command's own output that anchor_key_id is not authenticated."""
+    from specora_verify.validators.external_anchor import ANCHOR_KEY_ID_NOTE
+
+    expected = getattr(args, "expect_anchor_key_id", None)
+    if args.format == "json":
+        try:
+            data = loads_strict(output)
+        except ValueError:
+            return output
+        if not isinstance(data, dict):
+            return output
+        data["anchor_key_id_check"] = {
+            "authenticated": False,
+            "expected": expected,
+            "note": ANCHOR_KEY_ID_NOTE,
+        }
+        indent = 2 if "\n" in output.strip() else None
+        return json.dumps(data, indent=indent)
+    if expected is None:
+        line = (
+            "Anchor key id:  NOT authenticated (a label outside anchor_hash and the "
+            "signature; give --expect-anchor-key-id to compare it)"
+        )
+    else:
+        line = (
+            f"Anchor key id:  compared with --expect-anchor-key-id {expected!r}; "
+            "still a label, NOT authenticated by the signature"
+        )
+    lines = output.split("\n")
+    if lines and lines[-1].startswith("====="):
+        return "\n".join([*lines[:-1], line, lines[-1]])
+    return "\n".join([*lines, line])
+
+
 def _add_expect_registry_sha256(subparser: argparse.ArgumentParser) -> None:
     """Add --expect-registry-sha256 to a command that takes witness keys from --registry."""
     subparser.add_argument(
@@ -1886,6 +1949,84 @@ def _add_expect_registry_sha256(subparser: argparse.ArgumentParser) -> None:
             "pin a passing result is VERIFIED_LIMITED (key_not_pinned), exit 1."
         ),
     )
+
+
+class _InputReportedError(Exception):
+    """A key or registry file could not be read; the error is already printed."""
+
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.exit_code = exit_code
+
+
+def _input_path(value: str) -> Path:
+    """argparse type for a key or registry file: an empty value is a usage error."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("needs a file path, got an empty value")
+    return Path(value)
+
+
+def _read_input_once(
+    args: argparse.Namespace, path: Path, option: str, *, code: str = "KEY_LOAD_ERROR"
+) -> bytes | int:
+    """Read a key or registry file exactly once and return its bytes.
+
+    These bytes are the only copy of the file a run uses: the pin
+    (--expect-fingerprint, --expect-registry-sha256) and the verification are
+    both computed from them, so a file that returns different content on a
+    second open (a pipe, a FIFO, a file being rewritten) cannot be hashed in
+    one state and used in another. Every read of a key or registry file in
+    this module goes through here.
+
+    Returns the bytes, or exit code 3 (ERROR) when the file cannot be read or
+    holds nothing but white space.
+    """
+    cache: dict[str, bytes] = args.__dict__.setdefault("_input_bytes", {})
+    name = str(path)
+    if name in cache:
+        return cache[name]
+    message = None
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except FileNotFoundError:
+        message, code = f"{option} file not found: {path}", "FILE_NOT_FOUND"
+    except IsADirectoryError:
+        message = f"{option} names a folder, not a file: {path}"
+    except OSError as exc:
+        message = f"Cannot read {option} file {path}: {exc.strerror or exc}"
+    else:
+        if data.strip():
+            cache[name] = data
+            return data
+        message, code = f"{option} file {path} is empty", "USAGE_ERROR"
+    print(
+        format_error(
+            f"{message}. Nothing was verified.",
+            output_format=args.format,
+            code=code,
+            verdict="ERROR",
+        ),
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
+
+
+def _decode_key_text(args: argparse.Namespace, data: bytes, option: str) -> str | int:
+    """The text of a key file read with _read_input_once, or exit 3 when it is not UTF-8."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        print(
+            format_error(
+                f"The {option} file is not UTF-8 text. Nothing was verified.",
+                output_format=args.format,
+                code="KEY_LOAD_ERROR",
+                verdict="ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
 
 
 def _caller_key_source(
@@ -2199,10 +2340,12 @@ def _write_pending_receipt(args: argparse.Namespace, exit_code: int) -> int:
     return exit_code
 
 
-def _registry_key_source(args: argparse.Namespace) -> Any:
+def _registry_key_source(args: argparse.Namespace, registry_data: bytes) -> Any:
     """Key-source record for witness keys taken from a caller-supplied registry.
 
-    Applies --expect-registry-sha256: a malformed value is an ERROR and a
+    ``registry_data`` is the registry file as read once by _read_input_once;
+    the witness keys are parsed from the same bytes. Applies
+    --expect-registry-sha256: a malformed value is an ERROR and a
     registry with another SHA-256 is FAILED (both returned as exit codes).
     When signatures are checked, the record is the run's pin key source, so
     a pass without the pin is VERIFIED_LIMITED with ``key_not_pinned``.
@@ -2233,7 +2376,7 @@ def _registry_key_source(args: argparse.Namespace) -> Any:
         expected = text.lower()
     key_source = KeySource(
         supplied_via="--registry",
-        key_file_sha256=hashlib.sha256(Path(args.registry).read_bytes()).hexdigest(),
+        key_file_sha256=hashlib.sha256(registry_data).hexdigest(),
         expected_key_file_sha256=expected,
         detail="Witness keys are taken from the registry file as given.",
         pin_option="--expect-registry-sha256",
@@ -2435,11 +2578,12 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
         return unused_key
 
     key_source = None
+    upstream_key_data: bytes | None = None
     if args.public_key is not None:
-        try:
-            upstream_key_data: bytes | None = Path(args.public_key).read_bytes()
-        except OSError:
-            upstream_key_data = None  # the reader reports the unreadable file
+        key_read = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_read, int):
+            return key_read
+        upstream_key_data = key_read
         key_source = _caller_key_source(
             args,
             upstream_key_data,
@@ -2459,6 +2603,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             input_path=args.input,
             key_id=args.key_id,
             public_key_path=args.public_key,
+            public_key_data=upstream_key_data,
             schema_version=args.schema_version,
             strict=not args.non_strict,
         )
@@ -2605,11 +2750,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         return unused_key
 
     key_source = None
+    upstream_key_data: bytes | None = None
     if args.public_key is not None:
-        try:
-            upstream_key_data: bytes | None = Path(args.public_key).read_bytes()
-        except OSError:
-            upstream_key_data = None
+        key_read = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_read, int):
+            return key_read
+        upstream_key_data = key_read
         key_source = _caller_key_source(
             args,
             upstream_key_data,
@@ -2631,6 +2777,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             private_key_path=args.private_key,
             out_dir=args.out,
             public_key_path=args.public_key,
+            public_key_data=upstream_key_data,
             schema_version=args.schema_version,
             strict=not args.non_strict,
             allow_empty=getattr(args, "allow_empty", False),
@@ -2771,10 +2918,10 @@ def _structure_only_exit(args: argparse.Namespace, expected_given: bool, option:
 
     _note_limitations(args, LIMIT_NOT_AUTHENTICATED)
     if args.format == "text":
+        # On stdout, right after the report, so the status is never read without it.
         print(
             f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_NOT_AUTHENTICATED])} - "
-            f"structure only; give {option} to compare it with a value you trust",
-            file=sys.stderr,
+            f"structure only; give {option} to compare it with a value you trust"
         )
     return exit_code_for(
         VERIFIED_LIMITED, limitation_accepted=getattr(args, "allow_unauthenticated", False)
@@ -2824,6 +2971,23 @@ def cmd_bundle_verify(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
+    if extract_to is not None:
+        # A target that cannot be used is a usage error, found before any work.
+        from specora_verify.validators.extract import ExtractionError, check_target
+
+        try:
+            check_target(extract_to, into_empty)
+        except ExtractionError as exc:
+            print(
+                format_error(
+                    f"--extract-to: {exc}. Nothing was verified.",
+                    output_format=args.format,
+                    code="USAGE_ERROR",
+                    verdict="ERROR",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
 
     result = verify_bundle(
         args.file,
@@ -2880,7 +3044,10 @@ def _resolve_issuer_key_hex(args: argparse.Namespace) -> str:
         key_hex: str = args.issuer_key_hex
         return key_hex.strip()
     if getattr(args, "issuer_key_file", None):
-        return Path(args.issuer_key_file).read_text(encoding="utf-8").strip()
+        data = _read_input_once(args, Path(args.issuer_key_file), "--issuer-key-file")
+        if isinstance(data, int):
+            raise _InputReportedError(data)
+        return data.decode("utf-8").strip()
     if getattr(args, "issuer_url", None):
         return _fetch_issuer_key_hex(args.issuer_url)
     raise ValueError("provide one of --issuer-key-hex, --issuer-key-file, or --issuer-url")
@@ -2942,6 +3109,8 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
 
     try:
         issuer_hex = _resolve_issuer_key_hex(args)
+    except _InputReportedError as reported:
+        return reported.exit_code
     except (ValueError, OSError) as exc:
         print(
             format_error(str(exc), output_format=args.format, code="ISSUER_KEY_ERROR"),
@@ -3157,16 +3326,13 @@ def cmd_verify_signature(args: argparse.Namespace) -> int:
     signature_b64 = args.signature.read_text(encoding="utf-8").strip()
 
     # Load public key
-    if not args.public_key.exists():
-        print(
-            format_error(
-                f"Public key file not found: {args.public_key}", output_format=args.format
-            ),
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
-
-    public_key_data = args.public_key.read_text(encoding="utf-8")
+    key_bytes = _read_input_once(args, args.public_key, "--public-key")
+    if isinstance(key_bytes, int):
+        return key_bytes
+    decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+    if isinstance(decoded_key, int):
+        return decoded_key
+    public_key_data = decoded_key
     key_source = _caller_key_source(args, public_key_data, "--public-key")
     if isinstance(key_source, int):
         return key_source
@@ -3262,26 +3428,22 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
-    # Verify public key exists if provided
-    public_key_path = None
+    # Read the public key once: the pin and the signatures use the same bytes
+    public_key_text = None
     if args.public_key:
-        if not args.public_key.exists():
-            print(
-                format_error(
-                    f"Public key file not found: {args.public_key}",
-                    output_format=args.format,
-                    code="FILE_NOT_FOUND",
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
-        public_key_path = args.public_key
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded, int):
+            return decoded
+        public_key_text = decoded
 
     verify_signatures = not getattr(args, "skip_signatures", False)
     key_source = None
-    if public_key_path is not None and verify_signatures:
+    if public_key_text is not None and verify_signatures:
         key_source = _caller_key_source(
-            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+            args, public_key_text.encode("utf-8"), "--public-key", pin_required=True
         )
         if isinstance(key_source, int):
             return key_source
@@ -3293,7 +3455,7 @@ def cmd_verify_log(args: argparse.Namespace) -> int:
     # Verify chain
     result = verify_chain_file(
         path=args.log,
-        public_key_path=public_key_path,
+        public_key_data=public_key_text,
         verify_signatures=verify_signatures,
     )
 
@@ -3354,16 +3516,13 @@ def cmd_key_info(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     # Load public key
-    if not args.public_key.exists():
-        print(
-            format_error(
-                f"Public key file not found: {args.public_key}", output_format=args.format
-            ),
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
-
-    public_key_data = args.public_key.read_text(encoding="utf-8")
+    key_bytes = _read_input_once(args, args.public_key, "--public-key")
+    if isinstance(key_bytes, int):
+        return key_bytes
+    decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+    if isinstance(decoded_key, int):
+        return decoded_key
+    public_key_data = decoded_key
 
     # Get key info
     info = get_key_info(public_key_data)
@@ -3434,15 +3593,13 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
     # Load public key if provided
     public_key_data = None
     if args.public_key:
-        if not args.public_key.exists():
-            print(
-                format_error(
-                    f"Public key file not found: {args.public_key}", output_format=args.format
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
-        public_key_data = args.public_key.read_text(encoding="utf-8")
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded_key, int):
+            return decoded_key
+        public_key_data = decoded_key
 
     key_source = None
     if public_key_data is not None:
@@ -3780,7 +3937,8 @@ def cmd_certify_verify(args: argparse.Namespace) -> int:
         usage = _expect_fingerprint_without_key(args, "--public-key")
         if usage is not None:
             return usage
-    for option, path in (("--signature", signature_path), ("--public-key", public_key_path)):
+    # The key file is read once, later, by _read_input_once (it may be a pipe).
+    for option, path in (("--signature", signature_path),):
         if path is not None and not path.is_file():
             print(
                 format_error(
@@ -3804,7 +3962,13 @@ def cmd_certify_verify(args: argparse.Namespace) -> int:
     if signature_path is not None and public_key_path is not None:
         from specora_verify.signature import verify_signature
 
-        public_key_data = public_key_path.read_text(encoding="utf-8")
+        key_bytes = _read_input_once(args, public_key_path, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded_key, int):
+            return decoded_key
+        public_key_data = decoded_key
         key_source = _caller_key_source(args, public_key_data, "--public-key", pin_required=True)
         if isinstance(key_source, int):
             return key_source
@@ -3870,26 +4034,22 @@ def cmd_verify_external_anchor(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
-    # Verify public key exists if provided
-    public_key_path = None
+    # Read the public key once: the pin and the signatures use the same bytes
+    public_key_text = None
     if hasattr(args, "public_key") and args.public_key:
-        if not args.public_key.exists():
-            print(
-                format_error(
-                    f"Public key file not found: {args.public_key}",
-                    output_format=args.format,
-                    code="FILE_NOT_FOUND",
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
-        public_key_path = args.public_key
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded, int):
+            return decoded
+        public_key_text = decoded
 
     verify_signature = not getattr(args, "skip_signature", False)
     key_source = None
-    if public_key_path is not None and verify_signature:
+    if public_key_text is not None and verify_signature:
         key_source = _caller_key_source(
-            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+            args, public_key_text.encode("utf-8"), "--public-key", pin_required=True
         )
         if isinstance(key_source, int):
             return key_source
@@ -3901,20 +4061,24 @@ def cmd_verify_external_anchor(args: argparse.Namespace) -> int:
     # Verify anchor
     result = verify_external_anchor_file(
         path=args.file,
-        public_key_path=public_key_path,
+        public_key_data=public_key_text,
         verify_signature=verify_signature,
+        expected_anchor_key_id=getattr(args, "expect_anchor_key_id", None),
     )
 
     # Output result
     from specora_verify.key_source import attach_key_source
 
     print(
-        attach_key_source(
-            format_external_anchor_result(
-                result, output_format=args.format, file_path=str(args.file)
+        _report_anchor_key_id(
+            attach_key_source(
+                format_external_anchor_result(
+                    result, output_format=args.format, file_path=str(args.file)
+                ),
+                key_source if result.signature_checked else None,
+                args.format,
             ),
-            key_source if result.signature_checked else None,
-            args.format,
+            args,
         )
     )
 
@@ -3965,26 +4129,22 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
 
-    # Verify public key exists if provided
-    public_key_path = None
+    # Read the public key once: the pin and the signatures use the same bytes
+    public_key_text = None
     if hasattr(args, "public_key") and args.public_key:
-        if not args.public_key.exists():
-            print(
-                format_error(
-                    f"Public key file not found: {args.public_key}",
-                    output_format=args.format,
-                    code="FILE_NOT_FOUND",
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
-        public_key_path = args.public_key
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded, int):
+            return decoded
+        public_key_text = decoded
 
     verify_signatures = not getattr(args, "skip_signatures", False)
     key_source = None
-    if public_key_path is not None and verify_signatures:
+    if public_key_text is not None and verify_signatures:
         key_source = _caller_key_source(
-            args, public_key_path.read_bytes(), "--public-key", pin_required=True
+            args, public_key_text.encode("utf-8"), "--public-key", pin_required=True
         )
         if isinstance(key_source, int):
             return key_source
@@ -3996,20 +4156,24 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
     # Verify chain
     result = verify_external_anchor_chain_dir(
         directory=args.directory,
-        public_key_path=public_key_path,
+        public_key_data=public_key_text,
         verify_signatures=verify_signatures,
+        expected_anchor_key_id=getattr(args, "expect_anchor_key_id", None),
     )
 
     # Output result
     from specora_verify.key_source import attach_key_source
 
     print(
-        attach_key_source(
-            format_external_anchor_chain_result(
-                result, output_format=args.format, directory_path=str(args.directory)
+        _report_anchor_key_id(
+            attach_key_source(
+                format_external_anchor_chain_result(
+                    result, output_format=args.format, directory_path=str(args.directory)
+                ),
+                key_source if result.signatures_checked else None,
+                args.format,
             ),
-            key_source if result.signatures_checked else None,
-            args.format,
+            args,
         )
     )
 
@@ -4051,18 +4215,9 @@ def _mirror_key(args: argparse.Namespace) -> tuple[bytes | None, Any] | int:
             file=sys.stderr,
         )
         return EXIT_ERROR
-    try:
-        key_data = public_key_path.read_bytes()
-    except OSError as exc:
-        print(
-            format_error(
-                f"Cannot read public key {public_key_path}: {exc}",
-                output_format=args.format,
-                code="FILE_NOT_FOUND",
-            ),
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
+    key_data = _read_input_once(args, public_key_path, "--public-key")
+    if isinstance(key_data, int):
+        return key_data
     key_source = _caller_key_source(args, key_data, "--public-key", pin_required=True)
     if isinstance(key_source, int):
         return key_source
@@ -4237,7 +4392,9 @@ def cmd_mirror_verify_latest(args: argparse.Namespace) -> int:
     result = verify_mirror_consistency(source_results, quorum_required=quorum)
 
     if result.status != MirrorStatus.ERROR:
-        hash_errors = check_anchor_hashes(list(source_results.items()))
+        hash_errors = check_anchor_hashes(
+            list(source_results.items()), getattr(args, "expect_anchor_key_id", None)
+        )
         if hash_errors:
             result.status = MirrorStatus.FAIL
             result.errors.extend(hash_errors)
@@ -4259,10 +4416,13 @@ def cmd_mirror_verify_latest(args: argparse.Namespace) -> int:
     from specora_verify.key_source import attach_key_source
 
     print(
-        attach_key_source(
-            format_mirror_result(result, output_format=args.format),
-            key_source if result.signatures_checked else None,
-            args.format,
+        _report_anchor_key_id(
+            attach_key_source(
+                format_mirror_result(result, output_format=args.format),
+                key_source if result.signatures_checked else None,
+                args.format,
+            ),
+            args,
         )
     )
     _print_mirror_message(message, args.format)
@@ -4487,7 +4647,7 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
         for r in results
     ]
     if chain_result.status != MirrorStatus.ERROR:
-        hash_errors = check_anchor_hashes(labelled)
+        hash_errors = check_anchor_hashes(labelled, getattr(args, "expect_anchor_key_id", None))
         if hash_errors:
             chain_result.status = MirrorStatus.FAIL
             chain_result.errors.extend(hash_errors)
@@ -4509,10 +4669,13 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
     from specora_verify.key_source import attach_key_source
 
     print(
-        attach_key_source(
-            format_anchor_chain_result(chain_result, output_format=args.format),
-            key_source if chain_result.signatures_checked else None,
-            args.format,
+        _report_anchor_key_id(
+            attach_key_source(
+                format_anchor_chain_result(chain_result, output_format=args.format),
+                key_source if chain_result.signatures_checked else None,
+                args.format,
+            ),
+            args,
         )
     )
     _print_mirror_message(message, args.format)
@@ -4556,7 +4719,7 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
     from specora_verify.fetchers.witness import load_local_witness_statement
     from specora_verify.output import format_witness_statement_result
     from specora_verify.validators.witness import (
-        load_witness_registry,
+        load_witness_registry_data,
         validate_witness_statement,
     )
 
@@ -4589,8 +4752,16 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
     registry = None
     registry_source = None
     if hasattr(args, "registry") and args.registry:
+        registry_data = _read_input_once(
+            args, args.registry, "--registry", code="REGISTRY_LOAD_ERROR"
+        )
+        if isinstance(registry_data, int):
+            return registry_data
+        registry_source = _registry_key_source(args, registry_data)
+        if isinstance(registry_source, int):
+            return registry_source
         try:
-            registry = load_witness_registry(args.registry)
+            registry = load_witness_registry_data(registry_data)
         except Exception as e:
             print(
                 format_error(
@@ -4601,9 +4772,6 @@ def cmd_witness_verify(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_ERROR
-        registry_source = _registry_key_source(args)
-        if isinstance(registry_source, int):
-            return registry_source
     else:
         usage = _expect_registry_without_registry(args)
         if usage is not None:
@@ -4699,14 +4867,20 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
     from specora_verify.output import format_witness_quorum_result
     from specora_verify.validators.witness import (
         create_witness_receipt,
-        load_witness_registry,
+        load_witness_registry_data,
         verify_witness_quorum,
         witness_status_to_exit_code,
     )
 
-    # Load registry
+    # Load registry: one read, hashed for the pin and parsed for the keys
+    registry_data = _read_input_once(args, args.registry, "--registry", code="REGISTRY_LOAD_ERROR")
+    if isinstance(registry_data, int):
+        return registry_data
+    registry_source = _registry_key_source(args, registry_data)
+    if isinstance(registry_source, int):
+        return registry_source
     try:
-        registry = load_witness_registry(args.registry)
+        registry = load_witness_registry_data(registry_data)
     except Exception as e:
         print(
             format_error(
@@ -4717,10 +4891,6 @@ def cmd_witness_verify_network(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
-
-    registry_source = _registry_key_source(args)
-    if isinstance(registry_source, int):
-        return registry_source
 
     # Load statements from directory
     fetch_results = load_local_witness_statements_dir(args.statements_dir)
@@ -4840,10 +5010,13 @@ def cmd_witness_registry_info(args: argparse.Namespace) -> int:
     Displays information about a witness registry.
     """
     from specora_verify.output import format_witness_registry_info
-    from specora_verify.validators.witness import load_witness_registry
+    from specora_verify.validators.witness import load_witness_registry_data
 
+    registry_data = _read_input_once(args, args.registry, "--registry", code="REGISTRY_LOAD_ERROR")
+    if isinstance(registry_data, int):
+        return registry_data
     try:
-        registry = load_witness_registry(args.registry)
+        registry = load_witness_registry_data(registry_data)
     except Exception as e:
         print(
             format_error(
@@ -4904,18 +5077,13 @@ def cmd_registry_verify(args: argparse.Namespace) -> int:
     # Load public key if provided
     public_key = None
     if hasattr(args, "public_key") and args.public_key:
-        try:
-            public_key = args.public_key.read_text(encoding="utf-8").strip()
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to load public key: {e}",
-                    output_format=args.format,
-                    code="KEY_LOAD_ERROR",
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded_key, int):
+            return decoded_key
+        public_key = decoded_key.strip()
 
     key_source = None
     if public_key is not None and not getattr(args, "skip_signature", False):
@@ -5030,18 +5198,13 @@ def cmd_registry_verify_chain(args: argparse.Namespace) -> int:
     # Load public key if provided
     public_key = None
     if hasattr(args, "public_key") and args.public_key:
-        try:
-            public_key = args.public_key.read_text(encoding="utf-8").strip()
-        except Exception as e:
-            print(
-                format_error(
-                    f"Failed to load public key: {e}",
-                    output_format=args.format,
-                    code="KEY_LOAD_ERROR",
-                ),
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
+        key_bytes = _read_input_once(args, args.public_key, "--public-key")
+        if isinstance(key_bytes, int):
+            return key_bytes
+        decoded_key = _decode_key_text(args, key_bytes, "--public-key")
+        if isinstance(decoded_key, int):
+            return decoded_key
+        public_key = decoded_key.strip()
 
     key_source = None
     if public_key is not None and not getattr(args, "skip_signature", False):
@@ -5484,6 +5647,23 @@ def main(argv: list[str] | None = None) -> NoReturn:
         try:
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(err_buffer):
                 exit_code = _execute(args, parser)
+        except KeyboardInterrupt:
+            # Interrupted (Ctrl-C or SIGINT): still one JSON document on stdout,
+            # the error alone, since any partial result is not a verdict.
+            from specora_verify.verdict import ERROR
+
+            args.verdict_hint = ERROR
+            interrupted = format_error(
+                "Interrupted before a verdict was reached; nothing was verified.",
+                output_format="json",
+                code="INTERRUPTED",
+                verdict=ERROR,
+            )
+            document, other_errors = _finish_json(args, "", interrupted, EXIT_ERROR, EXIT_ERROR)
+            if other_errors:
+                sys.stderr.write(other_errors)
+            print(document)
+            sys.exit(EXIT_ERROR)
         except BaseException:
             sys.stdout.write(buffer.getvalue())
             sys.stderr.write(err_buffer.getvalue())

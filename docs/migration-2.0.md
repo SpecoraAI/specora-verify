@@ -110,7 +110,13 @@ producer cannot change, such as your CI configuration.
   `mirror` commands) with a field outside the set its hash covers fails,
   exit 2: a field its signature does not cover could be changed without
   the signature showing it. A log entry may carry `schema_version` only as
-  1.
+  1. The one exception is an external anchor's required `anchor_key_id`,
+  which Wire Spec v1.0 leaves outside `anchor_hash`: it is a label, not
+  authenticated, and the output says so (`anchor_key_id_check` in JSON, an
+  `Anchor key id:` line in text). If your anchors carry a known label, pass
+  `--expect-anchor-key-id KEY_ID` to all four anchor commands; any other
+  value then fails, exit 2. Even a match is a label check: the key itself
+  is pinned with `--expect-fingerprint`.
 - **Abbreviated options.** `--fo json` and other shortened option names are
   a usage error, exit 3; write each option in full.
 - **Revocation lists** that name a key more than once with different
@@ -138,9 +144,17 @@ producer cannot change, such as your CI configuration.
   the bytes it checked into a new folder `DIR` when the run exits 0 (for a
   bundle, with `--allow-unauthenticated`), and nothing on any other exit
   code, `--ci` included (regular files and folders only, modes 0644 and 0755
-  less the umask, written to a temporary folder and renamed into place).
-  `--extract-into-empty-dir` fills an existing empty folder and keeps it,
-  with its own mode and owner. Extract with
+  less the umask). `--extract-into-empty-dir` fills an existing empty folder
+  and keeps it, with its own mode and owner. The target is opened once,
+  never through a symbolic link, and entries are created relative to it with
+  exclusive creation, each file under a temporary `.specora-partial-` name
+  until its bytes are checked. If anything the run did not create appears
+  in the tree, the run stops; on failure it removes only what it created
+  and leaves everything else as it was. A run that is killed can leave the
+  files it had finished and at most one `.specora-partial-` file in the
+  target, never a staging folder and never a partly written file under an
+  archive name. A target that is unreadable, unwritable or otherwise not
+  usable is a usage error (exit 3) reported before verification. Extract with
   the verifier: the subset below, and the test suite's comparison with other
   unzip tools, are a second line of defence, not the guarantee.
 - **Bundle archives** must be in a canonical subset of the ZIP format.
@@ -167,7 +181,12 @@ producer cannot change, such as your CI configuration.
     allows), code-length repeats with nothing to repeat or past the end,
     blocks without an end-of-block code, reserved block types and symbols,
     distances further back than the output so far, and bytes after the last
-    block.
+    block. Each archive also has a decoding work budget of six units per
+    declared uncompressed byte (at least about a million): every block and
+    every code table built costs units, and an archive whose streams need
+    more is refused. Output of zlib at any setting uses less than five
+    units per byte; only streams built to be slow to check, such as many
+    tiny blocks each with its own code table, reach the budget.
   - Extra fields: only 0x5455 (times), 0x7875 and 0x5855 (owner ids and
     times), 0x000a (NTFS times), 0xcafe (Java marker) and 0x0001 (ZIP64
     sizes, only where needed), each with its exact layout. None of these can
@@ -234,8 +253,14 @@ producer cannot change, such as your CI configuration.
   (exit 2) in both modes.
 - **Empty or directory values.** A file option such as `--public-key ""`
   is a usage error (exit 3), and an empty value counts as given when two
-  options cannot be combined. JSON inputs with `NaN` or `Infinity` are
-  refused as not JSON.
+  options cannot be combined. A key or registry file that is empty or holds
+  only white space is a usage error too. JSON inputs with `NaN` or
+  `Infinity`, a number too large to hold, or nesting deeper than 100 are
+  refused as not JSON (`PARSE_ERROR`, exit 3).
+- **Key and registry files are read once.** The pin is checked on the same
+  bytes that are used, so a pipe or process substitution such as
+  `--registry <(cat reg.json)` works, and a file that changes during the run
+  cannot pass a pin with one content and be used with another.
 - **`stp vectors verify`** needs `--vectors-dir`; this release ships no STP
   message vectors. Do not use it as an install check. The vector checks that
   ship are listed in the README.
@@ -313,6 +338,22 @@ signature check alone; read the receipt's `verdict` and `result`.
   `VERIFIED`, or `VERIFIED_LIMITED` with only `not_authenticated` and
   `allow_unauthenticated=True`.
 - `loads_strict` raises `NonStandardNumberError` (a `json.JSONDecodeError`)
-  for `NaN`, `Infinity` and `-Infinity`.
+  for `NaN`, `Infinity` and `-Infinity`, and `InputShapeError` (also a
+  `json.JSONDecodeError`) for a number too large to hold, an over-long
+  integer, or nesting deeper than `MAX_NESTING` (100).
+- Functions that take a key or registry path also take its content, so a
+  caller can read the file once: `load_witness_registry_data(content)`, and
+  `public_key_data=` on `verify_chain_file`, `verify_external_anchor_file`,
+  `verify_external_anchor_chain_dir`, each reader's `read()` and
+  `run_pipeline`. When both are given, the content is used and the path is
+  only named in messages.
+- `verify_external_anchor`, `verify_external_anchor_chain`, the two file
+  functions and `mirror.check_anchor_hashes` take `expected_anchor_key_id`.
+  Anchor results gain `anchor_key_id`, `anchor_key_id_matched` and
+  `anchor_key_id_authenticated` (always false);
+  `external_anchor.ANCHOR_KEY_ID_NOTE` holds the wording.
+- `extract_scanned` creates entries relative to the opened target folder and
+  removes only what it created; `check_target(target, allow_empty_target)`
+  is public and raises `ExtractionError` for an unusable target.
 - `load_public_key` and `verify_signature` refuse weak Ed25519 keys with a
   key load error.

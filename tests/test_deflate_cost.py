@@ -1,12 +1,14 @@
-"""The second deflate reading costs work in proportion to its input.
+"""The second deflate reading costs work in proportion to the archive's size.
 
 A dynamic Huffman block can declare codes up to 15 bits long in a few dozen
 bytes. Its decoding table is built in two levels (a first level of at most
 512 entries and small second-level tables), and a code set seen before is
-not built again, so a stream of such blocks costs about as much per byte to
-walk as an ordinary stream. Separately, a deflated entry may be at most twice
-its size plus ``MAX_DEFLATE_OVERHEAD`` bytes long, so an entry that holds no
-bytes, a folder entry included, cannot carry a long stream at all.
+not built again. A deflated entry may be at most twice its size plus
+``MAX_DEFLATE_OVERHEAD`` bytes long, so an entry that holds no bytes, a
+folder entry included, cannot carry a long stream at all. And the decoding
+work for all the streams of an archive is budgeted in proportion to their
+declared sizes, so a large entry cannot carry a stream of costly empty
+blocks either, while every zlib setting stays within the budget.
 """
 
 from __future__ import annotations
@@ -21,7 +23,12 @@ import pytest
 
 from specora_verify.validators import deflate_check
 from specora_verify.validators.bundle import verify_bundle
-from specora_verify.validators.deflate_check import check_deflate
+from specora_verify.validators.deflate_check import (
+    WORK_FLOOR,
+    WORK_PER_BYTE,
+    DeflateBudget,
+    check_deflate,
+)
 from specora_verify.validators.zipscan import MAX_DEFLATE_OVERHEAD
 from tests.zipbuild import Member, build, bundle_of
 
@@ -139,6 +146,57 @@ def _costly_stream(size: int, varying: bool) -> bytes:
     return data
 
 
+def _unbudgeted(data: bytes, limit: int) -> int:
+    """Walk with no work limit, to measure the walker itself."""
+    return check_deflate(data, limit, DeflateBudget(10**12))
+
+
+def _work(data: bytes, limit: int) -> int:
+    """The work units walking ``data`` takes."""
+    budget = DeflateBudget(10**12)
+    start = budget.remaining + WORK_PER_BYTE * limit
+    check_deflate(data, limit, budget)
+    return start - budget.remaining
+
+
+def _wide_lengths(rnd: random.Random) -> list[int]:
+    """A complete literal code with 39 groups of codes 10 to 15 bits long.
+
+    Each group fills one first-level slot, so the table has 39 second-level
+    tables; the rest of the code space goes to short codes. Symbols are
+    shuffled, so no two blocks share a code set.
+    """
+    long_codes = [10, 11, 12, 13, 14, 15, 15] * 39
+    short, room = [], 512 - 39
+    for n in range(1, 10):
+        if room & (1 << (9 - n)):
+            short.append(n)
+    lengths = short + long_codes
+    symbols = [s for s in range(286) if s != 256]
+    rnd.shuffle(symbols)
+    lit = [0] * 286
+    for symbol, n in zip([256, *symbols], lengths, strict=False):
+        lit[symbol] = n
+    return lit
+
+
+def _wide_stream(content: bytes, size: int) -> bytes:
+    """``content`` deflated, followed by empty wide blocks up to ``size`` bytes."""
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    head = c.compress(content) + c.flush(zlib.Z_SYNC_FLUSH)
+    w = _Bits()
+    w.out += head
+    rnd = random.Random(5)
+    dist = [j + 1 for j in range(15)] + [15]
+    while len(w.out) < size - 400:
+        _empty_dynamic_block(w, 0, _wide_lengths(rnd), dist)
+    _empty_dynamic_block(w, 1, _wide_lengths(rnd), dist)
+    data = w.bytes()
+    d = zlib.decompressobj(-15)
+    assert d.decompress(data) == content and d.eof and not d.unused_data
+    return data
+
+
 def _empty_fixed_blocks(count: int) -> bytes:
     """``count`` empty fixed-code blocks, the last one final: 10 bits each."""
     w = _Bits()
@@ -169,14 +227,14 @@ def table_work(monkeypatch):
 
 def test_a_repeated_code_set_is_built_once(table_work):
     data = _costly_stream(200_000, varying=False)
-    assert check_deflate(data, 0) == 0
+    assert _unbudgeted(data, 0) == 0
     # The code-length, literal and distance tables, once each.
     assert table_work["tables"] == 3
 
 
 def test_table_work_is_bounded_per_input_byte(table_work):
     data = _costly_stream(200_000, varying=True)
-    assert check_deflate(data, 0) == 0
+    assert _unbudgeted(data, 0) == 0
     # A new literal table for every block; the others are shared.
     assert table_work["tables"] > 3000
     # One-level tables of 1 << 15 entries cost about 1,900 entries per byte
@@ -203,7 +261,7 @@ def test_walking_a_costly_stream_takes_about_as_long_as_an_ordinary_one():
     def per_byte(stream: bytes, limit: int) -> float:
         deflate_check._CACHE.clear()
         start = time.perf_counter()
-        check_deflate(stream, limit)
+        _unbudgeted(stream, limit)
         return (time.perf_counter() - start) / len(stream)
 
     ratio = per_byte(costly, 0) / per_byte(ordinary, len(text))
@@ -231,9 +289,9 @@ def test_a_long_stream_for_an_empty_entry_is_refused_before_it_is_walked(
 ):
     walk = deflate_check.check_deflate
 
-    def never(data, limit):
+    def never(data, limit, budget=None):
         assert len(data) < 2000, "the long stream was walked"
-        return walk(data, limit)
+        return walk(data, limit, budget)
 
     monkeypatch.setattr("specora_verify.validators.zipscan.check_deflate", never)
     errors = _bundle_with_stream(tmp_path, _costly_stream(100_000, varying=False), folder=folder)
@@ -258,3 +316,70 @@ def test_ordinary_compressors_stay_far_below_the_size_bound():
             c = zlib.compressobj(level, zlib.DEFLATED, -15)
             stream = c.compress(data) + c.flush()
             assert len(stream) <= len(data) + 64 + len(data) // 1000, (level, len(data))
+
+
+# --- the work budget ---------------------------------------------------------
+
+
+def _wide_bundle(tmp_path: Path, size: int) -> Path:
+    """One file of ``size`` zeros whose stream is padded with empty wide blocks."""
+    content = bytes(size)
+    members = bundle_of({"zeros.bin": content})
+    members[1].payload = _wide_stream(content, 2 * size + MAX_DEFLATE_OVERHEAD)
+    path = tmp_path / "wide.zip"
+    path.write_bytes(build(members))
+    return path
+
+
+def test_a_large_entry_padded_with_costly_blocks_is_refused_quickly(tmp_path):
+    path = _wide_bundle(tmp_path, 300_000)
+    start = time.perf_counter()
+    result = verify_bundle(path, allow_unauthenticated=True)
+    elapsed = time.perf_counter() - start
+    assert any("needs more decoding work" in e for e in result.errors), result.errors
+    # Walking the whole padded stream takes about 0.5 s; the budget stops it
+    # after about 6 units (well under a microsecond) per byte of declared size.
+    assert elapsed < 300_000 * 1.5e-6, elapsed
+
+
+def test_the_wide_shape_costs_more_than_the_budget_allows_per_byte():
+    stream = _wide_stream(bytes(100_000), 2 * 100_000 + MAX_DEFLATE_OVERHEAD)
+    assert _work(stream, 100_000) > 4 * WORK_PER_BYTE * 100_000
+
+
+def test_the_budget_is_shared_by_every_entry_of_an_archive(tmp_path, monkeypatch):
+    """The floor is for the archive, not for each entry."""
+    one = _costly_stream(40_000, varying=True)
+    per_entry = _work(one, 0)
+    count = WORK_FLOOR // per_entry + 2
+    assert per_entry < WORK_FLOOR and count * per_entry > WORK_FLOOR
+    members = bundle_of({f"e{i}.txt": b"" for i in range(count)})
+    for member in members[1:]:
+        member.payload = one
+    path = tmp_path / "many.zip"
+    path.write_bytes(build(members))
+    # Each stream is too long for an empty entry, so lift that rule here.
+    monkeypatch.setattr("specora_verify.validators.zipscan.MAX_DEFLATE_OVERHEAD", 10**9)
+    errors = verify_bundle(path, allow_unauthenticated=True).errors
+    assert any("needs more decoding work" in e for e in errors), errors
+
+
+def test_every_zlib_setting_stays_within_the_budget():
+    rnd = random.Random(3)
+    datas = [
+        b"".join(b'{"id":%d,"v":%f,"name":"user%d"}\n' % (i, rnd.random(), i * 31 % 977)
+                 for i in range(4000)),
+        b" ".join(b"%d" % (i * 7919 % 100_003) for i in range(40_000)),
+        rnd.randbytes(150_000),
+        bytes(150_000),
+    ]  # fmt: skip
+    worst = 0.0
+    for data in datas:
+        for level in (1, 6, 9):
+            for strategy in range(5):
+                for mem_level in (1, 8):
+                    c = zlib.compressobj(level, zlib.DEFLATED, -15, mem_level, strategy)
+                    stream = c.compress(data) + c.flush()
+                    worst = max(worst, _work(stream, len(data)) / len(data))
+    # Memory level 1 with Huffman-only coding needs the most, about 4.3.
+    assert worst < 0.8 * WORK_PER_BYTE, worst
