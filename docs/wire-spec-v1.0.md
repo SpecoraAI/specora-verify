@@ -321,7 +321,7 @@ The Frozen Canonicalizer constraint (§3.3) is the load-bearing rule: the spec c
 
 | Spec version | Schema files | Canonicalizer version | Verifier CLI minimum | Notes |
 |---|---|---|---|---|
-| **v1.0.0** | `schemas/*-v1.0.json` | Frozen Canonicalizer v1.0.0 (commit `a0b1af5e`) | `specora-verify` ≥ 0.1.0 (placeholder; real floor set at A01 public-flip 2026-06-14) | Initial spec. All seven payload types normative. |
+| **v1.0.0** | `schemas/*-v1.0.json` | Frozen Canonicalizer v1.0.0 (commit `a0b1af5e`) | `specora-verify` ≥ 0.1.0 (placeholder; the real floor was set when the repository was made public) | Initial spec. All seven payload types normative. |
 
 Future rows are appended under v1.1, v2.0, etc. per the versioning policy.
 

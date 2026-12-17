@@ -1,4 +1,4 @@
-"""Registry snapshot fetchers (PR-ENT-560).
+"""Registry snapshot fetchers.
 
 This module provides functions to load registry snapshots from local files
 and directories. Follows offline-first design for auditor workflows.

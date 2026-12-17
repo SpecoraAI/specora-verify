@@ -1,8 +1,8 @@
-"""Release verification module (PR-ENT-530-05).
+"""Release verification module.
 
 Verifies cryptographic signatures on specora-verify releases.
 
-RCP-118: All distributed specora-verify releases must be cryptographically signed
+Every distributed specora-verify release must be cryptographically signed
          and accompanied by a published checksum manifest.
 
 Security Model:

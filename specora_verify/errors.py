@@ -1,6 +1,6 @@
 """Exit codes and error definitions for specora-verify.
 
-Exit code contract (RCP-96):
+Exit code contract:
 - 0: PASS - Verification succeeded over at least one item
 - 1: WARN - Checks that ran passed, but a check did not run or key trust is
   unknown (e.g., no key supplied, retired key, unknown key trust)

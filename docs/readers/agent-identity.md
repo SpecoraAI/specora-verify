@@ -1,4 +1,4 @@
-# Reader-side agent identity pass-through (AID-940)
+# Reader-side agent identity pass-through
 
 **Wire Spec:** [v1.1](../wire-spec-v1.1.md) (the additive revision that introduced the optional `agent_identity` field on each record).
 **Envelope format:** `specora-aid-cert-v1`. The envelope carries two identity blocks: `subject` (the AGENT) and `principal` (the OWNER, with the owner's Ed25519 public key sealed in). Runtime authorization systems can use the principal block to verify what the owner signs.
@@ -9,7 +9,7 @@ This page is the integration guide for **provider audit-log readers** that need 
 
 ## 1. Why a reader has to think about this
 
-The verifier's [`validate_bundle_v1_1`](../../specora_verify/wire_spec.py) only validates an `agent_identity` envelope if a reader actually puts one on the record. Without reader pass-through, every cert issued by Specora's demo-lane DEMO-ROOT would be lost between the agent and the verifier, and the bundle would always validate `agent_identity = absent`, and the field would never be checked.
+The verifier's [`validate_bundle_v1_1`](../../specora_verify/wire_spec.py) only validates an `agent_identity` envelope if a reader actually puts one on the record. Without reader pass-through, every cert issued by Specora's prelaunch DEMO-ROOT would be lost between the agent and the verifier, and the bundle would always validate `agent_identity = absent`, and the field would never be checked.
 
 The reader is the bridge. Its job is small: **lift any embedded cert envelope from the upstream record into the canonical bundle, and never fabricate one if the upstream record didn't ship one.**
 
@@ -32,7 +32,7 @@ These guardrails are the same shape as the existing reader contract for upstream
 
 ### 3.1 Direct embedding — `record.agent_identity`
 
-Used when the agent's runtime is SDK-instrumented (the AID-930 path) and the SDK puts the cert envelope into the request body directly. The provider's compliance API mirrors the request body verbatim, and the cert appears as a property of the record:
+Used when the agent's runtime is SDK-instrumented (the SDK path) and the SDK puts the cert envelope into the request body directly. The provider's compliance API mirrors the request body verbatim, and the cert appears as a property of the record:
 
 ```jsonc
 {
@@ -129,15 +129,15 @@ The Anthropic reference reader's tests are at [`tests/readers/test_anthropic_ide
 
 ---
 
-## 5. Per-reader status (demo lane)
+## 5. Per-reader status
 
 | Reader | Status | Fixture | Test |
 |---|---|---|---|
-| `anthropic` | **shipped (AID-940 reference)** | `tests/fixtures/anthropic/with-identity-direct.jsonl`, `with-identity-header.jsonl` | [`tests/readers/test_anthropic_identity.py`](../../tests/readers/test_anthropic_identity.py) |
+| `anthropic` | **shipped (reference)** | `tests/fixtures/anthropic/with-identity-direct.jsonl`, `with-identity-header.jsonl` | [`tests/readers/test_anthropic_identity.py`](../../tests/readers/test_anthropic_identity.py) |
 | `cloudtrail` | deferred; not yet supported |  |  |
-| `azure_cl` | deferred to post-demo |  |  |
-| `openai_compliance` | deferred to post-demo |  |  |
-| `langsmith` | deferred to post-demo |  |  |
+| `azure_cl` | deferred; not yet supported |  |  |
+| `openai_compliance` | deferred; not yet supported |  |  |
+| `langsmith` | deferred; not yet supported |  |  |
 
 Adding pass-through to a deferred reader is a one-PR change that follows §4 above. The 30-line `_extract_agent_identity` helper is portable across readers because the upstream JSON keys (`agent_identity`, `request_metadata.x-specora-agent-identity`) are an SDK-side convention, not a per-provider convention.
 
@@ -145,6 +145,6 @@ Adding pass-through to a deferred reader is a one-PR change that follows §4 abo
 
 ## 6. Out-of-scope this page
 
-- The AID-910 cert format itself (see [`agent-identity.md` schema reference](../../docs/schemas/canonical-bundle-v1.1.json) `$defs/agent_identity_envelope`).
+- The agent identity certificate format itself (see [`agent-identity.md` schema reference](../../docs/schemas/canonical-bundle-v1.1.json) `$defs/agent_identity_envelope`).
 - The SDK helpers that emit the certificate are not part of this repository.
-- Production format. The `-demo` suffix is load-bearing throughout the demo lane; production will revise it.
+- A production format. The `-demo` suffix in the transparency log format identifier is part of that format; a later format would use a new identifier.

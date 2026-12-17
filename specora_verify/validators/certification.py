@@ -522,6 +522,11 @@ def check_certification_bundle(
     return result
 
 
+# Tiers a certification attestation may carry (Wire Spec v1.0 section 2.6).
+# certify scaffold and certify check also accept basic and regulated.
+ATTESTABLE_TIERS = ("enterprise",)
+
+
 def generate_attestation(
     bundle_path: Path,
     tier: str,
@@ -550,7 +555,16 @@ def generate_attestation(
 
     Returns:
         Attestation dictionary
+
+    Raises:
+        ValueError: ``tier`` is not one Wire Spec v1.0 section 2.6 allows
+            in an attestation (only ``enterprise``).
     """
+    if tier not in ATTESTABLE_TIERS:
+        raise ValueError(
+            f"No attestation is defined for the {tier!r} tier: Wire Spec v1.0 section 2.6 "
+            "allows only " + ", ".join(ATTESTABLE_TIERS)
+        )
     # Check bundle first
     check_result = check_certification_bundle(bundle_path, tier)
 

@@ -118,9 +118,10 @@ Results:
   [PASS] proof-manifest v1.0.0
   [PASS] attestation-manifest v1.0.0
 ============================================================
+Verdict: VERIFIED
 ```
 
-If this prints `PASS`, your install canonicalizes and hashes the manifest vectors exactly as the reference implementation does. Each bundled vector set has its own command: `vectors verify`, `anchor vectors verify`, `receipt vectors verify`, `certify vectors verify` and `stp certify vectors verify`. If any prints `FAIL`, something is wrong with either the install or the vectors. Stop and investigate before relying on the tool. (This release ships no STP message vectors, so `stp vectors verify` needs `--vectors-dir` pointing at a directory of them.)
+If this ends with `Verdict: VERIFIED`, your install canonicalizes and hashes the manifest vectors exactly as the reference implementation does. Each bundled vector set has its own command: `vectors verify`, `anchor vectors verify`, `receipt vectors verify`, `certify vectors verify` and `stp certify vectors verify`. If any prints `FAIL`, something is wrong with either the install or the vectors. Stop and investigate before relying on the tool. (This release ships no STP message vectors, so `stp vectors verify` needs `--vectors-dir` pointing at a directory of them.)
 
 ## Verify a Specora-issued credential without a Specora account
 
@@ -133,7 +134,7 @@ pip install "specora-verify[crypto]"
 ./examples/verify-sample-bundle.sh --offline  # uses the pinned key only
 ```
 
-A `PASS` means a credential Specora signed verified on your machine, against a key you pinned, with no Specora service in the verification path. The shipped sample is signed by the prelaunch **DEMO-ROOT** key, a pre-production demo issuer marked `for-demo-only-not-production`. It is not the production C01 ceremony root. The two lanes are kept apart by the pinned fingerprint, never by the credential format string. See [docs/issuer-key-pinning.md](docs/issuer-key-pinning.md) for the full pinning and rotation contract.
+A `PASS` means a credential Specora signed verified on your machine, against a key you pinned, with no Specora service in the verification path. The shipped sample is signed by the prelaunch **DEMO-ROOT** key, a pre-production demo issuer marked `for-demo-only-not-production`. It is not a production root. Issuers are kept apart by the pinned fingerprint, never by the credential format string. See [docs/issuer-key-pinning.md](docs/issuer-key-pinning.md) for the full pinning and rotation contract.
 
 ## Verify an evidence bundle
 
@@ -186,8 +187,9 @@ modes 0644 and 0755 less your umask. On any other exit code, `--ci`
 included, nothing is written; a bundle carries no signature, so exit 0 needs
 `--allow-unauthenticated`. The folder must not exist yet; there is no way
 to extract into an existing folder. The path is used as you typed it: the
-folder that holds the new one must exist and must not itself be a symbolic
-link (`lnk/../out` is created where `mkdir lnk/../out` would create it).
+folder that holds the new one must exist, and is found as `mkdir` would
+find it, symbolic links included (`lnk/../out` is created where
+`mkdir lnk/../out` would create it).
 The new folder stays private (mode 0700) until every file is written and
 checked again, and only then gets its final modes. If the run fails or is
 stopped with Ctrl-C, SIGTERM or SIGHUP, it removes what it created.
@@ -389,7 +391,7 @@ Found a vulnerability? Do not open a public issue. See [SECURITY.md](SECURITY.md
 
 ## Governance
 
-This project is currently stewarded by Specora, Inc., with a committed transition path to a neutral foundation (CNCF / LF / OpenSSF — decision pending Q4 2026). See [GOVERNANCE.md](GOVERNANCE.md) for the full structure, maintainer roster, and future-state plan.
+This project is currently stewarded by Specora, Inc. A move to a neutral foundation (CNCF, LF or OpenSSF) is planned; no foundation has been chosen and no date is set. See [GOVERNANCE.md](GOVERNANCE.md) for the full structure, maintainer roster, and future-state plan.
 
 ## License
 

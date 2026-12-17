@@ -1,24 +1,22 @@
-# Specora transparency log (AID-980, demo lane)
+# Specora transparency log format
 
-**Status:** Demonstration. The format below is what this repository's library and tests implement; no production log is published yet.
+**Status:** The format below is what this repository's library and tests implement. No hosted log is published.
 
-A public, append-only Merkle-tree-backed log of every issuance / rotation / revocation event for the AID-9xx investor-demo lane. The model is Sigstore Rekor; this is a stripped-down filesystem-only variant suitable for the demo window. Production (`transparency.specora.ai`) is post-K14 work.
+An append-only, Merkle-tree-backed log of agent identity issuance, rotation and revocation events. The model is Sigstore Rekor; this is a filesystem-only variant.
 
 ---
 
 ## 1. Why a transparency log
 
-Specora's independence claim is structurally meaningless without a public, append-only record of every identity issued and revoked. A relying party who pins an issuer pubkey out-of-band can confirm — without contacting Specora — that an identity claim corresponds to a recorded issuance event that was logged before the relying party saw the evidence bundle.
+An identity claim signed by an issuer is only that issuer's word unless there is an append-only record of every identity it issued and revoked. A relying party who pins an issuer public key out of band can confirm, without contacting the issuer, that an identity claim matches an issuance event that was logged before the relying party saw the evidence bundle.
 
-Without the log, "Specora signed this cert" is a private claim. With the log, every cert Specora issues is publicly accountable.
-
-The format identifier `specora-aid-tlog-v1-demo` is load-bearing throughout. Production format will revise the suffix when the C01 ceremony root is operational.
+The format identifier `specora-aid-tlog-v1-demo` is part of the format and is kept exactly as written. A later format would use a new identifier.
 
 ---
 
 ## 2. Wire layout
 
-The log lives under `transparency/<epoch_id>/` in this repository (and in the demo deployment under `demo.specora.ai/transparency-log/`). Two files per epoch:
+The log lives under `transparency/<epoch_id>/`. Two files per epoch:
 
 ```
 transparency/<epoch_id>/
@@ -44,7 +42,7 @@ Each line is a JSON object with this shape:
 }
 ```
 
-`seq` is per-epoch and starts at 0. Append-only at the application layer; the CI guard [`assert_monotonic_no_gaps`](../specora_verify/transparency.py) walks the on-disk file and asserts every (seq) from 0..N-1 is present.
+`seq` is per epoch and starts at 0. The log is append-only at the application layer; [`assert_monotonic_no_gaps`](../specora_verify/transparency.py) walks the file on disk and checks that every `seq` from 0 to N-1 is present.
 
 ### 2.2 root.json
 
@@ -57,68 +55,57 @@ Each line is a JSON object with this shape:
 }
 ```
 
-Refreshed atomically on every append (write to `.tmp` + `os.replace`).
+Refreshed atomically on every append (write to `.tmp`, then `os.replace`).
 
 ---
 
 ## 3. How a relying party uses the log
 
-### 3.1 Fetch the log
+### 3.1 Get the log
 
-Over plain HTTP (the entire demo log is static assets):
-
-```
-curl https://demo.specora.ai/transparency-log/2026-05-08/entries.ndjson
-curl https://demo.specora.ai/transparency-log/2026-05-08/root.json
-```
-
-No authentication. No Specora contact required at validation time.
+Copy the two files for the epoch from wherever the issuer publishes them. No authentication and no contact with the issuer is needed at validation time.
 
 ### 3.2 Verify an inclusion proof
 
-For an evidence bundle that carries a Specora-issued cert, the relying party:
+For an evidence bundle that carries an issued identity certificate, the relying party:
 
-1. Walks `entries.ndjson` for the relevant epoch and finds the issuance event whose `identity_id` + `public_key_at_event` match the cert's subject.
-2. Pulls the entry's `seq` and uses [`TransparencyLog.inclusion_proof`](../specora_verify/transparency.py) (or the equivalent in any other language) to compute an audit path.
+1. Walks `entries.ndjson` for the relevant epoch and finds the issuance event whose `identity_id` and `public_key_at_event` match the certificate's subject.
+2. Takes the entry's `seq` and uses [`TransparencyLog.inclusion_proof`](../specora_verify/transparency.py) (or the equivalent in any other language) to compute an audit path.
 3. Recomputes the Merkle root from the audit path and the entry's `leaf_hash`.
-4. Asserts the recomputed root equals `root.json:merkle_root_hash`.
+4. Checks that the recomputed root equals `root.json:merkle_root_hash`.
 
-If the recomputed root matches, the entry is provably included in the epoch's log. The CLI / library helper at [`specora_verify.transparency.verify_inclusion_proof`](../specora_verify/transparency.py) does this end-to-end.
+If the recomputed root matches, the entry is included in the epoch's log. [`specora_verify.transparency.verify_inclusion_proof`](../specora_verify/transparency.py) does this end to end.
 
 ### 3.3 What a tampered or missing entry looks like
 
-* **Entry missing entirely** — the relying party cannot find an `entries.ndjson` line whose `(identity_id, public_key_at_event)` matches the cert. Treat as a forgery.
-* **Entry tampered post-write** — the `leaf_hash` in the entry no longer matches the SHA-256 of the canonical-JSON of the entry minus that field. Detected by the inclusion-proof verifier.
-* **Root tampered** — the recomputed root does not match `root.json:merkle_root_hash`. Detected by the inclusion-proof verifier.
+* **Entry missing**: no `entries.ndjson` line has the certificate's `(identity_id, public_key_at_event)`. Treat the certificate as a forgery.
+* **Entry changed after it was written**: the `leaf_hash` in the entry no longer matches the SHA-256 of the canonical JSON of the entry minus that field. The inclusion-proof check detects it.
+* **Root changed**: the recomputed root does not match `root.json:merkle_root_hash`. The inclusion-proof check detects it.
 
 ---
 
-## 4. Operational model (demo lane)
+## 4. Operational model
 
 The issuer's log writer publishes each event in the same transaction that records the lifecycle event, so the log entry is written before the lifecycle event commits. The writer is not part of this repository.
 
-The demo deployment serves the log as static assets from `demo.specora.ai/transparency-log/`. Production (`transparency.specora.ai`) replaces the static-asset path with an HTTP-fronted append-only blob store and adds a Sigstore-style witness gossip protocol — both post-K14.
-
 ---
 
-## 5. CI guards
+## 5. Tests
 
 The `tests/test_transparency.py` suite covers:
 
 - Append assigns zero-indexed `seq` per epoch
 - Format marker is `specora-aid-tlog-v1-demo`
-- `assert_monotonic_no_gaps` PASSes on a clean log and FAILs on a synthetic gap
+- `assert_monotonic_no_gaps` passes on a clean log and fails on a synthetic gap
 - Stored Merkle root recomputes byte-equal from the on-disk leaf hashes
 - Inclusion proofs verify for every entry (including odd-count edges)
-- Tampered leaf hash breaks the proof verification
+- A changed leaf hash breaks the proof verification
 
-Empty-epoch root is the SHA-256 of an empty input (matches Sigstore Rekor's empty-tree convention).
+The root of an empty epoch is the SHA-256 of an empty input (Sigstore Rekor's empty-tree convention).
 
 ---
 
-## 6. What this is not (demo-fidelity caveats)
+## 6. What this is not
 
-- **Not a federated log.** Production has multiple signers + witness gossip; the demo log is one writer.
-- **Not a permanent log.** Demo log is archived 2026-06-05 alongside the rest of the demo lane.
-- **Not fronted by `transparency.specora.ai`.** That subdomain is reserved for the production log when it lands post-K14.
-- **No witness signatures.** Demo log entries are unsigned at the per-entry level; the epoch root is signed by the demo-deployment process at write time but the signature is not cryptographically rotated. Production format will add Sigstore-style witness signatures.
+- **Not a federated log.** It has one writer and no witness gossip.
+- **No witness signatures.** Entries are not signed one by one, and this repository does not check any signature over the epoch root.

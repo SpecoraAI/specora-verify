@@ -34,8 +34,8 @@ You will:
 > and verifies a pre-built Specora-issued credential against it. A `PASS` means
 > the credential verified on your machine against a key you pinned, with no
 > Specora service in the loop. The sample is signed by the prelaunch
-> **DEMO-ROOT** key (`for-demo-only-not-production`), not the production C01
-> ceremony root.
+> **DEMO-ROOT** key (`for-demo-only-not-production`), not a production
+> root.
 
 ## 1. Prerequisites
 

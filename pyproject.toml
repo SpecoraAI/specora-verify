@@ -88,7 +88,7 @@ dev = [
 ]
 
 [project.scripts]
-specora-verify = "specora_verify.cli:main"
+specora-verify = "specora_verify._entry:run"
 
 [project.urls]
 Homepage      = "https://specora.ai/"

@@ -285,6 +285,16 @@ def validate_manifest(
         result.missing_fields = missing
         result.errors.append(f"Missing required fields: {', '.join(missing)}")
 
+    # The published schemas allow no other field (additionalProperties: false).
+    unknown = contract.unknown_fields(payload)
+    if unknown:
+        result.valid = False
+        message = (
+            f"Fields the published {result.spec_id} schema does not allow: {', '.join(unknown)}"
+        )
+        result.type_errors.append(message)
+        result.errors.append(message)
+
     # Check for floats (prohibited)
     float_errors = _check_no_floats(payload)
     if float_errors:

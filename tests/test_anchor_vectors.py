@@ -1,4 +1,4 @@
-"""Tests for anchor golden vector verification (RCP-100)."""
+"""Tests for anchor golden vector verification."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ ANCHOR_VECTORS_DIR = Path(__file__).parent.parent / "specora_verify" / "vectors"
 
 
 class TestAnchorVectorParity:
-    """RCP-100: Anchor vector parity tests."""
+    """Anchor vector parity tests."""
 
     def test_anchor_vectors_exist(self) -> None:
         """Anchor vectors directory must exist."""
@@ -121,7 +121,7 @@ class TestVerifyAnchorVectors:
 
 
 class TestAnchorVectorDeterminism:
-    """Tests for anchor hash determinism (RCP-98)."""
+    """Tests for anchor hash determinism."""
 
     def test_same_payload_same_hash(self) -> None:
         """Same anchor payload must produce same hash."""

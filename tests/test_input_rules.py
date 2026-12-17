@@ -186,10 +186,11 @@ class TestManifestConsistency:
         assert not result.valid
         assert any(message in e for e in result.consistency_errors)
 
-    def test_anchor_without_sequence_range_is_allowed(self):
+    def test_anchor_without_sequence_range_is_refused(self):
+        """The published schema allows only integer sequence numbers."""
         doc = _vector("anchor/anchor-payload-1.0.0.json")
         doc.update(first_seq=None, last_seq=None, leaf_count=0)
-        assert validate_manifest(doc).valid
+        assert not validate_manifest(doc).valid
 
     @pytest.mark.parametrize(
         ("rel", "field", "value"),
@@ -787,3 +788,150 @@ def _conflicting_list_text(fingerprint: str, statuses: list[str]) -> str:
             ],
         }
     )
+
+
+class TestPublishedSchemaParity:
+    """The contract validator accepts exactly what the published schemas accept."""
+
+    SCHEMAS = {
+        "proof-manifest": "manifest/proof-manifest-1.0.0.json",
+        "attestation-manifest": "manifest/attestation-manifest-1.0.0.json",
+        "anchor-payload": "anchor/anchor-payload-1.0.0.json",
+        "anchor-receipt": "anchor-receipts/anchor-receipt-1.0.0.json",
+    }
+
+    @staticmethod
+    def _schema(spec_id):
+        import json as _json
+        from pathlib import Path as _Path
+
+        root = _Path(__file__).resolve().parent.parent
+        return _json.loads((root / "docs" / "schemas" / f"{spec_id}-v1.0.json").read_text())
+
+    @pytest.mark.parametrize("spec_id", sorted(SCHEMAS))
+    def test_enums_required_and_extra_fields_match(self, spec_id):
+        from specora_verify.contracts.registry import get_contract
+
+        schema = self._schema(spec_id)
+        contract = get_contract(spec_id, "1.0.0")
+        assert set(contract.required_fields) == set(schema["required"])
+        assert schema["additionalProperties"] is False
+        assert set(contract.get_field_validators()) == set(schema["properties"])
+        for name, rule in schema["properties"].items():
+            expected_type = contract.get_field_validators()[name][0]
+            if "enum" in rule:
+                assert expected_type == "enum:" + "|".join(rule["enum"]), name
+
+    @pytest.mark.parametrize("spec_id", sorted(SCHEMAS))
+    def test_a_field_the_schema_does_not_allow_is_refused(self, spec_id):
+        doc = _vector(self.SCHEMAS[spec_id])
+        assert validate_manifest(doc, spec_id=spec_id).valid
+        doc["note"] = "added"
+        result = validate_manifest(doc, spec_id=spec_id)
+        assert not result.valid
+        assert any("does not allow: note" in e for e in result.errors)
+
+    @pytest.mark.parametrize(
+        ("spec_id", "field", "value"),
+        [
+            ("proof-manifest", "root_type", "monthly"),
+            ("proof-manifest", "root_type", "window"),
+            ("attestation-manifest", "snapshot_type", "calibration"),
+            ("attestation-manifest", "snapshot_type", "drift"),
+            ("anchor-payload", "root_type", "hourly"),
+        ],
+    )
+    def test_values_outside_the_schema_enums_are_refused(self, spec_id, field, value):
+        doc = _vector(self.SCHEMAS[spec_id])
+        doc[field] = value
+        assert not validate_manifest(doc, spec_id=spec_id).valid
+
+
+class TestPassElevenInputRules:
+    """Unusable inputs are ERROR (exit 3), never a failed verification."""
+
+    @pytest.mark.parametrize("path", [".", "/dev/null"])
+    def test_bundle_verify_of_a_folder_or_device_is_an_error(self, path, capsys):
+        code, out = _run(["--format", "json", "bundle", "verify", path], capsys)
+        doc = json.loads(out)
+        assert (code, doc["verdict"]) == (3, "ERROR")
+        assert "not a regular file" in doc["error"]["message"]
+
+    def test_an_empty_path_argument_is_a_usage_error(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        code, out = _run(["--format", "json", "verify-external-anchor-chain", ""], capsys)
+        doc = json.JSONDecoder().raw_decode(out)[0]
+        assert (code, doc["verdict"], doc["error"]["code"]) == (3, "ERROR", "USAGE_ERROR")
+        assert "needs a path, got an empty value" in doc["error"]["message"]
+
+    def test_an_oversized_key_file_is_refused_without_reading_it_all(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        pytest.importorskip("cryptography")
+        from specora_verify import cli
+
+        monkeypatch.setattr(cli, "MAX_KEY_OR_REGISTRY_BYTES", 1024)
+        artifact = tmp_path / "a.json"
+        artifact.write_text('{"records": [{"id": "r1"}]}')
+        (tmp_path / "a.sig").write_text("AAAA")
+        key = tmp_path / "key.pem"
+        key.write_bytes(b"x" * 4096)
+        code, out = _run(["--format", "json", "verify", "--artifact", str(artifact),
+                          "--signature", str(tmp_path / "a.sig"), "--public-key", str(key)],
+                         capsys)  # fmt: skip
+        doc = json.loads(out)
+        assert (code, doc["verdict"]) == (3, "ERROR")
+        assert "larger than" in doc["error"]["message"]
+
+    @pytest.mark.parametrize(
+        ("text", "shown"),
+        [('{"a": 1e-999999}', "0.0"), ('{"c": 0.10000000000000000555}', "0.1")],
+    )
+    def test_a_number_a_double_cannot_hold_is_refused(self, text, shown):
+        from specora_verify.jsonload import InputShapeError, loads_strict
+
+        with pytest.raises(InputShapeError, match=f"would be read as {shown}"):
+            loads_strict(text)
+
+    def test_exact_numbers_still_load(self):
+        from specora_verify.jsonload import loads_strict
+
+        assert loads_strict('{"a": 0.1, "b": 1.50, "c": 2e3, "d": 1e-300}') == {
+            "a": 0.1, "b": 1.5, "c": 2000.0, "d": 1e-300}  # fmt: skip
+
+    def test_a_revoked_key_without_a_reason_says_so(self, tmp_path):
+        from specora_verify.fingerprint import derive_key_id
+        from specora_verify.revocation import check_key_trust, load_revocation_list
+        from tests.test_json_sweep import World
+
+        world = World(tmp_path)
+        listing = load_revocation_list(world.revocation_list("revoked"))
+        result = check_key_trust(
+            revocation_list=listing,
+            key_id=derive_key_id(world.fingerprint),
+            fingerprint=world.fingerprint,
+        )
+        assert result.error is not None
+        assert "None" not in result.error
+        assert "gives no reason" in result.error
+
+
+class TestCertifyAttestTiers:
+    """certify attest writes enterprise attestations only."""
+
+    @pytest.mark.parametrize("tier", ["basic", "regulated"])
+    def test_the_command_refuses_other_tiers(self, tier, tmp_path, capsys):
+        out_path = tmp_path / "att.json"
+        argv = ["certify", "attest", "--tier", tier, "--bundle", str(tmp_path),
+                "--issued-at", "2026-01-01T00:00:00Z", "--out", str(out_path)]  # fmt: skip
+        code, out = _run(argv, capsys)
+        assert code == 3
+        assert "invalid choice" in out
+        assert not out_path.exists()
+
+    @pytest.mark.parametrize("tier", ["basic", "regulated"])
+    def test_the_library_refuses_other_tiers(self, tier, tmp_path):
+        from specora_verify.validators.certification import generate_attestation
+
+        with pytest.raises(ValueError, match="enterprise"):
+            generate_attestation(tmp_path, tier, "2026-01-01T00:00:00Z", "x", "1.0.0")

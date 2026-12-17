@@ -1,13 +1,12 @@
 """Tests for the OpenAI Compliance Platform reader.
 
-Covers the five categories defined in the B01 reader design doc
-(platform-repo ``docs/strategy/b01-reader-design-notes-2026-Q2.md`` §8):
+Covers five categories:
 registry, minimal roundtrip, hypothesis determinism, realistic-complex,
 malformed graceful failure. The CLI integration tests for this reader
 live in ``tests/test_cli_read.py`` alongside the other reader CLI tests.
 
 An additional test validates the reader's bundle_payload against the
-canonical-bundle-v1.0 JSON Schema landed in EPIC-B02.
+canonical-bundle-v1.0 JSON Schema.
 """
 
 from __future__ import annotations

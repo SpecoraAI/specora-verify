@@ -5,7 +5,10 @@ Supports text (human-readable) and JSON (machine-readable) output modes.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from specora_verify.validators.anchor import AnchorValidationResult, AnchorVectorVerificationResult
@@ -1141,7 +1144,7 @@ def format_anchor_chain_result(
 
 
 # =============================================================================
-# Witness Verification Formatters (PR-ENT-550)
+# Witness Verification Formatters
 # =============================================================================
 
 
@@ -1345,7 +1348,7 @@ def format_witness_registry_info(
 
 
 # =============================================================================
-# Registry Snapshot Formatters (PR-ENT-560)
+# Registry Snapshot Formatters
 # =============================================================================
 
 
@@ -2033,30 +2036,46 @@ def format_stp_certification_vectors_result(
 # The command line states the run's final verdict at the end of every text
 # report (the key pin rule and accept flags can change the verdict a
 # validator reached). To know the validator's own verdict and limitations it
-# reads the first result formatted during the run, recorded here, and the
-# verdicts error messages carried.
+# reads the first result formatted during the run, and the verdicts error
+# messages carried. They are recorded only inside ``recording()``, which the
+# command line opens for one run, so a library caller's results are never kept.
 RECORDED_RESULTS: list[Any] = []
 RECORDED_ERROR_VERDICTS: list[str] = []
+_RECORDING = [False]
+
+
+@contextlib.contextmanager
+def recording() -> Iterator[None]:
+    """Record formatted results and error verdicts for the length of one run."""
+    RECORDED_RESULTS.clear()
+    RECORDED_ERROR_VERDICTS.clear()
+    _RECORDING[0] = True
+    try:
+        yield
+    finally:
+        _RECORDING[0] = False
+
+
+def record_result(result: Any) -> None:
+    """Record a result that carries ``verdict`` and ``limitations`` (inside ``recording()``)."""
+    if _RECORDING[0]:
+        RECORDED_RESULTS.append(result)
 
 
 def _recording(formatter: Any) -> Any:
-    import functools
-
     @functools.wraps(formatter)
     def wrapper(result: Any, *args: Any, **kwargs: Any) -> Any:
-        RECORDED_RESULTS.append(result)
+        record_result(result)
         return formatter(result, *args, **kwargs)
 
     return wrapper
 
 
 def _recording_error(formatter: Any) -> Any:
-    import functools
-
     @functools.wraps(formatter)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         verdict = kwargs.get("verdict")
-        if isinstance(verdict, str):
+        if _RECORDING[0] and isinstance(verdict, str):
             RECORDED_ERROR_VERDICTS.append(verdict)
         return formatter(*args, **kwargs)
 

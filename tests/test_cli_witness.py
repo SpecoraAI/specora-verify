@@ -1,4 +1,4 @@
-"""CLI tests for witness commands (PR-ENT-550)."""
+"""CLI tests for witness commands."""
 
 from __future__ import annotations
 

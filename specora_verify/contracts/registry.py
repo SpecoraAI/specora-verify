@@ -8,6 +8,10 @@ Each contract specifies:
 - schema_version: Semantic version (e.g., "1.0.0")
 - required_fields: Tuple of field names that must be present
 - hash_algorithm: Hash algorithm used (always "sha256")
+
+The field rules match the published JSON Schemas under docs/schemas/
+exactly: the same enums, the same required fields, and no other field
+(additionalProperties is false in every one).
 """
 
 from __future__ import annotations
@@ -39,6 +43,11 @@ class ManifestContract:
         """Return list of missing required fields."""
         return [f for f in self.required_fields if f not in data]
 
+    def unknown_fields(self, data: dict[str, Any]) -> list[str]:
+        """Return the fields the published schema does not allow, sorted."""
+        allowed = set(self.required_fields) | set(self.get_field_validators())
+        return sorted(f for f in data if f not in allowed)
+
     def get_field_validators(self) -> dict[str, tuple[str, re.Pattern[str] | None]]:
         """Return field validators based on spec_id.
 
@@ -49,7 +58,7 @@ class ManifestContract:
             return {
                 "id": ("uuid", UUID_PATTERN),
                 "org_id": ("uuid", UUID_PATTERN),
-                "root_type": ("enum:daily|monthly|window", None),
+                "root_type": ("enum:daily", None),
                 "root_hash": ("hex64", HEX_HASH_PATTERN),
                 "leaf_count": ("integer", None),
                 "period_start": ("iso8601_utc", TIMESTAMP_PATTERN),
@@ -60,10 +69,7 @@ class ManifestContract:
             return {
                 "id": ("uuid", UUID_PATTERN),
                 "org_id": ("uuid", UUID_PATTERN),
-                "snapshot_type": (
-                    "enum:window|calibration|region|drift|anomaly",
-                    None,
-                ),
+                "snapshot_type": ("enum:window", None),
                 "period_start": ("iso8601_utc", TIMESTAMP_PATTERN),
                 "period_end": ("iso8601_utc", TIMESTAMP_PATTERN),
                 "created_at": ("iso8601_utc", TIMESTAMP_PATTERN),
@@ -72,12 +78,12 @@ class ManifestContract:
             return {
                 "payload_schema_version": ("enum:1.0.0", None),
                 "root_hash": ("hex64", HEX_HASH_PATTERN),
-                "root_type": ("enum:daily|hourly|monthly", None),
+                "root_type": ("enum:daily", None),
                 "period_start": ("iso8601_utc", TIMESTAMP_PATTERN),
                 "period_end": ("iso8601_utc", TIMESTAMP_PATTERN),
                 "leaf_count": ("integer", None),
-                "first_seq": ("integer_or_null", None),
-                "last_seq": ("integer_or_null", None),
+                "first_seq": ("integer", None),
+                "last_seq": ("integer", None),
                 "manifest_hash": ("hex64", HEX_HASH_PATTERN),
                 "manifest_spec_id": ("enum:proof-manifest", None),
                 "manifest_schema_version": ("enum:1.0.0", None),
@@ -85,7 +91,7 @@ class ManifestContract:
                 "hash_algorithm_version": ("string", None),
                 "ledger_hash_algorithm": ("enum:sha256", None),
                 "ledger_hash_algorithm_version": ("string", None),
-                "org_id": ("uuid", UUID_PATTERN),  # Optional but validated if present
+                "org_id": ("uuid", UUID_PATTERN),
             }
         elif self.spec_id == "anchor-receipt":
             return {
@@ -140,6 +146,7 @@ ANCHOR_PAYLOAD_V1 = ManifestContract(
     schema_version="1.0.0",
     required_fields=(
         "payload_schema_version",
+        "org_id",
         "root_hash",
         "root_type",
         "period_start",

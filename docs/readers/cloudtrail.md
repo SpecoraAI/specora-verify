@@ -205,4 +205,3 @@ Leave the option out. Integrity of the export comes from running
 - Amazon Bedrock Automated Reasoning Checks — refer to AWS's current Bedrock Guardrails documentation for the AR Checks event shape.
 - CloudTrail log file validation — [Validating CloudTrail log file integrity](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html).
 - Specora wire spec v1.0 — [`docs/wire-spec-v1.0.md`](../wire-spec-v1.0.md).
-- Reader design notes — platform-repo `docs/strategy/b01-reader-design-notes-2026-Q2.md` §4 (CloudTrail-specific) and §9 (decisions log).

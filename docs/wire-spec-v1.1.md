@@ -1,6 +1,6 @@
-# Specora Wire Spec v1.1 (additive over v1.0 — demo lane)
+# Specora Wire Spec v1.1 (additive over v1.0)
 
-**Status:** Demo-lane additive revision. Investor-demo only — v1.0 remains the only spec ratified for production.
+**Status:** Additive revision for agent identity, issued so far only by the prelaunch DEMO-ROOT issuer. v1.0 remains the only spec ratified for production.
 **Version:** 1.1.0 (minor SemVer bump)
 **License:** Apache 2.0 (same as the `specora-verify` repository)
 **Canonical location:** `docs/wire-spec-v1.1.md` in [`SpecoraAI/specora-verify`](https://github.com/SpecoraAI/specora-verify)
@@ -17,7 +17,7 @@
 
 v1.0 ships the canonical evidence bundle (provider record stream → SHA-256 + Ed25519 signed bundle → independent verifier). v1.1 extends each record with an optional cryptographic claim about which agent produced the upstream action. Users of agent identity certificates want their evidence bundles to embed the agent's identity certificate so an auditor reviewing the bundle later can chain back to the issuer key.
 
-This is a Web PKI / Sigstore pattern: the issuer (Specora, demo lane) signs a short-lived cert that binds an agent's public key to an `(org_id, agent_id, identity_id)` subject. The agent's runtime embeds this cert in the upstream request envelope. The provider's compliance reader propagates it into the canonical bundle. The verifier's `validate_bundle_v1_1` checks the cert against an out-of-band issuer pubkey and surfaces a per-record verdict.
+This is a Web PKI / Sigstore pattern: the issuer (Specora, prelaunch DEMO-ROOT) signs a short-lived cert that binds an agent's public key to an `(org_id, agent_id, identity_id)` subject. The agent's runtime embeds this cert in the upstream request envelope. The provider's compliance reader propagates it into the canonical bundle. The verifier's `validate_bundle_v1_1` checks the cert against an out-of-band issuer pubkey and surfaces a per-record verdict.
 
 **No inline authorization.** Specora is not in the agent → relying-party path at action time. The cert is issued at registration; verification happens out-of-band against the bundle. Guardrail 0 from the AID epic suite §1.2 binds.
 
@@ -68,7 +68,7 @@ The `agent_identity` envelope is the Specora cert format `specora-aid-cert-v1`. 
 
 The envelope carries two distinct identity blocks. `subject` identifies the **agent** (within an org). `principal` identifies the **owner** that the agent acts on behalf of, including the owner's Ed25519 public key, which runtime authorization systems can use to verify what the owner signs. Specora attests the principal public key; Specora does not custody it and never sees or evaluates mandates.
 
-Every envelope MUST carry the `format = "specora-aid-cert-v1"` discriminator. The wire identifier is the same in both the prelaunch (DEMO-ROOT) and the future production (C01-rooted) issuance lanes; lane separation is enforced by the pinned `issuer_key_fingerprint`, not by the format string. Relying parties pin the issuer key they trust and reject envelopes signed by any other.
+Every envelope MUST carry the `format = "specora-aid-cert-v1"` discriminator. The wire identifier is the same in both the prelaunch (DEMO-ROOT) issuer and any later production issuer; lane separation is enforced by the pinned `issuer_key_fingerprint`, not by the format string. Relying parties pin the issuer key they trust and reject envelopes signed by any other.
 
 ### 3.3 Validation rules (verifier-side)
 
@@ -92,7 +92,7 @@ Tampering with any field — including the `principal` block — flips the verdi
 
 ### 3.4 Out-of-band issuer key delivery
 
-The verifier never contacts Specora to fetch the issuer pubkey. Relying parties pin the DEMO-ROOT issuer pubkey out-of-band — typical delivery is via a config value supplied with the deployment, or an entry in a transparency log when AID-980 ships. For the demo build the issuer pubkey is published alongside each vector set under `vectors/agent-identity/ISSUER.json` and `vectors/canonical-bundle/with-agent-identity/ISSUER.json`.
+The verifier never contacts Specora to fetch the issuer pubkey. Relying parties pin the DEMO-ROOT issuer pubkey out-of-band: typical delivery is via a config value supplied with the deployment, or an entry in a transparency log. For the prelaunch issuer the pubkey is published alongside each vector set under `vectors/agent-identity/ISSUER.json` and `vectors/canonical-bundle/with-agent-identity/ISSUER.json`.
 
 ---
 
@@ -108,13 +108,12 @@ The Frozen Canonicalizer remains at v1.0.0. SHA-256 byte-equality of v1.0 vector
 
 ---
 
-## 5. Demo-lane discipline (binding throughout)
+## 5. Rules that hold throughout
 
-- **Out-of-band always** — the verifier never contacts Specora at action time, regardless of v1.1 adoption.
-- **Adoption opt-in** — no v1.0 customer is forced to adopt v1.1. New surface is purely additive.
-- **DEMO-ROOT marker preserved** — issuer subject CN/OU/O always names the demo authority. No production root is exposed by v1.1.
-- **No banned phrases** — v1.1 spec text observes the AID program kill list documented in the platform repo's banned-phrases audit (Appendix C). v1.1 is the **issuer** surface, not an inline authorization surface; framing follows that distinction throughout.
-- **Banner** — every demo deployment that produces v1.1 bundles renders the "DEMO PREVIEW — NOT PRODUCT — Synthetic data only" banner per the freeze-exception §3.2.
+- **Out of band always**: the verifier never contacts Specora at action time, whether or not v1.1 is adopted.
+- **Adoption is opt-in**: no v1.0 producer has to adopt v1.1. The new surface is purely additive.
+- **DEMO-ROOT marker preserved**: the prelaunch issuer's subject CN/OU/O always names it as a pre-production authority. No production root is exposed by v1.1.
+- **Issuer surface only**: v1.1 describes who issued an agent identity, not an inline authorization decision.
 
 ---
 
@@ -122,7 +121,7 @@ The Frozen Canonicalizer remains at v1.0.0. SHA-256 byte-equality of v1.0 vector
 
 - **Schema** — [`docs/schemas/canonical-bundle-v1.1.json`](schemas/canonical-bundle-v1.1.json)
 - **Validator (Apache 2.0)** — [`specora_verify/wire_spec.py`](../specora_verify/wire_spec.py)
-- **AID-910 cert validator (Phase 1)** — [`specora_verify/agent_identity.py`](../specora_verify/agent_identity.py)
+- **Agent identity certificate validator**: [`specora_verify/agent_identity.py`](../specora_verify/agent_identity.py)
 - **Conformance tests** — [`tests/test_wire_spec_schemas.py`](../tests/test_wire_spec_schemas.py), [`tests/test_wire_spec_v1_1.py`](../tests/test_wire_spec_v1_1.py)
 - **Golden vectors** — `vectors/canonical-bundle/with-agent-identity/`
 
@@ -131,4 +130,4 @@ The Frozen Canonicalizer remains at v1.0.0. SHA-256 byte-equality of v1.0 vector
 ## 7. Change log
 
 - **Verifier 2.0.0 (unreleased)**: the reference validator (§3.3) reports a bundle valid only when it has at least one record and its outer signature verifies. The wire format is unchanged.
-- **v1.1.0 (2026-05-08)**: first demo-lane revision. Adds optional `agent_identity` field on records. Forward-compat with v1.0 ratified by `tests/test_wire_spec_schemas.py` running every v1.0 vector against the v1.1 schema.
+- **v1.1.0 (2026-05-08)**: first revision. Adds optional `agent_identity` field on records. Forward-compat with v1.0 ratified by `tests/test_wire_spec_schemas.py` running every v1.0 vector against the v1.1 schema.

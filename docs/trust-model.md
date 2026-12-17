@@ -224,7 +224,7 @@ statements overstated what was proved and are withdrawn.
 ## 6. Further reading
 
 - [wire-spec-v1.0.md](wire-spec-v1.0.md) — normative contract.
-- [wire-spec-v1.1.md](wire-spec-v1.1.md) — additive demo-lane revision (agent identity).
+- [wire-spec-v1.1.md](wire-spec-v1.1.md): additive revision (agent identity).
 - [readers/agent-identity.md](readers/agent-identity.md) — reader-side pass-through guide.
 - [versioning-policy.md](versioning-policy.md) — how the spec will
   evolve without breaking the trust model.

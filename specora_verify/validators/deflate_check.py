@@ -19,23 +19,31 @@ particular it refuses:
 
 The caller compares the length returned here with what zlib produced.
 
-Decoding work is budgeted per stream. Work is counted in units of at most
-about 0.07 microseconds each: ``BLOCK_WORK`` for each block, one per code
-length a dynamic block header declares, and, for each decoding table, one
-per code length plus ``LONG_CODE_WORK`` for each code longer than the first
-table level. Every table is charged, including one reused from the cache of
-tables already built, so the result never depends on what the process
-decoded before. Each stream may use ``ENTRY_FLOOR`` units plus
-``WORK_PER_BYTE`` units for each byte of its own declared size; nothing is
-shared or carried between streams. A stream that needs more is refused.
-``ENTRY_FLOOR`` is more than one dynamic block of any shape needs, so a
-short file in a single block of any kind passes. The test suite checks that
-zlib output at every level, strategy and memory level stays within the
-budget, so the time spent on a stream is bounded by its declared size, never
-by how many blocks or code tables it declares.
+Decoding work is budgeted per stream. Work is counted in units of about
+0.05 to 0.07 microseconds each (measured on the shapes that cost most):
+``BLOCK_WORK`` for each block, one per code length a dynamic block header
+declares, and, for each code set the stream has not used before, one per
+code length plus ``LONG_CODE_WORK`` for each code longer than the first
+table level; a code set among the last ``_SEEN_LIMIT`` the stream used
+costs ``REPEAT_TABLE_WORK``, so memory stays bounded however many blocks
+the stream has. The charge depends only on the stream itself, never
+on the process cache of tables already built, so the result never depends
+on what the process decoded before. Each stream may use ``ENTRY_FLOOR``
+units plus the smaller of ``WORK_PER_BYTE`` units per byte of its declared
+size and ``WORK_PER_INPUT_BYTE`` units per byte of the stream itself;
+nothing is shared or carried between streams. A stream that needs more is
+refused. ``ENTRY_FLOOR`` is more than one dynamic block of any shape needs,
+so a short file in a single block of any kind passes. The test suite checks
+that zlib output at every level, strategy and memory level stays within the
+budget. So the time spent on block and table work is bounded by the
+stream's own length, never by its declared size or by how many blocks or
+code tables it declares; the slowest honest zlib output costs about as much
+per compressed byte as any shape the budget lets through.
 """
 
 from __future__ import annotations
+
+from collections import OrderedDict
 
 _LEN_BASE = (3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
              115, 131, 163, 195, 227, 258)  # fmt: skip
@@ -56,6 +64,12 @@ class DeflateRefusedError(Exception):
 
 BLOCK_WORK = 12
 LONG_CODE_WORK = 6
+# A code set this stream already used costs this much again (the header that
+# declares it was read and charged separately).
+REPEAT_TABLE_WORK = 8
+# Work per compressed byte: honest zlib output needs at most 16.9 (Huffman-only
+# strategy, memLevel 1, on sparse data), so 20 leaves a margin.
+WORK_PER_INPUT_BYTE = 20
 WORK_PER_BYTE = 6
 # One dynamic block costs at most BLOCK_WORK + 19 + 316 (its header) plus
 # 19 + 286 * (1 + LONG_CODE_WORK) + 30 * (1 + LONG_CODE_WORK) (its tables):
@@ -63,9 +77,17 @@ WORK_PER_BYTE = 6
 ENTRY_FLOOR = 4096
 
 
-def work_allowed(declared_size: int) -> int:
-    """Decoding work one stream of ``declared_size`` output bytes may use."""
-    return ENTRY_FLOOR + WORK_PER_BYTE * declared_size
+def work_allowed(declared_size: int, compressed_size: int | None = None) -> int:
+    """Decoding work one stream may use.
+
+    ``ENTRY_FLOOR`` plus the smaller of ``WORK_PER_BYTE`` per declared output
+    byte and ``WORK_PER_INPUT_BYTE`` per compressed byte, so a large declared
+    size never buys more work than the stream's own length allows.
+    """
+    per_output = WORK_PER_BYTE * declared_size
+    if compressed_size is None:
+        return ENTRY_FLOOR + per_output
+    return ENTRY_FLOOR + min(per_output, WORK_PER_INPUT_BYTE * compressed_size)
 
 
 # Bit reversal of one byte; a code of up to 15 bits is reversed two bytes at a time.
@@ -87,12 +109,23 @@ _ROOT_BITS = 9
 # set in many blocks reuses one table. Cleared when it grows past the limit.
 _CACHE: dict[tuple[bool, tuple[int, ...]], tuple[list[int], int]] = {}
 _CACHE_LIMIT = 256
+# Code sets a stream remembers for the repeat price: the most recently used
+# ones only, so memory does not grow with the number of blocks. A set the
+# stream used longer ago is charged in full again, which only ever charges
+# more, and the charge still depends only on the stream.
+_SEEN_LIMIT = 256
+_Key = tuple[bool, tuple[int, ...]]
 
 
-def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[tuple[list[int], int], int]:
+def _table(
+    lengths: list[int] | tuple[int, ...], kind: str, seen: OrderedDict[_Key, None]
+) -> tuple[tuple[list[int], int], int]:
     """Decoding table for a code set with the bits its first level uses, and its work.
 
-    The work is the same whether the table is built or taken from the cache.
+    The work depends only on the stream: a code set this stream already used
+    among its last ``_SEEN_LIMIT`` code sets (recorded in ``seen``) costs
+    ``REPEAT_TABLE_WORK``, any other its full cost, whether or not the
+    process cache already holds it.
 
     A first-level entry is ``(symbol << 4) | code_length`` for a code no longer
     than the first level, 0 for a bit pattern no code starts with, or
@@ -106,6 +139,12 @@ def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[tuple[list[
         if len(_CACHE) >= _CACHE_LIMIT:
             _CACHE.clear()
         _CACHE[key] = built
+    if key in seen:
+        seen.move_to_end(key)
+        return built, REPEAT_TABLE_WORK
+    seen[key] = None
+    if len(seen) > _SEEN_LIMIT:
+        seen.popitem(last=False)
     root = built[1]
     work = len(lengths) + LONG_CODE_WORK * sum(map(root.__lt__, lengths))
     return built, work
@@ -157,8 +196,8 @@ def _build_table(lengths: tuple[int, ...], kind: str) -> tuple[list[int], int]:
     return table, root
 
 
-_FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed")[0]
-_FIXED_DIST = _table([5] * 32, "fixed")[0]
+_FIXED_LIT = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8, "fixed", OrderedDict())[0]
+_FIXED_DIST = _table([5] * 32, "fixed", OrderedDict())[0]
 
 
 class _Bits:
@@ -211,7 +250,7 @@ class _Bits:
 
 
 def _code_lengths(
-    bits: _Bits,
+    bits: _Bits, seen: OrderedDict[_Key, None]
 ) -> tuple[tuple[list[int], int], tuple[list[int], int] | None, int]:
     """Read a dynamic block header: its two decoding tables and the work it took."""
     hlit = bits.take(5) + 257
@@ -222,7 +261,7 @@ def _code_lengths(
     cl = [0] * 19
     for i in range(hclen):
         cl[_CL_ORDER[i]] = bits.take(3)
-    (table, maxbits), work = _table(cl, _CODES)
+    (table, maxbits), work = _table(cl, _CODES, seen)
     mask = (1 << maxbits) - 1
     total = hlit + hdist
     work += hclen + total
@@ -255,7 +294,7 @@ def _code_lengths(
     dist = lengths[hlit:]
     if lit[256] == 0:
         raise DeflateRefusedError("has a block with no end-of-block code")
-    lit_table, lit_work = _table(lit, _LITERALS)
+    lit_table, lit_work = _table(lit, _LITERALS, seen)
     work += lit_work
     if not any(dist):
         if hlit > 257:
@@ -264,7 +303,7 @@ def _code_lengths(
                 "some inflaters refuse"
             )
         return lit_table, None, work
-    dist_table, dist_work = _table(dist, _DISTANCES)
+    dist_table, dist_work = _table(dist, _DISTANCES, seen)
     return lit_table, dist_table, work + dist_work
 
 
@@ -344,9 +383,9 @@ def check_deflate(data: bytes | memoryview, limit: int) -> int:
     ``limit`` is the stream's declared size. Raises DeflateRefusedError for a
     stream outside the accepted forms, for output longer than ``limit``, for
     bytes after the final block, or for a stream that needs more decoding
-    work than ``work_allowed(limit)``.
+    work than ``work_allowed(limit, len(data))``.
     """
-    return walk(data, limit, work_allowed(limit))[0]
+    return walk(data, limit, work_allowed(limit, len(data)))[0]
 
 
 def walk(data: bytes | memoryview, limit: int, allowed: int) -> tuple[int, int]:
@@ -355,6 +394,7 @@ def walk(data: bytes | memoryview, limit: int, allowed: int) -> tuple[int, int]:
     Returns the decoded length and the work units the walk used.
     """
     remaining = allowed
+    seen: OrderedDict[_Key, None] = OrderedDict()
     bits = _Bits(data)
     produced = 0
     final = 0
@@ -380,7 +420,7 @@ def walk(data: bytes | memoryview, limit: int, allowed: int) -> tuple[int, int]:
         elif kind == 1:
             produced = _codes(bits, _FIXED_LIT, _FIXED_DIST, produced, limit)
         elif kind == 2:
-            lit, dist, work = _code_lengths(bits)
+            lit, dist, work = _code_lengths(bits, seen)
             remaining -= work
             produced = _codes(bits, lit, dist, produced, limit)
         else:

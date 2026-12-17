@@ -115,3 +115,38 @@ def test_the_documents_name_the_one_exception():
         text = (root / doc).read_text()
         assert "--expect-anchor-key-id" in text, doc
         assert "anchor_key_id" in text, doc
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["verify-external-anchor", "verify-external-anchor-chain"],
+)
+def test_output_says_the_chain_head_signature_is_not_checked(command, tmp_path, capsys):
+    from specora_verify.validators.external_anchor import CHAIN_HEAD_NOTE
+
+    world = World(tmp_path)
+    anchor = _anchor(1, GENESIS, world.key)
+    if command == "verify-external-anchor":
+        target = _write(tmp_path / "a.json", anchor)
+    else:
+        folder = tmp_path / "chain"
+        folder.mkdir()
+        _write(folder / "anchor-1.json", anchor)
+        target = folder
+    code, out = _run(["--format", "json", command, str(target), *_pinned(world)], capsys)
+    assert code == 0, out
+    assert json.loads(out)["chain_head_signature_check"] == {
+        "checked": False,
+        "note": CHAIN_HEAD_NOTE,
+    }
+    code, out = _run([command, str(target), *_pinned(world)], capsys)
+    assert code == 0, out
+    line = next(x for x in out.splitlines() if x.startswith("Chain head sig:"))
+    assert "NOT checked" in line
+
+
+def test_anchor_results_say_the_chain_head_signature_is_not_checked(tmp_path):
+    key = ed25519.Ed25519PrivateKey.generate()
+    result = verify_external_anchor(_anchor(1, GENESIS, key), key.public_key().public_bytes_raw())
+    assert result.valid
+    assert result.to_dict()["chain_head_signature_checked"] is False

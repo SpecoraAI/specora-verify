@@ -1,12 +1,10 @@
-"""AID-980 — Public transparency log + inclusion-proof tool (demo lane).
+"""Transparency log and inclusion-proof tool for agent identity events.
 
 Apache 2.0.
 
-Append-only Merkle-tree-backed log of every issuance / rotation /
-revocation event for the AID-9xx investor-demo lane. Sigstore Rekor
-is the design model; this is a stripped-down filesystem-only variant
-suitable for the demo window. Production transparency log
-(``transparency.specora.ai``) is post-K14 work.
+Append-only, Merkle-tree-backed log of agent identity issuance, rotation
+and revocation events. Sigstore Rekor is the design model; this is a
+filesystem-only variant. No hosted log is published.
 
 Wire-level format (one JSON file per epoch under
 ``transparency/<epoch_id>/``):
@@ -31,12 +29,12 @@ Invariants:
   ``merkle_root_hash`` is the binary Merkle tree root over leaf hashes
   in seq order, hashed with SHA-256.
 * **Format identifier load-bearing** — every entry carries
-  ``format = "specora-aid-tlog-v1-demo"``. The ``-demo`` suffix is
-  intentional; production format will revise.
+  ``format = "specora-aid-tlog-v1-demo"``. The identifier is part of
+  the format and is kept exactly as written; a later format would use
+  a new identifier.
 
-Doctrine: out-of-band always. Reading the log requires no contact
-with Specora. The relying party fetches the log over plain HTTP from
-the demo subdomain (``demo.specora.ai/transparency-log/``).
+Reading the log requires no contact with Specora: the relying party
+reads the two files per epoch from wherever they were copied.
 """
 
 from __future__ import annotations
@@ -179,17 +177,15 @@ def verify_inclusion_proof(proof: InclusionProof) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# On-disk transparency log (filesystem-backed for the demo)
+# On-disk transparency log (filesystem-backed)
 # ---------------------------------------------------------------------------
 
 
 class TransparencyLog:
     """Append-only filesystem-backed transparency log.
 
-    Demo-equivalent of Sigstore Rekor — same wire-level shape, same
-    Merkle linkage, same out-of-band fetch posture. Production
-    deployment swaps the filesystem store for an HTTP-fronted append-
-    only blob store.
+    Follows the shape of Sigstore Rekor: Merkle linkage over entries,
+    read without contacting the operator.
     """
 
     def __init__(self, root_dir: Path | str) -> None:
@@ -209,10 +205,8 @@ class TransparencyLog:
     ) -> TransparencyLogEntry:
         """Append a new entry to ``epoch_id``. Allocates seq atomically.
 
-        Caller must serialize calls per epoch — concurrent appends to
-        the same epoch must be coordinated by the caller (in the
-        platform service, the AID-960 service-layer transaction
-        provides the natural serialization).
+        The caller must serialize calls per epoch: concurrent appends
+        to the same epoch are not coordinated here.
         """
         epoch_dir = self.root_dir / epoch_id
         epoch_dir.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,7 @@ CI gate that makes the wire spec non-aspirational — if any schema
 fails to validate any shipped vector, the whole suite fails and a
 commit is blocked.
 
-Added by the 2026-04-15 A02 emergency remediation session alongside
+Added on 2026-04-15 alongside
 ``docs/wire-spec-v1.0.md`` v1.0.0.
 """
 
@@ -121,7 +121,7 @@ def test_schema_validates_vector(schema_name: str, vector_rel: str) -> None:
 def test_all_schemas_have_expected_metadata() -> None:
     """Every schema under docs/schemas/ must declare $schema, $id, title, description.
 
-    Drift-check semantic (tightened -> loosened on 2026-04-15 under EPIC-B02):
+    Drift-check semantic (tightened -> loosened on 2026-04-15):
     this check asserts every schema has **at least one** reference in
     SCHEMA_VECTOR_PAIRS. It was loosened from a strict 1:1 count match to
     "every schema referenced at least once" so new schemas like

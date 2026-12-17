@@ -43,7 +43,7 @@ def _load_sample() -> dict:
 def test_sample_exists_and_is_demo_lane() -> None:
     cert = _load_sample()
     assert cert["format"] == "specora-aid-cert-v1"
-    # Demo-lane labeling must be unmistakable in the artifact itself.
+    # Pre-production labeling must be unmistakable in the artifact itself.
     assert cert["issuer"]["organizational_unit"] == "for-demo-only-not-production"
 
 

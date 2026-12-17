@@ -202,7 +202,7 @@ class TestCLIBundleVerify:
 
 
 class TestCLIExitCodes:
-    """Tests for CLI exit code contract (RCP-96)."""
+    """Tests for CLI exit code contract."""
 
     def test_exit_pass_is_zero(self) -> None:
         """EXIT_PASS must be 0."""

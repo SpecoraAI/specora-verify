@@ -1,4 +1,4 @@
-"""Canonical evidence bundle schema compliance tests (EPIC-B02).
+"""Canonical evidence bundle schema compliance tests.
 
 Validates the canonical-bundle-v1.0 JSON Schema against:
 
@@ -9,7 +9,7 @@ Validates the canonical-bundle-v1.0 JSON Schema against:
 3. Canonical-equivalence invariants: byte-identical re-canonicalization
    across runs and across readers for structurally-equivalent input.
 
-This is the wire-spec compliance gate for EPIC-B02: it ensures the
+This is the wire-spec compliance gate: it ensures the
 reader → normalizer → ledger → signer → verifier pipeline shares one
 schema and that the schema is not cosmetic. It mirrors the test
 pattern from tests/test_wire_spec_schemas.py.

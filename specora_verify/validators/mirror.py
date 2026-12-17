@@ -1,4 +1,4 @@
-"""Multi-surface mirror verification (PR-ENT-540).
+"""Multi-surface mirror verification.
 
 Fetches external anchors from multiple surfaces and cross-checks consistency.
 

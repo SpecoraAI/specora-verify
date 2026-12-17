@@ -27,6 +27,7 @@ from specora_verify.validators.bundle import verify_bundle
 from specora_verify.validators.deflate_check import (
     ENTRY_FLOOR,
     WORK_PER_BYTE,
+    WORK_PER_INPUT_BYTE,
     check_deflate,
     walk,
     work_allowed,
@@ -422,20 +423,85 @@ def test_one_dynamic_block_of_any_shape_fits_the_floor():
 
 
 def test_every_zlib_setting_stays_within_the_budget():
+    """Both limits hold with a margin: per declared byte and per compressed byte."""
     rnd = random.Random(3)
+    sparse = random.Random(7)
     datas = [
         b"".join(b'{"id":%d,"v":%f,"name":"user%d"}\n' % (i, rnd.random(), i * 31 % 977)
                  for i in range(4000)),
         b" ".join(b"%d" % (i * 7919 % 100_003) for i in range(40_000)),
         rnd.randbytes(150_000),
         bytes(150_000),
+        bytes(sparse.randrange(256) if sparse.random() < 0.02 else 0 for _ in range(150_000)),
     ]  # fmt: skip
-    worst = 0.0
+    per_output = per_input = 0.0
     for data in datas:
         for level in (1, 6, 9):
             for strategy in range(5):
                 for mem_level in (1, 8):
-                    c = zlib.compressobj(level, zlib.DEFLATED, -15, mem_level, strategy)
-                    stream = c.compress(data) + c.flush()
-                    worst = max(worst, _work(stream, len(data)) / len(data))
-    assert worst < 0.8 * WORK_PER_BYTE, worst
+                    for wbits in (-9, -15):
+                        c = zlib.compressobj(level, zlib.DEFLATED, wbits, mem_level, strategy)
+                        stream = c.compress(data) + c.flush()
+                        used = _work(stream, len(data))
+                        per_output = max(per_output, used / len(data))
+                        per_input = max(per_input, max(0, used - ENTRY_FLOOR) / len(stream))
+                        assert check_deflate(stream, len(data)) == len(data)
+    assert per_output < 0.8 * WORK_PER_BYTE, per_output
+    assert per_input < 0.9 * WORK_PER_INPUT_BYTE, per_input
+
+
+def test_a_large_declared_size_does_not_buy_work_beyond_the_stream_length(monkeypatch):
+    """Blocks that each declare a new wide code set: the work allowed is set by
+    the stream's own length, however large the declared size. The shape needs
+    about 13 units per compressed byte, as much as honest zlib output may
+    (16.9), so it fits the cap of 20; with a cap below its cost it is refused."""
+    rnd = random.Random(5)
+    dist = [j + 1 for j in range(15)] + [15]
+    count = 400
+    w = _Bits()
+    for i in range(count):
+        _empty_dynamic_block(w, 1 if i == count - 1 else 0, _wide_lengths(rnd), dist)
+    stream = w.bytes()
+    used = _work(stream, 0)
+    assert work_allowed(10**9, len(stream)) == ENTRY_FLOOR + WORK_PER_INPUT_BYTE * len(stream)
+    assert used <= work_allowed(10**9, len(stream)) < work_allowed(10**9) // 1000
+    monkeypatch.setattr(deflate_check, "WORK_PER_INPUT_BYTE", (used - ENTRY_FLOOR) // len(stream))
+    with pytest.raises(deflate_check.DeflateRefusedError):
+        check_deflate(stream, 10**9)
+
+
+@pytest.mark.parametrize("step", [16, 32, 256])
+@pytest.mark.parametrize("strategy", [0, 1, 2])
+def test_flushed_zlib_output_is_accepted(step, strategy):
+    rnd = random.Random(1)
+    data = b"".join(b'{"id":%d,"v":%f}\n' % (i, rnd.random()) for i in range(3000))
+    c = zlib.compressobj(6, zlib.DEFLATED, -15, 8, strategy)
+    stream = b"".join(
+        c.compress(data[k : k + step]) + c.flush(zlib.Z_SYNC_FLUSH)
+        for k in range(0, len(data), step)
+    )
+    stream += c.flush()
+    assert check_deflate(stream, len(data)) == len(data)
+
+
+def test_memory_does_not_grow_with_the_number_of_code_sets():
+    """A stream of many distinct code sets keeps only the last _SEEN_LIMIT."""
+    import tracemalloc
+
+    def peak(blocks: int) -> int:
+        rnd = random.Random(5)
+        dist = [j + 1 for j in range(15)] + [15]
+        w = _Bits()
+        for i in range(blocks):
+            _empty_dynamic_block(w, 1 if i == blocks - 1 else 0, _wide_lengths(rnd), dist)
+        stream = w.bytes()
+        deflate_check._CACHE.clear()
+        tracemalloc.start()
+        try:
+            walk(stream, 0, 10**15)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    small, large = peak(1000), peak(4000)
+    assert large < small * 1.5, (small, large)

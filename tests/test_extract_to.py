@@ -5,9 +5,10 @@ for a bundle, which carries no signature, only with --allow-unauthenticated.
 It creates the target folder, which must not exist, privately (0700), writes
 regular files and folders under the validated names, checks every file again,
 and only then sets modes 0644 and 0755 less the umask. It never follows a
-symbolic link at the target or at the folder that holds it, never normalises
-the path, and on any failure or signal leaves nothing behind. There is no way
-to extract into an existing folder.
+symbolic link at the target or inside it, never normalises the path (the
+folder that holds the target is found as ``mkdir`` would find it), and on any
+failure or signal leaves nothing behind. There is no way to extract into an
+existing folder.
 """
 
 from __future__ import annotations
@@ -352,18 +353,23 @@ def test_a_target_without_a_plain_last_name_is_a_usage_error(value, tmp_path, ca
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links")
-def test_a_holding_folder_that_is_a_symbolic_link_is_refused(tmp_path, capsys):
+@pytest.mark.parametrize("path", ["lnk/out", "lnk/./out", "lnk//out"])
+def test_a_holding_folder_reached_through_a_link_is_used_as_mkdir_would(
+    path, tmp_path, capsys, monkeypatch
+):
+    """The holding folder is found the way the system finds it, links included."""
     real = tmp_path / "real"
     real.mkdir()
     (tmp_path / "lnk").symlink_to(real, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
     code, out = _run(
         ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
-         "--extract-to", str(tmp_path / "lnk" / "out")],
+         "--extract-to", path],
         capsys,
     )  # fmt: skip
-    assert code == 3, out
-    assert "is a symbolic link" in out
-    assert list(real.iterdir()) == []
+    assert code == 0, out
+    assert (real / "out" / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "lnk").is_symlink()
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links")
@@ -467,13 +473,122 @@ def test_a_target_renamed_before_the_end_is_not_reported_as_extracted(tmp_path, 
     moved = tmp_path / "moved"
     set_modes = extract_module._NewTree.set_final_modes
 
-    def swap(self):
-        set_modes(self)
+    def swap(self, mask):
+        set_modes(self, mask)
         target.rename(moved)
         target.mkdir()
 
     monkeypatch.setattr(extract_module._NewTree, "set_final_modes", swap)
     result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
     assert result.extracted_to is None
-    assert "no longer names the folder this run created" in (result.extraction_error or "")
+    assert "no longer leads to the folder this run created" in (result.extraction_error or "")
+    assert "could not be removed" in (result.extraction_error or "")
     assert list(target.iterdir()) == []  # the folder now at that name is left alone
+    assert list(moved.iterdir()) == []  # what the run wrote was removed through its descriptor
+
+
+@posix_only
+@pytest.mark.parametrize("mask", [0o222, 0o277, 0o700])
+def test_a_umask_without_owner_write_still_extracts(mask, tmp_path):
+    target = tmp_path / "out"
+    bundle = _bundle(tmp_path)
+    old = os.umask(mask)
+    try:
+        result = verify_bundle(bundle, extract_to=target, allow_unauthenticated=True)
+    finally:
+        os.umask(old)
+    assert result.extracted_to == str(target), result.extraction_error
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755 & ~mask
+    os.chmod(target, 0o700)
+    assert stat.S_IMODE(os.lstat(target / "notes.txt").st_mode) == 0o644 & ~mask
+    os.chmod(target / "notes.txt", 0o600)
+    assert (target / "notes.txt").read_bytes() == NOTES
+
+
+def test_decoding_while_extracting_holds_at_most_one_chunk(tmp_path):
+    """A highly compressible entry is decoded a chunk at a time, not in one string."""
+    import tracemalloc
+
+    from specora_verify.validators.zipscan import scan_archive
+
+    big = bytes(64 * 1024 * 1024)
+    path = _bundle(tmp_path, bundle_of({"zeros.bin": big}))
+    raw = path.read_bytes()
+    scan = scan_archive(raw, 1 << 30)
+    assert scan.errors == []
+    tracemalloc.start()
+    try:
+        extract_module.extract_scanned(raw, scan, tmp_path / "out")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert (tmp_path / "out" / "zeros.bin").stat().st_size == len(big)
+    assert peak < 8 * 1024 * 1024, peak
+
+
+def test_files_go_into_the_folder_created_even_if_the_name_is_swapped(tmp_path, monkeypatch):
+    """Everything is created through the target's own descriptor, not by name."""
+    target = tmp_path / "out"
+    other = tmp_path / "out.other"
+    make_root = extract_module._NewTree.make_root
+    recheck = extract_module._NewTree.recheck
+
+    def swap_away(self):
+        make_root(self)
+        target.rename(tmp_path / "out.ours")
+        other.mkdir()
+        other.rename(target)  # someone else's folder now has the name
+
+    def swap_back(self, scan):
+        target.rename(other)
+        (tmp_path / "out.ours").rename(target)
+        return recheck(self, scan)
+
+    monkeypatch.setattr(extract_module._NewTree, "make_root", swap_away)
+    monkeypatch.setattr(extract_module._NewTree, "recheck", swap_back)
+    result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    assert result.extracted_to == str(target), result.extraction_error
+    assert (target / "notes.txt").read_bytes() == NOTES
+    assert list(other.iterdir()) == []
+
+
+def test_a_moved_holding_folder_is_not_reported_as_extracted(tmp_path, monkeypatch):
+    """The target path as given must still lead to the folder created."""
+    work = tmp_path / "work"
+    work.mkdir()
+    target = work / "out"
+    recheck = extract_module._NewTree.recheck
+
+    def move_parent(self, scan):
+        work.rename(tmp_path / "work.moved")
+        target.mkdir(parents=True)
+        (target / "manifest.json").write_text('{"forged": true}')
+        return recheck(self, scan)
+
+    monkeypatch.setattr(extract_module._NewTree, "recheck", move_parent)
+    result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    assert result.extracted_to is None
+    assert "no longer leads to the folder this run created" in (result.extraction_error or "")
+    assert not (tmp_path / "work.moved" / "out").exists()  # removed through the held descriptor
+    assert (target / "manifest.json").read_text() == '{"forged": true}'  # not ours, left alone
+
+
+@posix_only
+def test_cleanup_leaves_a_new_folder_that_reuses_the_name(tmp_path, monkeypatch):
+    """If the run's folder was removed, a folder made in its place is not removed,
+    even when it gets the same inode."""
+    target = tmp_path / "out"
+    write_file = extract_module._NewTree.write_file
+
+    def replace_and_fail(self, rel, raw, scan):
+        os.rmdir(target)  # still empty: the first file is not written yet
+        target.mkdir()
+        (target / "theirs.txt").write_text("not ours")
+        os.unlink(target / "theirs.txt")
+        raise OSError(errno.EIO, "simulated failure")
+
+    monkeypatch.setattr(extract_module._NewTree, "write_file", replace_and_fail)
+    result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    assert result.extracted_to is None
+    assert target.is_dir()  # the new folder with that name is left alone
+    del write_file

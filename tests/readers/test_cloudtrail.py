@@ -1,7 +1,6 @@
 """Tests for the AWS CloudTrail Lake (Bedrock AR Checks) reader.
 
-Covers the five categories defined in the B01 reader design doc
-(platform-repo ``docs/strategy/b01-reader-design-notes-2026-Q2.md`` §8):
+Covers five categories:
 registry, minimal roundtrip, hypothesis determinism, realistic-complex,
 malformed graceful failure. The CLI integration test for this reader
 lives in ``tests/test_cli_read.py`` alongside the Anthropic CLI tests.
@@ -12,7 +11,7 @@ as ``tests/test_wire_spec_schemas.py``. The CloudTrail reader bundle is
 a provider-shape envelope (``{metadata, records}``) that is distinct
 from the eight canonical wire-spec payload schemas in ``docs/schemas/``;
 this distinction is recorded in the design-notes §9 decisions log as a
-known divergence deferred to EPIC-B02 (canonical reader bundle schema).
+known divergence deferred to the canonical bundle schema (canonical reader bundle schema).
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ from specora_verify.readers.cloudtrail import CloudTrailReader, _split_model_id
 # every reader produces today. Kept in the test module (not in
 # ``docs/schemas/``) because the eight canonical schemas there are the
 # wire-spec payload shapes, not the per-reader bundle envelope; the
-# canonical reader-bundle schema is deferred to EPIC-B02.
+# canonical reader-bundle schema is deferred to the canonical bundle schema.
 _READER_BUNDLE_SCHEMA: dict = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Specora reader bundle payload (CloudTrail)",
@@ -397,7 +396,7 @@ def test_public_key_passed_surfaces_ignore_warning(
 ) -> None:
     """A user who passes --public-key must be told CloudTrail ignores it.
 
-    Closes B01 CloudTrail session 1 IAP advisory finding #2 — rather than
+    Rather than
     silently ignoring the flag, the reader records an explicit warning
     that CloudTrail has no per-event signatures and points to the log
     file validation mechanism.
@@ -436,7 +435,7 @@ def test_bundle_payload_matches_reader_bundle_schema(cloudtrail_complex: Path) -
     Uses the same validator pattern as ``tests/test_wire_spec_schemas.py``
     — load schema, instantiate a draft-2020-12 validator, call
     ``.validate(payload)``. The schema is inline (see top of this file)
-    because the canonical reader-bundle schema is deferred to EPIC-B02.
+    because the canonical reader-bundle schema is deferred to the canonical bundle schema.
     """
     reader = get_reader("cloudtrail")
     result = reader.read(

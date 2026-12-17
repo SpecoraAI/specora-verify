@@ -20,11 +20,11 @@ reader. One file per provider, same structure everywhere:
 
 | Reader | CLI | Docs | Fixtures | Status |
 |---|---|---|---|---|
-| Anthropic Claude Enterprise Compliance API | `specora-verify read anthropic` | [anthropic.md](anthropic.md) | [`tests/fixtures/anthropic/`](../../tests/fixtures/anthropic/) | shipped 2026-04-15 (A03) |
-| AWS CloudTrail Lake + Bedrock Automated Reasoning Checks | `specora-verify read cloudtrail` | [cloudtrail.md](cloudtrail.md) | [`tests/fixtures/cloudtrail/`](../../tests/fixtures/cloudtrail/) | shipped 2026-04-15 (B01 #1) |
-| Azure Confidential Ledger (entries + receipts, TEE attestation extracted) | `specora-verify read azure-cl` | [azure_cl.md](azure_cl.md) | [`tests/fixtures/azure_cl/`](../../tests/fixtures/azure_cl/) | shipped 2026-04-15 (B01 #2) |
+| Anthropic Claude Enterprise Compliance API | `specora-verify read anthropic` | [anthropic.md](anthropic.md) | [`tests/fixtures/anthropic/`](../../tests/fixtures/anthropic/) | shipped 2026-04-15 |
+| AWS CloudTrail Lake + Bedrock Automated Reasoning Checks | `specora-verify read cloudtrail` | [cloudtrail.md](cloudtrail.md) | [`tests/fixtures/cloudtrail/`](../../tests/fixtures/cloudtrail/) | shipped 2026-04-15 |
+| Azure Confidential Ledger (entries + receipts, TEE attestation extracted) | `specora-verify read azure-cl` | [azure_cl.md](azure_cl.md) | [`tests/fixtures/azure_cl/`](../../tests/fixtures/azure_cl/) | shipped 2026-04-15 |
 
-## Planned (B01 reader suite, Q3 2026)
+## Planned
 
 | Reader | Upstream source |
 |---|---|
@@ -38,10 +38,8 @@ fixture directory plus one doc file here — see [anthropic.md](anthropic.md)
 and [`specora_verify/readers/anthropic.py`](../../specora_verify/readers/anthropic.py)
 for the canonical worked example.
 
-The convention-agnostic design doc that governs the reader pattern
-lives in the internal Specora platform repo at
-`docs/strategy/b01-reader-design-notes-2026-Q2.md` and is linked from
-the epic suite entry for EPIC-A03 / EPIC-B01.
+The reader pattern is defined by `ReaderProtocol` and the `@reader`
+registry in `specora_verify/readers/__init__.py`.
 
 ## CLI dispatch layer — `_dispatch_read`
 
@@ -59,11 +57,9 @@ add a subparser and a one-line `cmd_read_<name>` wrapper that delegates
 to `_dispatch_read` — and every new reader inherits identical CLI
 behavior without re-implementing the output path.
 
-A reader that needs to bypass `_dispatch_read` — different argument
-shape, non-canonical output, or a custom exit-code contract — requires
-a design note in the platform-repo
-`docs/strategy/b01-reader-design-notes-2026-Q2.md` decisions log with
-CEO + Engineering lead sign-off. Silent forks of the dispatch layer are
+A reader that needs to bypass `_dispatch_read` (different argument
+shape, non-canonical output, or a custom exit-code contract) needs a
+design note reviewed by the maintainers first. Silent forks of the dispatch layer are
 the exact failure mode this contract exists to prevent; future reader
 sessions (Azure Confidential Ledger, OpenAI Compliance Platform,
 LangSmith Fleet) inherit the contract and do not re-open it.

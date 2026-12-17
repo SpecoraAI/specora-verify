@@ -385,7 +385,7 @@ class AnthropicReader:
         if isinstance(tool_invocations, list) and tool_invocations:
             mapped["tool_invocations"] = tool_invocations
 
-        # AID-940: agent identity pass-through (Wire Spec v1.1).
+        # Agent identity pass-through (Wire Spec v1.1).
         # Anthropic's Compliance API does not natively surface the
         # Specora agent-identity claim, so the SDK-side path embeds the
         # cert envelope under either:

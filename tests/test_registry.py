@@ -1,4 +1,4 @@
-"""Unit tests for registry snapshot validation (PR-ENT-560)."""
+"""Unit tests for registry snapshot validation."""
 
 from __future__ import annotations
 

@@ -117,6 +117,13 @@ producer cannot change, such as your CI configuration.
   `--expect-anchor-key-id KEY_ID` to all four anchor commands; any other
   value then fails, exit 2. Even a match is a label check: the key itself
   is pinned with `--expect-fingerprint`.
+- **Chain head signature not checked.** An external anchor's
+  `chain_head_signature` and `chain_head_key_id` are covered by
+  `anchor_hash`, but no command checks the chain head signature, because
+  the format does not define the key for it. The output of the anchor
+  commands says so (`chain_head_signature_check` in JSON, a
+  `Chain head sig:` line in text); do not read a passing anchor as a
+  checked chain head signature.
 - **Abbreviated options.** `--fo json` and other shortened option names are
   a usage error, exit 3; write each option in full.
 - **Revocation lists** that name a key more than once with different
@@ -147,24 +154,30 @@ producer cannot change, such as your CI configuration.
   less the umask). `DIR` must not exist; nothing extracts into an existing
   folder. The path rule: the path is used as given, never normalised. Its
   last part must be a plain name (not empty, `.` or `..`). The rest of the
-  path, or `.` when there is none, names the folder that holds `DIR`; it is
-  opened once with `O_DIRECTORY` and `O_NOFOLLOW`, so the system resolves
-  it (`lnk/../out` lands where `mkdir lnk/../out` would put it) and a
-  holding folder whose own last part is a symbolic link is refused. `DIR`
-  is created inside it with mode 0700; every folder and file is created
-  inside `DIR` relative to an open folder descriptor, files with
-  `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600. When all are written,
-  each file is opened again, checked to be the one created and hashed
-  again; only then are modes 0644 and 0755 (less the umask) set and
-  success reported. On any failure, or SIGINT, SIGTERM or SIGHUP, the run
-  removes what it created, newest first, `DIR` included. A run killed with
-  SIGKILL can leave `DIR` behind, still mode 0700. A target that exists or
-  cannot be created is a usage error (exit 3) reported before verification.
-  Threat model: another program running as the same user can change any
-  file that user owns, including the files being written, and that is
-  outside what extraction protects against; its guarantee is that the tree
-  matched the verified bytes at its own final check and that it never
-  writes outside `DIR` or follows a symbolic link inside it. Extract with
+  path, or `.` when there is none, names the folder that holds `DIR`. The
+  system finds that folder exactly as `mkdir DIR` would, symbolic links
+  included: `lnk/out`, `lnk/./out` and `/tmp/out` on macOS (where `/tmp` is
+  a link) all work, and `lnk/../out` lands where `mkdir lnk/../out` would
+  put it. The holding folder is opened once and used by descriptor from
+  then on, so a link in its path cannot redirect anything later. `DIR` is created inside it, opened once without
+  following a link, checked to be an empty folder owned by you, and set to
+  mode 0700; every folder and file is created inside `DIR` relative to that
+  descriptor, files with `O_CREAT | O_EXCL | O_NOFOLLOW`, folders 0700 and
+  files 0600 whatever the umask. When all are written, each file is opened
+  again, checked to be the one created and hashed again; only then are
+  modes 0644 and 0755 (less the umask) set, and success is reported only
+  if `DIR`, as given, still leads to the folder created. On any failure,
+  or SIGINT, SIGTERM or SIGHUP, the run removes what it created, newest
+  first, `DIR` included; a second signal does not cut that short, and once
+  the files are checked these signals are held until the result is
+  printed. A run killed with SIGKILL can leave `DIR` behind, still mode
+  0700. A target that exists or cannot be created is a usage error (exit
+  3) reported before verification. Threat model: another program running
+  as the same user can change any file that user owns, including the files
+  being written, and that is outside what extraction protects against.
+  Against anyone else, it writes only inside the folder it created, never
+  follows a symbolic link inside it, and reports success only when `DIR`
+  leads to that folder and every file in it was checked. Extract with
   the verifier: the subset below, and the test suite's comparison with other
   unzip tools, are a second line of defence, not the guarantee.
 - **Bundle archives** must be in a canonical subset of the ZIP format.
@@ -192,19 +205,22 @@ producer cannot change, such as your CI configuration.
     blocks without an end-of-block code, reserved block types and symbols,
     distances further back than the output so far, and bytes after the last
     block. Each deflated entry has its own decoding work budget of 4,096
-    units plus six per byte of its declared size, never shared with or
-    carried over from another entry: every block and every code table
-    costs units (a table reused from an earlier block or an earlier scan
-    costs the same as a new one, so the verdict does not depend on what was
-    checked before), and an entry whose stream needs more is refused.
+    units plus the smaller of six per byte of its declared size and 20 per
+    byte of the compressed stream, never shared with or carried over from
+    another entry, so a large declared size cannot buy more work than the
+    stream's own length allows. Every block costs units, and so does every
+    code set the stream has not used before (one it already used costs 8,
+    whatever the process decoded earlier, so the verdict does not depend on
+    what was checked before); an entry whose stream needs more is refused.
     4,096 units is more than one dynamic block of any shape needs, so an
     empty or short file in one block always fits, and an archive of
     empty files or folder entries (as Python `zipfile` and `jar` write
     them) is accepted up to the 100,000-entry limit. zlib output with no
-    flushes needs at most 4.61 units per byte at every level, strategy,
-    memory level and window size we measured; a stream flushed every 16 to
-    32 bytes needs up to 36 per byte and is accepted only within the
-    4,096-unit floor.
+    flushes needs at most 4.42 units per declared byte and 16.9 per
+    compressed byte at every level, strategy, memory level and window size
+    the test suite tries, and a stream flushed every 16, 32 or 256 bytes
+    needed at most 2.6 per declared byte and 7 per compressed byte in our
+    measurements.
   - Extra fields: only 0x5455 (times), 0x7875 and 0x5855 (owner ids and
     times), 0x000a (NTFS times), 0xcafe (Java marker) and 0x0001 (ZIP64
     sizes, only where needed), each with its exact layout. None of these can
@@ -282,6 +298,20 @@ producer cannot change, such as your CI configuration.
 - **`stp vectors verify`** needs `--vectors-dir`; this release ships no STP
   message vectors. Do not use it as an install check. The vector checks that
   ship are listed in the README.
+
+- **Manifests and anchor payloads outside the published schemas.** The
+  checks for proof manifests, attestation manifests, anchor payloads and
+  anchor receipts now accept exactly what `docs/schemas/*-v1.0.json`
+  accept. 1.x also accepted `root_type` `monthly`, `window` or `hourly`,
+  `snapshot_type` `calibration`, `region`, `drift` or `anomaly`, `null`
+  for `first_seq` and `last_seq`, an anchor payload without `org_id`, and
+  fields the schema does not list. Such inputs now fail, exit 2. A producer
+  that needs those values needs a new version of the format; until then,
+  emit only what the schemas list.
+- **`certify attest --tier basic` and `--tier regulated`** are a usage
+  error (exit 3). Wire Spec v1.0 section 2.6 defines an attestation for the
+  `enterprise` tier only. `certify scaffold` and `certify check` still
+  accept all three tiers.
 
 ## CI workflows generated by 1.x
 
@@ -368,8 +398,10 @@ signature check alone; read the receipt's `verdict` and `result`.
 - `verify_external_anchor`, `verify_external_anchor_chain`, the two file
   functions and `mirror.check_anchor_hashes` take `expected_anchor_key_id`.
   Anchor results gain `anchor_key_id`, `anchor_key_id_matched` and
-  `anchor_key_id_authenticated` (always false);
-  `external_anchor.ANCHOR_KEY_ID_NOTE` holds the wording.
+  `anchor_key_id_authenticated` (always false), and
+  `chain_head_signature_checked` (always false);
+  `external_anchor.ANCHOR_KEY_ID_NOTE` and `external_anchor.CHAIN_HEAD_NOTE`
+  hold the wording.
 - `extract_scanned(raw, scan, target)` only creates a new folder, as
   described under "Extracting a bundle" above, and removes what it created
   on failure; `check_target(target)` is public and raises `ExtractionError`

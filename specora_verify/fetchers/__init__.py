@@ -1,4 +1,4 @@
-"""Source fetchers for multi-surface mirror verification (PR-ENT-540).
+"""Source fetchers for multi-surface mirror verification.
 
 Fetchers retrieve external anchors from different publication surfaces:
 - GitHub Releases

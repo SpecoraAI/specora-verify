@@ -1,4 +1,4 @@
-"""Local file anchor loader (PR-ENT-540).
+"""Local file anchor loader.
 
 Loads external anchors from local files for offline verification.
 """

@@ -104,16 +104,17 @@ class TestAnchorPayloadValidation:
 
 
 class TestNullableSequenceFields:
-    """Tests for nullable first_seq/last_seq fields."""
+    """first_seq/last_seq are integers >= 0, as the published schema and the wire spec say."""
 
-    def test_null_first_seq_valid(self, sample_anchor_payload: dict) -> None:
-        """null first_seq must be valid."""
+    def test_null_first_seq_invalid(self, sample_anchor_payload: dict) -> None:
+        """null first_seq is refused: the published schema allows only an integer."""
         sample_anchor_payload["first_seq"] = None
         sample_anchor_payload["last_seq"] = None
 
         result = validate_anchor_payload(sample_anchor_payload)
 
-        assert result.valid
+        assert not result.valid
+        assert any("first_seq" in e and "integer" in e for e in result.errors)
 
     def test_integer_first_seq_valid(self, sample_anchor_payload: dict) -> None:
         """Integer first_seq must be valid."""
@@ -164,21 +165,16 @@ class TestRootTypeValidation:
 
         assert result.valid
 
-    def test_hourly_root_type_valid(self, sample_anchor_payload: dict) -> None:
-        """hourly root_type must be valid."""
-        sample_anchor_payload["root_type"] = "hourly"
+    @pytest.mark.parametrize("root_type", ["hourly", "monthly", "window"])
+    def test_root_types_outside_the_published_schema_are_invalid(
+        self, sample_anchor_payload: dict, root_type: str
+    ) -> None:
+        """The published schema allows only "daily"."""
+        sample_anchor_payload["root_type"] = root_type
 
         result = validate_anchor_payload(sample_anchor_payload)
 
-        assert result.valid
-
-    def test_monthly_root_type_valid(self, sample_anchor_payload: dict) -> None:
-        """monthly root_type must be valid."""
-        sample_anchor_payload["root_type"] = "monthly"
-
-        result = validate_anchor_payload(sample_anchor_payload)
-
-        assert result.valid
+        assert not result.valid
 
     def test_invalid_root_type(self, sample_anchor_payload: dict) -> None:
         """Invalid root_type must fail validation."""
@@ -191,7 +187,7 @@ class TestRootTypeValidation:
 
 
 class TestOptionalOrgId:
-    """Tests for optional org_id field."""
+    """org_id is required, as in the published schema."""
 
     def test_with_org_id_valid(self, sample_anchor_payload: dict) -> None:
         """Payload with org_id must be valid."""
@@ -201,13 +197,13 @@ class TestOptionalOrgId:
 
         assert result.valid
 
-    def test_without_org_id_valid(self, sample_anchor_payload: dict) -> None:
-        """Payload without org_id must be valid (optional field)."""
+    def test_without_org_id_invalid(self, sample_anchor_payload: dict) -> None:
+        """Payload without org_id is refused: the published schema requires it."""
         del sample_anchor_payload["org_id"]
 
         result = validate_anchor_payload(sample_anchor_payload)
 
-        assert result.valid
+        assert not result.valid
 
     def test_invalid_org_id_format(self, sample_anchor_payload: dict) -> None:
         """Invalid org_id format must fail validation."""
@@ -230,15 +226,17 @@ class TestLeafCountValidation:
 
         assert result.valid
 
-    def test_zero_leaf_count_valid(self, sample_anchor_payload: dict) -> None:
-        """Zero leaf_count must be valid (with an empty sequence range)."""
+    def test_zero_leaf_count_with_a_null_range_is_invalid(
+        self, sample_anchor_payload: dict
+    ) -> None:
+        """The published schema has no empty range: first_seq and last_seq are integers."""
         sample_anchor_payload["leaf_count"] = 0
         sample_anchor_payload["first_seq"] = None
         sample_anchor_payload["last_seq"] = None
 
         result = validate_anchor_payload(sample_anchor_payload)
 
-        assert result.valid
+        assert not result.valid
 
     def test_string_leaf_count_invalid(self, sample_anchor_payload: dict) -> None:
         """String leaf_count must be invalid."""

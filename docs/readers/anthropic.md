@@ -153,5 +153,4 @@ recoverable.
 ## 6. References
 
 - Anthropic Claude Enterprise Compliance API — upstream provider documentation (consult Anthropic Enterprise support for access).
-- Specora wire spec — the normative bundle shape every reader targets. Wire spec v1.0 publication is tracked under EPIC-A02.
-- Reader design notes — platform-repo `docs/strategy/b01-reader-design-notes-2026-Q2.md` (convention-agnostic reader design + §9 decisions log).
+- Specora wire spec: the normative bundle shape every reader targets.

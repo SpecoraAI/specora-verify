@@ -193,7 +193,6 @@ class CloudTrailReader:
         # (see docstring) but CloudTrail has no per-event signatures. We
         # surface this into ReadResult.warnings so a user who passed a key
         # expecting verification sees it instead of silent ignore. Closes
-        # B01 CloudTrail session 1 advisory finding #2.
         public_key_notice: str | None = None
         if public_key_path is not None:
             public_key_notice = (

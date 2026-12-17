@@ -1,4 +1,4 @@
-"""AID-980 transparency log tests.
+"""Transparency log tests.
 
 Covers:
 

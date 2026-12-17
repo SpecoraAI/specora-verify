@@ -6,6 +6,8 @@ shows the first value, this tool hashes the last. Every JSON input this tool
 reads is loaded here instead, and a repeated key is an error. So are NaN,
 Infinity and -Infinity, which Python accepts but JSON does not, a number too
 large to hold (such as ``1e999999``, which Python would read as infinity),
+a number a double cannot hold as written (such as ``1e-999999``, which
+Python would read as 0.0, or ``0.10000000000000000555``, read as 0.1),
 and nesting deeper than ``MAX_NESTING`` arrays and objects, which no input of
 this tool needs and which later processing could not handle.
 
@@ -17,10 +19,14 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 MAX_NESTING = 100
+# A double needs at most 17 significant digits; a longer literal with a
+# fraction or exponent is not compared digit by digit, it is refused.
+_MAX_FLOAT_TOKEN = 64
 
 
 class DuplicateKeyError(json.JSONDecodeError):
@@ -86,9 +92,21 @@ def _reject_constant(token: str) -> Any:
 
 
 def _finite_float(token: str) -> float:
+    """A number with a fraction or exponent, refused unless a double holds it as written.
+
+    A literal that a double cannot hold would be hashed as a different number
+    than the one in the file: ``1e-999999`` reads as 0.0 and
+    ``0.10000000000000000555`` as 0.1. Such a number is refused, as one too
+    large to hold already is. A literal equals its double when the shortest
+    form of that double has the same decimal value (``0.1``, ``1.50``, ``2e3``).
+    """
     value = float(token)
     if math.isinf(value):
         raise InputShapeError(f"the number {token[:40]} is too large to hold")
+    if len(token) > _MAX_FLOAT_TOKEN or Decimal(token) != Decimal(repr(value)):
+        raise InputShapeError(
+            f"the number {token[:40]} cannot be held exactly (it would be read as {value!r})"
+        )
     return value
 
 

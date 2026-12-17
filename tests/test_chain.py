@@ -1,4 +1,4 @@
-"""Tests for transparency chain verification (PR-ENT-520-ANCHOR-01).
+"""Tests for transparency chain verification.
 
 Tests the offline chain verification module and CLI command.
 """

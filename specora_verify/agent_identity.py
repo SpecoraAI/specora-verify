@@ -1,4 +1,4 @@
-"""Agent identity certificate validator (AID-910 reference impl).
+"""Agent identity certificate validator (reference implementation).
 
 Apache 2.0 — public reference validator for the Specora agent identity
 certificate format ``specora-aid-cert-v1``. Its verdicts on the golden
@@ -13,7 +13,7 @@ The envelope carries two distinct identity blocks:
   attests the key and never sees or evaluates what is signed with it.
 
 The wire identifier ``specora-aid-cert-v1`` is the same in both the
-prelaunch (DEMO-ROOT) and the future production (C01-rooted) lanes;
+prelaunch (DEMO-ROOT) issuer and any later production issuer;
 lane separation is enforced by the pinned ``issuer_key_fingerprint``,
 never by the format string.
 
@@ -44,7 +44,7 @@ from specora_verify.errors import CryptoUnavailableError
 
 CERT_FORMAT_VERSION = "specora-aid-cert-v1"
 """Wire identifier for the cert envelope. Same string across both the
-prelaunch (DEMO-ROOT) lane and the future production (C01-rooted) lane;
+prelaunch (DEMO-ROOT) issuer and any later production issuer;
 lane separation is enforced by ``issuer_key_fingerprint``."""
 
 
@@ -84,7 +84,7 @@ def validate_agent_identity_certificate(
     Args:
         certificate: Parsed cert envelope (a JSON object).
         issuer_public_key_hex: Hex-encoded Ed25519 public key of the
-            issuer (prelaunch: DEMO-ROOT; production: C01-rooted),
+            issuer (prelaunch: DEMO-ROOT),
             supplied out-of-band by the relying party (e.g. embedded
             in their config or in their pinned-issuer registry).
         now: Override for the current time, useful for golden-vector

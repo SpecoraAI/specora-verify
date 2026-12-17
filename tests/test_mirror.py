@@ -1,4 +1,4 @@
-"""Tests for mirror verification (PR-ENT-540).
+"""Tests for mirror verification.
 
 Tests for multi-surface consistency verification across
 GitHub Releases, S3, and DNS TXT records.

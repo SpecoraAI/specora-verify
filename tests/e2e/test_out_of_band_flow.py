@@ -1,4 +1,4 @@
-"""EPIC-B03 end-to-end out-of-band verification flow tests.
+"""End-to-end out-of-band verification flow tests.
 
 Each test exercises the full pipeline a customer would run::
 
@@ -10,7 +10,7 @@ Each test exercises the full pipeline a customer would run::
         --signature <dir>/payload.sig \\
         --public-key <dir>/signing-key.pub
 
-…against committed fixtures for every shipped B01 reader (Anthropic,
+…against committed fixtures for every shipped reader (Anthropic,
 CloudTrail, Azure CL). The tamper test asserts the verifier rejects a
 bundle whose payload has been mutated post-signing — the same negative
 property an auditor depends on in production.

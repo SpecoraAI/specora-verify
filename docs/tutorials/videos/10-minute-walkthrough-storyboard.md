@@ -1,8 +1,6 @@
 # 10-minute out-of-band verification walkthrough — storyboard
 
-**Status.** EPIC-B03 deliverable. Storyboard for the A09 launch-day video. Grounded in the real CLI flow as shipped in `specora_verify/orchestration.py` and `specora-verify run --provider <p>`. No aspirational features. If a step can't be recorded today against the committed fixtures, it is not in this storyboard.
-
-**Coordination with A09.** As of 2026-04-15 A09 had not yet drafted a written walkthrough script. This storyboard is the first draft and becomes the source of truth. When A09 adds a script file, cross-link from here and reconcile in a single follow-up commit rather than maintaining two parallel drafts.
+**Status.** Storyboard for a walkthrough video. Grounded in the real CLI flow as shipped in `specora_verify/orchestration.py` and `specora-verify run --provider <p>`. No aspirational features. If a step can't be recorded today against the committed fixtures, it is not in this storyboard.
 
 **Audience.** An auditor, compliance officer, or developer who has heard "AI governance" too many times and is skeptical we have anything new. The whole video has to answer the question *"Why should I run this instead of just trusting my provider's dashboard?"*
 
@@ -146,7 +144,7 @@ echo "exit=$?"
 
 **On-screen.**
 - `github.com/SpecoraAI/specora-verify`
-- CNCF sandbox-application placeholder (B04)
+- CNCF sandbox-application placeholder
 - Tagline: *"AI that acts must prove it deserves to."*
 
 ---
@@ -156,9 +154,9 @@ echo "exit=$?"
 - **Record on a clean terminal** — zsh with no custom prompt, white-on-black, font ≥ 18pt, window 120×32.
 - **No fake speedups** — if a command takes 3 seconds, it takes 3 seconds. Speeding up commits a trust violation on a video about proof.
 - **No blurring of CLI output** — everything shown must be reproducible from the committed repo.
-- **Version-lock**. Shoot against a tagged release (`v1.1.0` or whatever ships with B03), call out the tag on screen at 0:20, and re-shoot for any CLI-affecting release.
+- **Version-lock**. Shoot against a tagged release (the current release), call out the tag on screen at 0:20, and re-shoot for any CLI-affecting release.
 
-## Open questions for A09
+## Open questions
 
 1. Do we want the belief opening to use a voice-over or a narrator-to-camera shot? This storyboard assumes voice-over for segments 1–3 and terminal screen-share for 4–8.
 2. Captioning: EN by launch, DE/JA as fast-follow?

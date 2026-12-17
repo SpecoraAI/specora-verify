@@ -1,4 +1,4 @@
-"""DNS TXT anchor fetcher (PR-ENT-540).
+"""DNS TXT anchor fetcher.
 
 Fetches anchor fingerprints from DNS TXT records.
 

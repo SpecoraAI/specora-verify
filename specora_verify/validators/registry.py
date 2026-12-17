@@ -1,4 +1,4 @@
-"""Witness registry snapshot validation (PR-ENT-560).
+"""Witness registry snapshot validation.
 
 This module provides registry snapshot verification enabling independent
 verification of witness trust roots with tamper-evident history.

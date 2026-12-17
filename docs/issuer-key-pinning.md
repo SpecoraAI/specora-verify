@@ -48,7 +48,7 @@ process, independent of the API host):
 
 | Root | Fingerprint | Status |
 |---|---|---|
-| Prelaunch root ("DEMO-ROOT") | `ebeef29a04e372d1ac9a2239beea4af8152de9a6d9e63698fa79f2720abb91b8` | Active since 2026-06-10. Pre-production: subject carries `OU=for-demo-only-not-production`. Retires when the C01 ceremony root activates. |
+| Prelaunch root ("DEMO-ROOT") | `ebeef29a04e372d1ac9a2239beea4af8152de9a6d9e63698fa79f2720abb91b8` | Active since 2026-06-10. Pre-production: subject carries `OU=for-demo-only-not-production`. Retires when a production ceremony root is active. |
 
 If the endpoint and this table disagree, do not pin. Contact
 `security@specora.ai`.
@@ -97,8 +97,8 @@ contacted us, we cannot notify you.
 ## Lane separation and what comes next
 
 The prelaunch root is not the production trust anchor. Production
-issuance chains to the C01 public signing ceremony root (ceremony not
-yet scheduled). Lane separation is enforced by the pinned fingerprint,
+issuance will chain to a root generated in a public signing ceremony
+(not yet scheduled). Lane separation is enforced by the pinned fingerprint,
 never by the credential's format string, which stays
 `specora-aid-cert-v1` across lanes.
 
@@ -112,7 +112,7 @@ Planned hardening before production GA, in this order:
    transitions recorded in the public transparency log (see
    [transparency-log.md](transparency-log.md)), giving a third
    independent channel for fingerprint verification.
-3. **C01 ceremony root**: the production anchor, with its own custody
+3. **Ceremony root**: the production anchor, with its own custody
    and rotation procedures published at ceremony time.
 
 Questions, mismatches, or suspected compromise: `security@specora.ai`.

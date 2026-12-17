@@ -3,7 +3,7 @@
 Verifies that the canonical JSON implementation produces byte-identical
 output and matching SHA-256 hashes with the published golden vectors.
 
-This is the "trust the verifier" step - RCP-95 enforcement.
+This is the "trust the verifier" step.
 """
 
 from __future__ import annotations

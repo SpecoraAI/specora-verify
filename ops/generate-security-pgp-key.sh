@@ -186,8 +186,7 @@ cat <<CHECKLIST
       private key (different vault, different device).  If the private
       key is ever compromised or lost, this file is how we revoke it.
   [ ] Name a custodian for the private key.  Record the custodian in
-      docs/strategy/epic-a01-drafts/11-prelaunch-gaps.md and in the
-      password manager entry.
+      the maintainers' key records and in the password manager entry.
   [ ] Calendar a rotation reminder for 30 months from today (6 months
       before the 3-year expiry).
   [ ] Delete the working directory on this workstation:

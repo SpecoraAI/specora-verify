@@ -444,13 +444,14 @@ def check_key_trust(
         )
 
     if status == KEY_STATUS_REVOKED:
-        reason = entry.status_reason if entry else "unknown"
+        stated = entry.status_reason if entry else None
+        reason = f": {stated}" if stated else " (the revocation list gives no reason)"
         return TrustCheckResult(
             key_status=KEY_STATUS_REVOKED,
             revocation_list_provided=True,
             require_trusted_key=require_trusted_key,
             trusted=False,
-            error=f"Key has been revoked: {reason}{conflict_note}",
+            error=f"Key has been revoked{reason}{conflict_note}",
             entry=entry,
         )
 

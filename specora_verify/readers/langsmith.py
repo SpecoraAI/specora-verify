@@ -10,7 +10,7 @@ preserves the offline-verifier posture of ``specora-verify``.
 
 Status — design-accurate, pending live-data validation.
 ===========================================================
-As of the B01 session-4 landing (2026-04-18), the LangSmith Fleet trace
+As of 2026-04-18, the LangSmith Fleet trace
 export shape is based on what LangSmith has publicly documented in their
 API reference, Python SDK, and enterprise documentation. The trace
 export format implemented here is **design-accurate** against the
@@ -21,7 +21,7 @@ When LangSmith revises the export shape (or when Specora receives
 sign-off to run against a real Fleet export), the reader's
 ``_REQUIRED_RUN_FIELDS``, ``_RUN_TYPE_ALLOWLIST``, and the outcome
 mapping in ``_map_outcome`` are the three points that will need to be
-reconciled with production shape. Same reconciliation precedent as B01
+reconciled with production shape. Same reconciliation precedent as the other readers
 session 3 (OpenAI reader).
 
 First-class field decision: feedback scores / human annotations.

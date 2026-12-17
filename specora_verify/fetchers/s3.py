@@ -1,4 +1,4 @@
-"""S3 anchor fetcher (PR-ENT-540).
+"""S3 anchor fetcher.
 
 Fetches external anchors from S3 versioned buckets via public URLs.
 """

@@ -1,4 +1,4 @@
-"""CLI tests for registry commands (PR-ENT-560)."""
+"""CLI tests for registry commands."""
 
 from __future__ import annotations
 

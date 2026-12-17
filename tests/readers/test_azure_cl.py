@@ -1,13 +1,12 @@
 """Tests for the Azure Confidential Ledger reader.
 
-Covers the five categories defined in the B01 reader design doc
-(platform-repo ``docs/strategy/b01-reader-design-notes-2026-Q2.md`` §8):
+Covers five categories:
 registry, minimal roundtrip, hypothesis determinism, realistic-complex,
 malformed graceful failure. The CLI integration tests for this reader
 live in ``tests/test_cli_read.py`` alongside the other reader CLI tests.
 
 An additional test validates the reader's bundle_payload against the
-canonical-bundle-v1.0 JSON Schema landed in EPIC-B02.
+canonical-bundle-v1.0 JSON Schema.
 """
 
 from __future__ import annotations
@@ -309,7 +308,7 @@ def test_bundle_payload_matches_canonical_bundle_schema(
 
     The additive ``upstream_inclusion_proof``, ``tee_attestation``, and
     ``upstream_collection_id`` record fields must pass under the record
-    ``additionalProperties: true`` policy of the EPIC-B02 schema.
+    ``additionalProperties: true`` policy of the canonical bundle schema.
     """
     result = get_reader("azure-cl").read(
         input_path=azure_cl_complex,

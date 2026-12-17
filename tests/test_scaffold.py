@@ -1,6 +1,6 @@
 """Tests for certification bundle scaffold generation.
 
-RCP-113: Certification Scaffold Availability
+Certification scaffold availability
 """
 
 from __future__ import annotations

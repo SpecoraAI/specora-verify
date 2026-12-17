@@ -72,6 +72,14 @@ ANCHOR_KEY_ID_NOTE = (
     "it is NOT authenticated, and is only compared with --expect-anchor-key-id"
 )
 
+# chain_head_signature and chain_head_key_id are inside anchor_hash, so the
+# anchor signature covers them, but no command checks chain_head_signature
+# against a key: the format does not say where that key comes from.
+CHAIN_HEAD_NOTE = (
+    "chain_head_signature and chain_head_key_id are carried and covered by anchor_hash, "
+    "but are NOT checked: no key for the chain head signature is defined"
+)
+
 
 @dataclass
 class ExternalAnchorVerificationResult:
@@ -100,6 +108,7 @@ class ExternalAnchorVerificationResult:
             "anchor_key_id": self.anchor_key_id,
             "anchor_key_id_authenticated": False,
             "anchor_key_id_matched": self.anchor_key_id_matched,
+            "chain_head_signature_checked": False,
             "chain_head_index": self.chain_head_index,
             "anchor_hash": self.anchor_hash,
             "previous_anchor_hash": self.previous_anchor_hash,

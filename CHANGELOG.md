@@ -187,20 +187,34 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   the umask. `DIR` must not exist: it is created with mode 0700, every
   entry is created inside it through folder descriptors with exclusive
   creation, every file is read back and checked, and only then are the
-  final modes set. The path is not normalised; the folder that holds `DIR`
-  must not be a symbolic link. On any failure, or on SIGINT, SIGTERM or
-  SIGHUP, the run removes what it created. A target that exists or cannot
-  be created is a usage error found before verification, exit 3. Another
-  program running as the same user and changing files in the target during
-  the run is outside the threat model. This is the supported way to unpack
-  a verified bundle.
-- With `--format json`, a run stopped by SIGINT (Ctrl-C), SIGTERM or SIGHUP
-  prints one JSON document, verdict `ERROR`, code `INTERRUPTED`, exit 3.
+  final modes set. The path is not normalised: the folder that holds `DIR`
+  is found as `mkdir DIR` would find it, symbolic links included, and is
+  used through one open descriptor from then on, as is `DIR` itself. A
+  umask that removes the owner's own access does not stop extraction.
+  Success is reported only if `DIR`, as given, still leads to the folder
+  created. On any failure, or on SIGINT, SIGTERM or SIGHUP, the run removes
+  what it created; a second signal does not cut that short. Decoding holds
+  at most 1 MiB of output in memory at a time. A target that exists or
+  cannot be created is a usage error found before verification, exit 3.
+  Another program running as the same user and changing files in the
+  target during the run is outside the threat model. This is the supported
+  way to unpack a verified bundle.
+- A run stopped by SIGINT (Ctrl-C), SIGTERM or SIGHUP prints one JSON
+  document under `--format json`, verdict `ERROR`, code `INTERRUPTED`, exit
+  3, and in text ends with `Verdict: ERROR`; this holds from the moment the
+  command starts, before its modules are loaded. Once an extraction has
+  finished, these signals are held until the result is printed, so a run
+  that wrote the files always reports them, and once a result is printed a
+  later signal no longer changes the exit status. A signal the caller set to be
+  ignored (as `nohup` does for SIGHUP) stays ignored.
 - The text report of every verification command ends with a `Verdict:`
   line stating the run's final verdict, with its limitations when it is
   `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON
-  verdict. A `Status:` line never says PASS on its own when the verdict is
-  not `VERIFIED`.
+  verdict. A `Status:` or `verification:` line never says PASS on its own
+  when the verdict is not `VERIFIED`. `emit-receipt --out` ends its text
+  report the same way; without `--out` its output is the receipt itself. A
+  usage error of a verification command prints `Verdict: ERROR`; other
+  commands print only the usage message.
 - `bundle verify` accepts only a canonical subset of the ZIP format and
   refuses any other archive with a reason (exit 2): one end record at the
   very end and no comment; a ZIP64 end record only when a field needs it,
@@ -215,8 +229,10 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   100,000 entries; a deflated entry at most twice its size plus 1024 bytes
   long; and deflate streams that need no more decoding work for their
   blocks and code tables than their own entry's budget allows (4,096 units
-  plus six per declared byte, per entry, never shared between entries; zlib
-  output without flushes needs at most 4.61 per byte). It parses the
+  plus the smaller of six per declared byte and 20 per compressed byte, per
+  entry, never shared between entries, so a large declared size buys no
+  more work than the stream's length allows; zlib output without flushes
+  needs at most 4.42 per declared byte and 16.9 per compressed byte). It parses the
   archive itself, decompresses each entry and hashes those bytes. As a
   second line of defence, the test suite checks that the archives it
   accepts in its corpus unpack to those bytes with Python `zipfile`,
@@ -253,6 +269,19 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   `witness verify-network`) state the run's final `verdict` and
   `limitations`, after the key pin rule, so they always match the exit code,
   and carry `key_source` when a caller-supplied key was used.
+- `manifest verify`, `anchor verify` and the other commands that check a
+  proof manifest, attestation manifest, anchor payload or anchor receipt
+  accept exactly what the published JSON Schemas under `docs/schemas/`
+  accept: `root_type` only `daily`, `snapshot_type` only `window`,
+  `first_seq` and `last_seq` integers (no `null`), `org_id` required in an
+  anchor payload, and no field the schema does not list. Inputs that used
+  the other values pass no longer (exit 2). An anchor payload with no
+  leaves cannot be written in the published format.
+- The external anchor commands and the `mirror` commands state that
+  `chain_head_signature` and `chain_head_key_id` are not checked
+  (`chain_head_signature_check` in JSON, a `Chain head sig:` line in text):
+  they are covered by `anchor_hash`, but no key for the chain head
+  signature is defined.
 - JSON from `verify-external-anchor`, `verify-external-anchor-chain`,
   `registry verify` and `registry verify-chain` states `verdict` and
   `limitations` on a pass with a pinned key, as other commands do.
@@ -261,6 +290,10 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   whose artifacts are present but invalid.
 - `certify attest` and `stp certify attest` write drafts that list every
   requirement as missing; their exit code comes from the bundle check.
+- `certify attest` accepts only `--tier enterprise`, the one tier Wire Spec
+  v1.0 section 2.6 defines for an attestation; `basic` and `regulated` are
+  a usage error (exit 3), and `generate_attestation` raises `ValueError`.
+  `certify scaffold` and `certify check` still accept all three tiers.
 - `certify scaffold` and `stp certify scaffold` templates satisfy the
   published schemas; `templates/ci-workflow.yml` passes
   `--allow-unverified-requirements`.

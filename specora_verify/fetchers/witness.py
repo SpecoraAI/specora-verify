@@ -1,4 +1,4 @@
-"""Witness statement fetching (PR-ENT-550).
+"""Witness statement fetching.
 
 Loads witness statements from local files or directories.
 """

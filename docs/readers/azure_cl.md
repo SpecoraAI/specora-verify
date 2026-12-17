@@ -191,4 +191,3 @@ the bundle.
 - CCF (Confidential Consortium Framework) receipts — [CCF receipts and transactions](https://microsoft.github.io/CCF/main/use_apps/verify_tx.html).
 - Specora wire spec v1.0 — [`docs/wire-spec-v1.0.md`](../wire-spec-v1.0.md).
 - Canonical bundle schema v1.0 — [`docs/canonical-bundle-schema-v1.0.md`](../canonical-bundle-schema-v1.0.md).
-- Reader design notes — platform-repo `docs/strategy/b01-reader-design-notes-2026-Q2.md` §5 (Azure CL) and §9.4 (decisions log).

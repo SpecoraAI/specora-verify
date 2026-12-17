@@ -23,7 +23,7 @@ Usage:
     specora-verify certify scaffold --tier <basic|enterprise|regulated> --name <name>
         --version <ver> [--out <dir>]
     specora-verify certify check --tier <basic|enterprise|regulated> --bundle <path>
-    specora-verify certify attest --tier <...> --bundle <path> --out <attestation.json>
+    specora-verify certify attest --tier enterprise --bundle <path> --out <attestation.json>
     specora-verify certify vectors verify [--vectors-dir DIR]
     specora-verify certify hash <file>
     specora-verify stp init [--runtime <runtime>] [--org-id <uuid>] [--out <dir>]
@@ -73,7 +73,8 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn
 
-from specora_verify import __version__
+from specora_verify import __version__, _signals
+from specora_verify._entry import INTERRUPTED_MESSAGE as _INTERRUPTED
 from specora_verify.canonical import canonical_json_str
 from specora_verify.errors import (
     EXIT_ERROR,
@@ -115,6 +116,7 @@ from specora_verify.stp_contracts import STP_RUNTIME_TYPES
 from specora_verify.validators.anchor import validate_anchor_payload, verify_anchor_vectors
 from specora_verify.validators.bundle import verify_bundle
 from specora_verify.validators.certification import (
+    ATTESTABLE_TIERS,
     check_certification_bundle,
     generate_attestation,
     validate_attestation,
@@ -159,8 +161,9 @@ class _Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         if _Parser.json_requested:
             print(_usage_error_document(message))
-        else:
-            # As in JSON, a usage error is the verdict ERROR: nothing was verified.
+        elif self.prog.partition(" ")[2] in _TEXT_VERDICT_COMMANDS:
+            # As in JSON, a usage error of a verification command is the
+            # verdict ERROR: nothing was verified.
             print("Verdict: ERROR")
         self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
 
@@ -182,22 +185,10 @@ def _usage_error_document(message: str) -> str:
 
 
 def _asks_for_json(words: list[str]) -> bool:
-    """True when the command line asks for --format json, in any spelling.
+    """True when the command line asks for --format json, in any spelling."""
+    from specora_verify._entry import asks_for_json
 
-    Abbreviated options are refused, but the refusal itself is then printed
-    as JSON when the abbreviation was of --format.
-    """
-
-    def is_format(word: str) -> bool:
-        return len(word) > 3 and "--format".startswith(word)
-
-    for i, word in enumerate(words):
-        name, eq, value = word.partition("=")
-        if eq and is_format(name) and value == "json":
-            return True
-        if not eq and is_format(word) and i + 1 < len(words) and words[i + 1] == "json":
-            return True
-    return False
+    return asks_for_json(words)
 
 
 def _incomplete_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -247,7 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--revocation-list",
-        type=Path,
+        type=_path_value,
         help="Path to offline key revocation list JSON for trust verification",
     )
     parser.add_argument(
@@ -265,13 +256,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_parser.add_argument(
         "--artifact",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to artifact JSON file",
     )
     verify_parser.add_argument(
         "--signature",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to signature file (base64 encoded)",
     )
@@ -289,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_log_parser.add_argument(
         "--log",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to transparency log file (JSON array or NDJSON)",
     )
@@ -311,7 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     canonicalize_parser.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Artifact JSON file to canonicalize",
     )
 
@@ -334,17 +325,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     emit_receipt_parser.add_argument(
         "--artifact",
-        type=Path,
+        type=_path_value,
         help="Path to artifact JSON file",
     )
     emit_receipt_parser.add_argument(
         "--manifest",
-        type=Path,
+        type=_path_value,
         help="Path to manifest JSON file (for bundle verification)",
     )
     emit_receipt_parser.add_argument(
         "--signature",
-        type=Path,
+        type=_path_value,
         help="Path to signature file (base64 encoded)",
     )
     emit_receipt_parser.add_argument(
@@ -354,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     emit_receipt_parser.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         help="Output file for receipt JSON (default: stdout)",
     )
     emit_receipt_parser.add_argument(
@@ -376,7 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help="Path to vectors directory (default: bundled)",
     )
 
@@ -394,7 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     manifest_hash.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Manifest JSON file",
     )
 
@@ -405,7 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     manifest_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Manifest JSON file",
     )
     manifest_verify.add_argument(
@@ -445,7 +436,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bundle_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Bundle ZIP file",
     )
     bundle_verify.add_argument(
@@ -500,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     anchor_vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help="Path to anchor vectors directory (default: bundled)",
     )
 
@@ -511,7 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     anchor_hash.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Anchor payload JSON file",
     )
 
@@ -522,7 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     anchor_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Anchor payload JSON file",
     )
     anchor_verify.add_argument(
@@ -558,7 +549,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     receipt_vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help="Path to receipt vectors directory (default: bundled)",
     )
 
@@ -569,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     receipt_hash.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Anchor receipt JSON file",
     )
 
@@ -580,7 +571,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     receipt_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Anchor receipt JSON file",
     )
     receipt_verify.add_argument(
@@ -619,7 +610,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_scaffold.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=Path("./certification_bundle"),
         help="Output directory (default: ./certification_bundle)",
     )
@@ -646,7 +637,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_check.add_argument(
         "--bundle",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to certification bundle directory",
     )
@@ -673,18 +664,21 @@ def build_parser() -> argparse.ArgumentParser:
     certify_attest.add_argument(
         "--tier",
         required=True,
-        choices=["basic", "enterprise", "regulated"],
-        help="Certification tier",
+        choices=list(ATTESTABLE_TIERS),
+        help=(
+            "Certification tier. Wire Spec v1.0 section 2.6 defines attestations for "
+            "the enterprise tier only, so basic and regulated are not offered"
+        ),
     )
     certify_attest.add_argument(
         "--bundle",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to certification bundle directory",
     )
     certify_attest.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Output path for attestation JSON",
     )
@@ -726,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help="Path to certification vectors directory (default: bundled)",
     )
 
@@ -737,7 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_hash.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Certification attestation JSON file",
     )
 
@@ -748,7 +742,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Certification attestation JSON file",
     )
     certify_verify.add_argument(
@@ -757,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_verify.add_argument(
         "--bundle",
-        type=Path,
+        type=_path_value,
         help=(
             "Certification bundle directory. Each evidence hash in the attestation "
             "is recomputed from the bundle's files and compared. Without it the "
@@ -766,7 +760,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certify_verify.add_argument(
         "--signature",
-        type=Path,
+        type=_path_value,
         help=(
             "Detached base64 Ed25519 signature over the attestation's canonical "
             "SHA-256 hash (the signed artifact layout of wire spec section 2.8). "
@@ -787,7 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_external_anchor_parser.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="External anchor JSON file",
     )
     verify_external_anchor_parser.add_argument(
@@ -808,7 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_external_chain_parser.add_argument(
         "directory",
-        type=Path,
+        type=_path_value,
         help="Directory containing external anchor JSON files",
     )
     verify_external_chain_parser.add_argument(
@@ -823,11 +817,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # =========================================================================
-    # mirror command group (PR-ENT-540: Multi-Surface Mirror Verification)
+    # mirror command group (multi-surface mirror verification)
     # =========================================================================
     mirror_parser = subparsers.add_parser(
         "mirror",
-        help="Multi-surface mirror verification (PR-ENT-540)",
+        help="Multi-surface mirror verification",
     )
     mirror_sub = mirror_parser.add_subparsers(
         dest="mirror_command",
@@ -880,7 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_latest.add_argument(
         "--emit-receipt",
-        type=Path,
+        type=_path_value,
         help="Output path for verification receipt JSON",
     )
     mirror_verify_latest.add_argument(
@@ -890,17 +884,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_latest.add_argument(
         "--local-github",
-        type=Path,
+        type=_path_value,
         help="Local path to GitHub anchor.json (for --offline mode)",
     )
     mirror_verify_latest.add_argument(
         "--local-s3",
-        type=Path,
+        type=_path_value,
         help="Local path to S3 anchor.json (for --offline mode)",
     )
     mirror_verify_latest.add_argument(
         "--local-dns",
-        type=Path,
+        type=_path_value,
         help="Local path to DNS TXT value file (for --offline mode)",
     )
 
@@ -951,7 +945,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_anchors.add_argument(
         "--emit-receipt",
-        type=Path,
+        type=_path_value,
         help="Output path for verification receipt JSON",
     )
     mirror_verify_anchors.add_argument(
@@ -961,21 +955,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mirror_verify_anchors.add_argument(
         "--local-github-dir",
-        type=Path,
+        type=_path_value,
         help="Local directory containing GitHub anchor JSON files (for --offline mode)",
     )
     mirror_verify_anchors.add_argument(
         "--local-s3-dir",
-        type=Path,
+        type=_path_value,
         help="Local directory containing S3 anchor JSON files (for --offline mode)",
     )
 
     # =========================================================================
-    # witness command group (PR-ENT-550: Multi-Organization Mirror Witnesses)
+    # witness command group (multi-organization mirror witnesses)
     # =========================================================================
     witness_parser = subparsers.add_parser(
         "witness",
-        help="Multi-organization witness verification (PR-ENT-550)",
+        help="Multi-organization witness verification",
     )
     witness_sub = witness_parser.add_subparsers(
         dest="witness_command",
@@ -989,12 +983,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_verify.add_argument(
         "statement",
-        type=Path,
+        type=_path_value,
         help="Path to witness statement JSON file",
     )
     witness_verify.add_argument(
         "--anchor",
-        type=Path,
+        type=_path_value,
         help="Path to anchor JSON file for hash comparison",
     )
     witness_verify.add_argument(
@@ -1017,7 +1011,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_verify_network.add_argument(
         "--statements-dir",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Directory containing witness statement JSON files",
     )
@@ -1035,12 +1029,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     witness_verify_network.add_argument(
         "--anchor",
-        type=Path,
+        type=_path_value,
         help="Path to anchor JSON file for hash comparison",
     )
     witness_verify_network.add_argument(
         "--emit-receipt",
-        type=Path,
+        type=_path_value,
         help="Output path for verification receipt JSON",
     )
     witness_verify_network.add_argument(
@@ -1064,12 +1058,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # -------------------------------------------------------------------------
-    # Registry Snapshot Commands (PR-ENT-560)
+    # Registry Snapshot Commands
     # -------------------------------------------------------------------------
 
     registry_parser = subparsers.add_parser(
         "registry",
-        help="Registry snapshot verification (PR-ENT-560)",
+        help="Registry snapshot verification",
     )
     registry_sub = registry_parser.add_subparsers(
         dest="registry_command",
@@ -1083,7 +1077,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify.add_argument(
         "snapshot",
-        type=Path,
+        type=_path_value,
         help="Path to registry snapshot JSON file",
     )
     registry_verify.add_argument(
@@ -1105,7 +1099,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify.add_argument(
         "--emit-receipt",
-        type=Path,
+        type=_path_value,
         help="Output path for verification receipt JSON",
     )
 
@@ -1116,7 +1110,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify_chain.add_argument(
         "snapshots_dir",
-        type=Path,
+        type=_path_value,
         help="Directory containing registry snapshot JSON files",
     )
     registry_verify_chain.add_argument(
@@ -1138,7 +1132,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_verify_chain.add_argument(
         "--emit-receipt",
-        type=Path,
+        type=_path_value,
         help="Output path for verification receipt JSON",
     )
 
@@ -1149,7 +1143,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registry_info.add_argument(
         "snapshot",
-        type=Path,
+        type=_path_value,
         help="Path to registry snapshot JSON file",
     )
 
@@ -1183,7 +1177,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_init.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=Path("./.specora-stp"),
         help="Output directory (default: ./.specora-stp)",
     )
@@ -1200,7 +1194,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="STP message JSON file",
     )
     stp_verify.add_argument(
@@ -1237,12 +1231,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_simulate.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="STP execution.authorize request JSON file",
     )
     stp_simulate.add_argument(
         "--policy",
-        type=Path,
+        type=_path_value,
         help="Policy JSON file (default: .specora-stp/policy.json)",
     )
     stp_simulate.add_argument(
@@ -1259,7 +1253,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_inspect.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="STP artifact JSON file",
     )
     stp_inspect.add_argument(
@@ -1291,7 +1285,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help=(
             "Path to a directory of STP vectors. This release ships none, so "
             "without this option the command reports that nothing was verified."
@@ -1305,7 +1299,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_hash.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="STP artifact JSON file",
     )
 
@@ -1344,7 +1338,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_certify_scaffold.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=Path("./stp-certification-bundle"),
         help="Output directory (default: ./stp-certification-bundle)",
     )
@@ -1369,7 +1363,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_certify_check.add_argument(
         "--bundle",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to certification bundle directory",
     )
@@ -1395,13 +1389,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_certify_attest.add_argument(
         "--bundle",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Path to certification bundle directory",
     )
     stp_certify_attest.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         required=True,
         help="Output path for attestation JSON",
     )
@@ -1423,7 +1417,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_certify_vectors_verify.add_argument(
         "--vectors-dir",
-        type=Path,
+        type=_path_value,
         help="Path to STP certification vectors directory (default: bundled)",
     )
 
@@ -1434,7 +1428,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stp_certify_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="STP certification attestation JSON file",
     )
     stp_certify_verify.add_argument(
@@ -1456,7 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_anthropic.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help="Path to the Anthropic Compliance API JSONL export",
     )
     read_anthropic.add_argument(
@@ -1485,7 +1479,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_anthropic.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
@@ -1497,7 +1491,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_azure_cl.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help="Path to an Azure Confidential Ledger JSON export ({'entries': [...]})",
     )
     read_azure_cl.add_argument(
@@ -1527,7 +1521,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_azure_cl.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
@@ -1539,7 +1533,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_cloudtrail.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help="Path to a CloudTrail JSON export ({'Records': [...]})",
     )
     read_cloudtrail.add_argument(
@@ -1572,7 +1566,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_cloudtrail.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
@@ -1586,7 +1580,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_openai.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help=(
             "Path to an OpenAI Compliance Platform export "
             "({'object': 'list', 'data': [...]}, a bare JSON array, "
@@ -1622,7 +1616,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_openai.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
@@ -1636,7 +1630,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_langsmith.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help=(
             "Path to a LangSmith Fleet trace export ({'runs': [...]}, a bare JSON array, or JSONL)"
         ),
@@ -1668,7 +1662,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_langsmith.add_argument(
         "--out",
-        type=Path,
+        type=_path_value,
         default=None,
         help="Write the canonical bundle payload JSON to this path (default: stdout)",
     )
@@ -1684,7 +1678,7 @@ def build_parser() -> argparse.ArgumentParser:
             ),
         )
 
-    # run command (EPIC-B03: end-to-end out-of-band flow)
+    # run command (end-to-end out-of-band flow)
     # Note: `_dispatch_read` stays read-only. `run` is deliberately a
     # separate code path that composes reader + signer + on-disk bundle
     # writer. Keeping the two separated means `read` continues to do one
@@ -1692,7 +1686,7 @@ def build_parser() -> argparse.ArgumentParser:
     # full e2e pipeline — no silent mode-switch on an existing command.
     run_parser = subparsers.add_parser(
         "run",
-        help="Run the end-to-end out-of-band verification pipeline (EPIC-B03)",
+        help="Run the end-to-end out-of-band verification pipeline",
         description=(
             "Read a provider audit-log export, normalize it to a canonical "
             "Specora evidence bundle, sign it with an Ed25519 key, and write "
@@ -1708,7 +1702,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--input",
         required=True,
-        type=Path,
+        type=_path_value,
         help="Path to the provider audit-log export",
     )
     run_parser.add_argument(
@@ -1719,7 +1713,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--private-key",
         required=True,
-        type=Path,
+        type=_path_value,
         help=(
             "Path to the Ed25519 private key used to sign the bundle "
             "(64-char hex, raw 32 bytes, or unencrypted PEM PKCS#8)"
@@ -1728,7 +1722,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--out",
         required=True,
-        type=Path,
+        type=_path_value,
         help="Output directory for the signed bundle (created if missing)",
     )
     run_parser.add_argument(
@@ -1775,7 +1769,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     aid_verify.add_argument(
         "file",
-        type=Path,
+        type=_path_value,
         help="Path to the agent-identity certificate JSON",
     )
     aid_verify.add_argument(
@@ -1877,6 +1871,17 @@ def _add_expect_fingerprint(subparser: argparse.ArgumentParser, key_option: str)
     )
 
 
+def _path_value(value: str) -> Path:
+    """argparse type for every path argument: an empty value is a usage error.
+
+    ``Path("")`` is the current folder, so an empty value (for example a
+    shell variable that came out empty) would silently scan or write there.
+    """
+    if not value:
+        raise argparse.ArgumentTypeError("needs a path, got an empty value")
+    return Path(value)
+
+
 def _anchor_key_id_value(value: str) -> str:
     """argparse type for --expect-anchor-key-id: any non-empty label."""
     if not value.strip():
@@ -1899,8 +1904,12 @@ def _add_expect_anchor_key_id(subparser: argparse.ArgumentParser) -> None:
 
 
 def _report_anchor_key_id(output: str, args: argparse.Namespace) -> str:
-    """State in the command's own output that anchor_key_id is not authenticated."""
-    from specora_verify.validators.external_anchor import ANCHOR_KEY_ID_NOTE
+    """State in the command's own output what anchor fields are not checked.
+
+    anchor_key_id is not authenticated, and chain_head_signature and
+    chain_head_key_id are not checked at all.
+    """
+    from specora_verify.validators.external_anchor import ANCHOR_KEY_ID_NOTE, CHAIN_HEAD_NOTE
 
     expected = getattr(args, "expect_anchor_key_id", None)
     if args.format == "json":
@@ -1915,6 +1924,7 @@ def _report_anchor_key_id(output: str, args: argparse.Namespace) -> str:
             "expected": expected,
             "note": ANCHOR_KEY_ID_NOTE,
         }
+        data["chain_head_signature_check"] = {"checked": False, "note": CHAIN_HEAD_NOTE}
         indent = 2 if "\n" in output.strip() else None
         return json.dumps(data, indent=indent)
     if expected is None:
@@ -1927,10 +1937,15 @@ def _report_anchor_key_id(output: str, args: argparse.Namespace) -> str:
             f"Anchor key id:  compared with --expect-anchor-key-id {expected!r}; "
             "still a label, NOT authenticated by the signature"
         )
+    added = [
+        line,
+        "Chain head sig: NOT checked (chain_head_signature and chain_head_key_id are "
+        "carried, but no key for them is defined)",
+    ]
     lines = output.split("\n")
     if lines and lines[-1].startswith("====="):
-        return "\n".join([*lines[:-1], line, lines[-1]])
-    return "\n".join([*lines, line])
+        return "\n".join([*lines[:-1], *added, lines[-1]])
+    return "\n".join([*lines, *added])
 
 
 def _add_expect_registry_sha256(subparser: argparse.ArgumentParser) -> None:
@@ -1961,6 +1976,11 @@ def _input_path(value: str) -> Path:
     return Path(value)
 
 
+# The most _read_input_once reads from one key or registry file; a larger
+# file (or an endless pipe) is refused rather than read into memory.
+MAX_KEY_OR_REGISTRY_BYTES = 64 << 20
+
+
 def _read_input_once(
     args: argparse.Namespace, path: Path, option: str, *, code: str = "KEY_LOAD_ERROR"
 ) -> bytes | int:
@@ -1983,7 +2003,7 @@ def _read_input_once(
     message = None
     try:
         with open(path, "rb") as handle:
-            data = handle.read()
+            data = handle.read(MAX_KEY_OR_REGISTRY_BYTES + 1)
     except FileNotFoundError:
         message, code = f"{option} file not found: {path}", "FILE_NOT_FOUND"
     except IsADirectoryError:
@@ -1991,10 +2011,18 @@ def _read_input_once(
     except OSError as exc:
         message = f"Cannot read {option} file {path}: {exc.strerror or exc}"
     else:
-        if data.strip():
+        if len(data) > MAX_KEY_OR_REGISTRY_BYTES:
+            message = (
+                f"{option} file {path} is larger than "
+                f"{MAX_KEY_OR_REGISTRY_BYTES // (1 << 20)} MiB, "
+                "more than any key or registry file needs"
+            )
+            code = "USAGE_ERROR"
+        elif data.strip():
             cache[name] = data
             return data
-        message, code = f"{option} file {path} is empty", "USAGE_ERROR"
+        else:
+            message, code = f"{option} file {path} is empty", "USAGE_ERROR"
     print(
         format_error(
             f"{message}. Nothing was verified.",
@@ -2194,6 +2222,11 @@ _VERDICT_COMMANDS = frozenset(
         "agent-identity verify",
     }
 )
+
+# Usage errors of these print ``Verdict: ERROR`` in text. emit-receipt writes
+# a receipt that carries a verdict; with --out its text report ends with the
+# verdict line, and without --out its stdout is the receipt itself.
+_TEXT_VERDICT_COMMANDS = _VERDICT_COMMANDS | {"emit-receipt"}
 
 
 def _command_path(args: argparse.Namespace) -> str:
@@ -2532,8 +2565,7 @@ def _classify_upstream_signatures(result: Any, public_key_path: Any) -> str:
 def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
     """Shared dispatch path for every ``specora-verify read <provider>`` subcommand.
 
-    **Architectural contract (recorded 2026-04-15, B01 CloudTrail session 1
-    chore commit).** This helper is the single code path every provider
+    **Architectural contract.** This helper is the single code path every provider
     reader subcommand goes through. A new reader integrates as follows:
 
     1. Implement ``ReaderProtocol`` in ``specora_verify/readers/<provider>.py``.
@@ -2547,11 +2579,10 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
        ``_dispatch_read(args, "<provider>")`` and wire it into the
        ``args.read_command`` elif ladder below.
 
-    Any reader that needs to bypass this path (different argument shape,
-    different output contract, non-canonical bundle emission) requires a
-    prior design note in ``docs/strategy/b01-reader-design-notes-2026-Q2.md``
-    with CEO + Engineering lead sign-off. Do not silently fork the dispatch
-    layer — the whole point of this helper is that every new reader inherits
+    A reader that needs to bypass this path (different argument shape,
+    different output contract, non-canonical bundle emission) needs a
+    design note reviewed by the maintainers first. Do not silently fork the
+    dispatch layer: the point of this helper is that every new reader inherits
     identical CLI ergonomics, warning surfacing, canonical JSON output,
     and exit-code handling without re-implementing them.
     """
@@ -2731,7 +2762,7 @@ def cmd_read_langsmith(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     """Handle: specora-verify run --provider <p> --input <f> ... --out <dir>
 
-    EPIC-B03 end-to-end orchestration. Imports the orchestration module
+    End-to-end orchestration. Imports the orchestration module
     lazily so the core ``read`` / ``verify`` paths stay independent of
     the ``cryptography`` optional dependency (signing requires it, but
     stdlib-only verification does not).
@@ -2924,12 +2955,20 @@ def _structure_only_exit(args: argparse.Namespace, expected_given: bool, option:
 
 def cmd_bundle_verify(args: argparse.Namespace) -> int:
     """Handle: specora-verify bundle verify <file>"""
-    if not args.file.exists():
+    if not args.file.exists() or not args.file.is_file():
+        # A folder, a device or a missing path is an unusable input, not a
+        # failed verification: nothing was checked.
+        message = (
+            f"File not found: {args.file}"
+            if not args.file.exists()
+            else f"{args.file} is not a regular file; bundle verify takes a bundle .zip file"
+        )
         print(
             format_error(
-                f"File not found: {args.file}",
+                f"{message}. Nothing was verified.",
                 output_format=args.format,
-                code="FILE_NOT_FOUND",
+                code="FILE_NOT_FOUND" if not args.file.exists() else "USAGE_ERROR",
+                verdict="ERROR",
             ),
             file=sys.stderr,
         )
@@ -3678,6 +3717,10 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
             trust_result=trust_result,
         )
 
+    from specora_verify.output import record_result
+
+    record_result(receipt.verification)  # for the text report's verdict line
+
     # Record that the key came from the caller, wherever the receipt used it.
     if key_source is not None and receipt.verification.public_key is not None:
         receipt.verification.public_key.key_source = key_source.to_dict()
@@ -4170,7 +4213,7 @@ def cmd_verify_external_anchor_chain(args: argparse.Namespace) -> int:
 
 
 # =============================================================================
-# Mirror Commands (PR-ENT-540)
+# Mirror Commands
 # =============================================================================
 
 
@@ -4683,7 +4726,7 @@ def cmd_mirror_verify_anchors(args: argparse.Namespace) -> int:
 
 
 # =============================================================================
-# Witness Command Handlers (PR-ENT-550)
+# Witness Command Handlers
 # =============================================================================
 
 
@@ -5015,7 +5058,7 @@ def cmd_witness_registry_info(args: argparse.Namespace) -> int:
 
 
 # =============================================================================
-# Registry Snapshot Commands (PR-ENT-560)
+# Registry Snapshot Commands
 # =============================================================================
 
 
@@ -5600,39 +5643,6 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     return _write_pending_receipt(args, exit_code)
 
 
-class _Stopped(KeyboardInterrupt):
-    """SIGTERM or SIGHUP, handled like Ctrl-C: cleanup runs and one result is printed."""
-
-
-def _raise_stopped(signum: int, frame: Any) -> None:
-    raise _Stopped(signum)
-
-
-def _stop_on_signals() -> dict[int, Any]:
-    """Map SIGTERM and SIGHUP to _Stopped for this run; return the handlers replaced."""
-    import signal
-    import threading
-
-    replaced: dict[int, Any] = {}
-    if threading.current_thread() is not threading.main_thread():
-        return replaced
-    for name in ("SIGTERM", "SIGHUP"):
-        number = getattr(signal, name, None)
-        if number is not None:
-            replaced[number] = signal.signal(number, _raise_stopped)
-    return replaced
-
-
-def _restore_signals(replaced: dict[int, Any]) -> None:
-    import signal
-
-    for number, handler in replaced.items():
-        signal.signal(number, handler)
-
-
-_INTERRUPTED = "Interrupted before a verdict was reached; nothing was verified."
-
-
 def _finish_text(args: argparse.Namespace, captured: str, exit_code: int) -> str:
     """A verification command's text report, ending with the run's final verdict.
 
@@ -5669,7 +5679,12 @@ def _finish_text(args: argparse.Namespace, captured: str, exit_code: int) -> str
     lines = [line for line in lines if not line.startswith("Verdict:")]
     if verdict != VERIFIED:
         lines = [
-            re.sub(r"^(\s*Status:\s+PASS\b.*?)\s*$", rf"\1, but the verdict is {verdict}", line)
+            re.sub(
+                r"^(\s*(?:Status|verification|Result|Overall):\s+PASS\b.*?)\s*$",
+                rf"\1, but the verdict is {verdict}",
+                line,
+                flags=re.IGNORECASE,
+            )
             for line in lines
         ]
     lines.append(f"Verdict: {describe(verdict, limitations)}")
@@ -5677,12 +5692,17 @@ def _finish_text(args: argparse.Namespace, captured: str, exit_code: int) -> str
 
 
 def main(argv: list[str] | None = None) -> NoReturn:
-    """Main entry point."""
-    replaced = _stop_on_signals()
+    """Main entry point.
+
+    SIGTERM and SIGHUP are handled like SIGINT for the run (see
+    ``specora_verify._signals``); once a result is final the three are held
+    until it has been printed.
+    """
+    _signals.install()
     try:
         _main(argv)
     finally:
-        _restore_signals(replaced)
+        _signals.release()
 
 
 def _main(argv: list[str] | None) -> NoReturn:
@@ -5705,25 +5725,30 @@ def _main(argv: list[str] | None) -> NoReturn:
         args.ci = False
 
     capture = args.format == "json" and _command_path(args) in _VERDICT_COMMANDS
-    text_capture = args.format == "text" and _command_path(args) in _VERDICT_COMMANDS
+    text_capture = args.format == "text" and (
+        _command_path(args) in _VERDICT_COMMANDS
+        # emit-receipt prints a report only with --out; without it stdout is the receipt.
+        or (_command_path(args) == "emit-receipt" and getattr(args, "out", None) is not None)
+    )
     if text_capture:
         import contextlib
         import io
 
-        from specora_verify.output import RECORDED_ERROR_VERDICTS, RECORDED_RESULTS
+        from specora_verify.output import recording
 
-        RECORDED_RESULTS.clear()
-        RECORDED_ERROR_VERDICTS.clear()
         text_buffer = io.StringIO()
         try:
-            with contextlib.redirect_stdout(text_buffer):
+            with contextlib.redirect_stdout(text_buffer), recording():
                 exit_code = _execute(args, parser)
+            _signals.hold()
         except SystemExit as stop:
+            _signals.hold()
             if not isinstance(stop.code, int):
                 sys.stdout.write(text_buffer.getvalue())
                 raise
             exit_code = stop.code
         except KeyboardInterrupt:
+            _signals.hold()
             print(format_error(_INTERRUPTED, output_format="text", code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             print("Verdict: ERROR")
@@ -5731,7 +5756,11 @@ def _main(argv: list[str] | None) -> NoReturn:
         except BaseException:
             sys.stdout.write(text_buffer.getvalue())
             raise
+        from specora_verify.output import RECORDED_ERROR_VERDICTS, RECORDED_RESULTS
+
         sys.stdout.write(_finish_text(args, text_buffer.getvalue(), exit_code))
+        RECORDED_RESULTS.clear()
+        RECORDED_ERROR_VERDICTS.clear()
     elif capture:
         import contextlib
         import io
@@ -5741,7 +5770,9 @@ def _main(argv: list[str] | None) -> NoReturn:
         try:
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(err_buffer):
                 exit_code = _execute(args, parser)
+            _signals.hold()
         except KeyboardInterrupt:
+            _signals.hold()
             # Interrupted (SIGINT, SIGTERM or SIGHUP): still one JSON document on stdout,
             # the error alone, since any partial result is not a verdict.
             from specora_verify.verdict import ERROR
@@ -5765,7 +5796,9 @@ def _main(argv: list[str] | None) -> NoReturn:
     else:
         try:
             exit_code = _execute(args, parser)
+            _signals.hold()
         except KeyboardInterrupt:
+            _signals.hold()
             print(format_error(_INTERRUPTED, output_format=args.format, code="INTERRUPTED"),
                   file=sys.stderr)  # fmt: skip
             sys.exit(EXIT_ERROR)

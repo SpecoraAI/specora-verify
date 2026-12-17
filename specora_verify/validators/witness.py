@@ -1,4 +1,4 @@
-"""Multi-organization witness statement validation (PR-ENT-550).
+"""Multi-organization witness statement validation.
 
 This module provides witness statement verification enabling independent
 third-party attestation of external anchors.

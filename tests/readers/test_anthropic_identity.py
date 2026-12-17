@@ -1,4 +1,4 @@
-"""AID-940 — Anthropic reader agent_identity pass-through tests.
+"""Anthropic reader agent_identity pass-through tests.
 
 Checks that the Anthropic reader lifts identity claims from upstream
 Anthropic Compliance API records so the verifier can validate them.

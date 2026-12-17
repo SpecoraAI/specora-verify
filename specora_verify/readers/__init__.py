@@ -7,8 +7,7 @@ evidence-bundle shape, without ever talking to the upstream provider's
 API directly. This preserves the "offline verifier, no network calls"
 posture of `specora-verify`.
 
-Interface contract (decided 2026-04-14, see platform-repo
-`docs/strategy/b01-reader-design-notes-2026-Q2.md` §9.0):
+Interface contract (decided 2026-04-14):
 
     * Subpackage: `specora_verify/readers/`
     * Interface: `ReaderProtocol` (PEP 544) + `@reader("<name>")`

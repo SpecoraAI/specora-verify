@@ -149,7 +149,7 @@ A canonical evidence bundle is **deterministic in the strong sense**: given iden
 
 - Hypothesis property tests in [`tests/test_canonical.py`](../tests/test_canonical.py)
 - Per-reader round-trip tests in [`tests/readers/`](../tests/readers/)
-- Schema conformance tests in [`tests/schema/test_canonical_bundle_compliance.py`](../tests/schema/test_canonical_bundle_compliance.py) (added by EPIC-B02)
+- Schema conformance tests in [`tests/schema/test_canonical_bundle_compliance.py`](../tests/schema/test_canonical_bundle_compliance.py)
 
 Two bundles are **canonically equivalent** if and only if their `canonical_json_bytes` are byte-identical. This is the only notion of equivalence used by the verifier. String-level equivalence (e.g. different key ordering in a non-canonical JSON representation) is irrelevant and explicitly not covered by this spec.
 
@@ -177,4 +177,4 @@ This schema follows the **SemVer lock-step** rule established in [versioning-pol
 
 ## 7. Change log
 
-- **1.0.0 (2026-04-15)** — Initial publication. Introduces canonical evidence bundle shape covering the Anthropic Compliance API and AWS CloudTrail Lake readers as shipped. Landed alongside the platform-side normalizer under EPIC-B02.
+- **1.0.0 (2026-04-15)**: Initial publication. Introduces canonical evidence bundle shape covering the Anthropic Compliance API and AWS CloudTrail Lake readers as shipped.

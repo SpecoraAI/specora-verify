@@ -122,4 +122,4 @@ were invalid) is a patch bump.
 
 | Date | Change | By |
 |---|---|---|
-| 2026-04-15 | Versioning policy ratified alongside Wire Spec v1.0.0. Establishes patch/minor/major semantics, Frozen Canonicalizer lock-step rule, schema-filename convention, security-fix classification. | A02 emergency execution session + Engineering lead |
+| 2026-04-15 | Versioning policy ratified alongside Wire Spec v1.0.0. Establishes patch/minor/major semantics, Frozen Canonicalizer lock-step rule, schema-filename convention, security-fix classification. | Maintainers |

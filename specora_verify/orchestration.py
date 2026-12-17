@@ -1,7 +1,7 @@
-"""End-to-end out-of-band verification orchestration (EPIC-B03).
+"""End-to-end out-of-band verification orchestration.
 
-This module assembles the pieces shipped individually by A03 (Anthropic
-reader), B01 (CloudTrail + Azure CL readers) and B02 (canonical bundle
+This module assembles the pieces shipped individually: the Anthropic
+reader, the CloudTrail and Azure CL readers, and the canonical bundle
 schema + normalizer) into a single runnable pipeline:
 
     provider export  -->  reader  -->  canonical bundle payload
@@ -13,7 +13,7 @@ The CLI entry point is ``specora-verify run --provider <p> --input <f>
 --key-id <id> --private-key <k> --out <bundle-dir>``. It dispatches to
 the already-registered provider reader via the same ``READERS`` registry
 ``specora-verify read`` uses — the shipped reader files stay untouched,
-orchestration is a layer on top (per EPIC-B03 constraints).
+orchestration is a layer on top.
 
 Output layout (a single on-disk directory, given by ``--out``):
 
@@ -287,7 +287,7 @@ def run_pipeline(
         "upstream_key_id": result.upstream_key_id,
         "warnings": list(result.warnings),
         "payload_sha256": payload_sha256,
-        "pipeline": "specora-verify run / EPIC-B03",
+        "pipeline": "specora-verify run",
     }
     metadata_path.write_text(
         json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"

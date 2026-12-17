@@ -1,6 +1,6 @@
 """Golden vector verification tests.
 
-RCP-95 enforcement: The verifier must pass golden vector parity tests.
+The verifier must pass golden vector parity tests.
 These tests verify byte-identical canonical output and matching SHA-256 hashes.
 """
 
@@ -20,7 +20,7 @@ VECTORS_DIR = Path(__file__).parent.parent / "specora_verify" / "vectors" / "man
 
 
 class TestGoldenVectorParity:
-    """RCP-95: Golden vector parity tests."""
+    """Golden vector parity tests."""
 
     @pytest.mark.parametrize(
         "spec_id,version",

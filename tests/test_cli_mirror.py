@@ -1,4 +1,4 @@
-"""Tests for mirror CLI commands (PR-ENT-540).
+"""Tests for mirror CLI commands.
 
 Tests for `specora-verify mirror verify-latest` and related commands.
 """

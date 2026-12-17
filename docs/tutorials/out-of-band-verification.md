@@ -35,7 +35,7 @@ The shipped readers today are:
 | AWS CloudTrail     | `cloudtrail`  | CloudTrail JSON export (Bedrock AR Checks)         |
 | Azure Conf. Ledger | `azure-cl`    | Confidential Ledger entries-with-receipts JSON     |
 
-OpenAI Compliance Platform and LangSmith Fleet are on the B01 landing schedule and integrate with zero changes to the pipeline — the canonical bundle schema is normative and forward-compatible.
+OpenAI Compliance Platform and LangSmith Fleet readers integrate with no changes to the pipeline: the canonical bundle schema is normative and forward-compatible.
 
 ---
 

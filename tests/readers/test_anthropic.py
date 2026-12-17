@@ -1,7 +1,6 @@
 """Tests for the Anthropic Compliance API reader.
 
-Covers the five categories defined in the B01 reader design doc
-(platform-repo `docs/strategy/b01-reader-design-notes-2026-Q2.md` §8):
+Covers five categories:
 minimal roundtrip, hypothesis determinism, realistic-complex,
 malformed graceful failure, and CLI integration. The CLI integration
 test lives in `tests/test_cli_read.py` so it can share the rest of

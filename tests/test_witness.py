@@ -1,4 +1,4 @@
-"""Tests for witness statement validation (PR-ENT-550)."""
+"""Tests for witness statement validation."""
 
 from __future__ import annotations
 

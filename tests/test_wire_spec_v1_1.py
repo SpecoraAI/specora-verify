@@ -1,4 +1,4 @@
-"""Tests for the AID-920 Wire Spec v1.1 bundle validator.
+"""Tests for the Wire Spec v1.1 bundle validator.
 
 Pairs with ``specora_verify/wire_spec.py``. Round-trips the four
 ``vectors/canonical-bundle/with-agent-identity/`` vectors and exercises

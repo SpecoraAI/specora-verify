@@ -1,7 +1,6 @@
 """Tests for the LangSmith Fleet reader.
 
-Covers the five categories defined in the B01 reader design doc
-(platform-repo ``docs/strategy/b01-reader-design-notes-2026-Q2.md`` §8):
+Covers five categories:
 registry, minimal roundtrip, hypothesis determinism, realistic-complex,
 malformed graceful failure. The CLI integration tests for this reader
 live in ``tests/test_cli_read.py`` alongside the other reader CLI tests.

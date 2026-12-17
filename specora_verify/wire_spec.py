@@ -15,7 +15,7 @@ A single OPTIONAL field on each ``records[]`` entry:
   attesting the OWNER public key in addition to the AGENT identity.
   Certificates are checked by ``specora_verify.agent_identity``. When absent, this validator ignores
   the field. When present, it round-trips the envelope through the
-  AID-910 validator and propagates the verdict.
+  agent identity validator and propagates the verdict.
 
 Tampering with the ``agent_identity`` field on a record flips the
 bundle to ``FAIL``.
@@ -63,10 +63,10 @@ class RecordIdentityVerdict:
 
     * ``"absent"`` — the record carries no ``agent_identity`` field
       (the v1.0 path; not a failure).
-    * ``"valid"`` — the field is present and the AID-910 validator
+    * ``"valid"``: the field is present and the agent identity validator
       returned ``valid=True``.
-    * ``"invalid"`` — present but rejected by the AID-910 validator.
-      ``reason`` carries the AID-910 reason string.
+    * ``"invalid"``: present but rejected by the agent identity validator.
+      ``reason`` carries the validator's reason string.
     """
 
     record_index: int

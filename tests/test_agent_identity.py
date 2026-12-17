@@ -1,4 +1,4 @@
-"""Tests for the AID-910 agent identity validator.
+"""Tests for the agent identity validator.
 
 Pairs with ``specora_verify/agent_identity.py``. Round-trips the three
 golden vectors under ``vectors/agent-identity/`` and exercises the
@@ -87,7 +87,7 @@ class TestExpiredVector:
 
 
 class TestRevokedVector:
-    """Demo lane represents revocation as a side-channel marker.
+    """The revoked vector represents revocation as a side-channel marker.
 
     The cert itself remains cryptographically valid (so a stale signed
     bundle does not become unverifiable). The relying party gates on
@@ -102,7 +102,7 @@ class TestRevokedVector:
             now=evaluate_at,
         )
         assert result.valid, (
-            "the demo-lane revoked vector packages an inert revocation "
+            "the revoked vector packages an inert revocation "
             "marker beside a still-cryptographically-valid cert; "
             "relying parties consult the marker separately"
         )

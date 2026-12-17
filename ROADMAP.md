@@ -20,11 +20,10 @@ Last updated: 2026-04-16.
 - **Reader #2: Anthropic Compliance API** — `specora_verify/readers/anthropic.py`, `docs/readers/anthropic.md`, end-to-end CLI subcommand, integration tests.
 - **Governance v2** — expanded [GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md) for CNCF Sandbox application readiness.
 
-### In progress (target 2026-06-14 public flip)
+### In progress
 
-- **Installation docs** — package install, `pipx` install, Homebrew install, standalone binary install (depends on C01 ceremony).
+- **Installation docs**: package install, `pipx` install, Homebrew install, standalone binary install (depends on the public signing ceremony).
 - **API reference** — full library reference for programmatic use.
-- **Public flip** — licence check, legal sign-off, GitHub org flip from private to public, v1.0.0 tag, PyPI publish.
 
 ## Horizon 2 — 2026-H2 (2026-06-14 → 2026-12-31)
 
@@ -50,12 +49,12 @@ All five readers are shipped as of 2026-04-18. Each reader includes a library mo
 
 ### Trust bootstrap (§8 of GOVERNANCE.md)
 
-- **CNCF Sandbox application submission**: target 2026-10-14. Pre-submission review by an external OSS advisor.
+- **CNCF Sandbox application submission**: not yet submitted, and no new date is set. Pre-submission review by an external OSS advisor.
 - **External security audit engagement** — target engagement signed 2026-Q3; scoping complete 2026-Q4; first report 2027-Q1. Firm candidates: Trail of Bits, NCC Group, Cure53, Include Security. The audit covers the verifier CLI, wire spec, canonicalization, and release pipeline.
 
 ## Horizon 3 — 2027-H1 (2027-01-01 → 2027-06-30)
 
-### Public root-signing ceremony (C01)
+### Public root-signing ceremony
 
 A public, witnessed, reproducible ceremony to generate the Specora signing key used for golden vectors and canonical evidence bundles. Video-recorded, multi-party, hardware-secured, publishable as a transparency artifact. Aligns with the Let's Encrypt / Sigstore pattern. Target: 2027-Q1.
 
@@ -63,7 +62,7 @@ A public, witnessed, reproducible ceremony to generate the Specora signing key u
 
 Every release must be rebuildable byte-for-byte from source by an independent auditor. Target: reproducible release pipeline in place by 2027-Q1, published verification instructions in `docs/release-signing.md`.
 
-### Formal verification walkthrough (C08 mirror)
+### Formal verification walkthrough
 
 Earlier versions of this roadmap said that Lean and TLA+ proofs covered the canonicalization and transparency-chain properties. No machine-checked proof covers canonicalization today (see [wire spec §3.5](docs/wire-spec-v1.0.md#35-formal-proof-status)). Any future formal-verification work will be described here only once its proofs and the link between each model and the code are public.
 

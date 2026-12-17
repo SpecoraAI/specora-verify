@@ -1,4 +1,4 @@
-"""GitHub Release anchor fetcher (PR-ENT-540).
+"""GitHub Release anchor fetcher.
 
 Fetches external anchors from GitHub Releases.
 """

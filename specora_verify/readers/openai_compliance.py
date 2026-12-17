@@ -12,7 +12,7 @@ credentials. This preserves the offline-verifier posture of
 
 Status — design-accurate, pending live-data validation.
 ===========================================================
-As of the B01 session-3 landing (2026-04-15), the OpenAI Compliance
+As of 2026-04-15, the OpenAI Compliance
 Platform audit-event shape is only available through the enterprise
 admin console and a private preview API that is not yet in the public
 OpenAI API Reference. The event shape implemented here is
@@ -27,7 +27,7 @@ sign-off to run against a real enterprise export), the reader's
 mapping in ``_map_outcome`` are the three points that will need to
 be reconciled with production shape. The rest of the reader is
 structural: envelope parsing, timestamp normalization, duplicate
-detection, bundle assembly. See the B01 design notes §9.5 for the
+detection, bundle assembly. see the reader design notes for the
 reconciliation checklist.
 
 First-class field decision: "authorized action" = ``decision.outcome``.

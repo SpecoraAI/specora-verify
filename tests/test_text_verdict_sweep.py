@@ -22,7 +22,7 @@ from specora_verify.cli import main  # noqa: E402
 from specora_verify.verdict import describe  # noqa: E402
 from tests.test_json_sweep import GROUPS, World  # noqa: E402
 
-_SUMMARY = re.compile(r"^\s*(Verdict|Status|Result|Overall)\b")
+_SUMMARY = re.compile(r"^\s*(Verdict|Status|Result|Overall|verification)\b", re.I)
 
 
 def _fresh_targets(argv: list[str], tmp: Path, tag: str) -> list[str]:
@@ -76,3 +76,55 @@ def test_the_last_stdout_line_is_the_json_verdict(group, tmp_path, capsys):
             runs += 1
     assert runs >= 4
     assert not failures, "\n".join(failures)
+
+
+def test_library_formatting_keeps_no_results(tmp_path):
+    from specora_verify import output
+    from specora_verify.validators.bundle import verify_bundle
+    from tests.zipbuild import build, honest_members
+
+    path = tmp_path / "bundle.zip"
+    path.write_bytes(build(honest_members()))
+    result = verify_bundle(path, allow_unauthenticated=True)
+    output.RECORDED_RESULTS.clear()
+    for _ in range(50):
+        output.format_bundle_result(result, output_format="json")
+        output.format_error("x", output_format="json", code="X", verdict="ERROR")
+    assert output.RECORDED_RESULTS == []
+    assert output.RECORDED_ERROR_VERDICTS == []
+
+
+def test_emit_receipt_with_out_ends_with_the_receipt_verdict(tmp_path, capsys):
+    from specora_verify.verdict import describe
+
+    world = World(tmp_path)
+    GROUPS["verify"](world)
+    d = world.root / "verify"
+    receipt = tmp_path / "r.json"
+    code, out = _run(["emit-receipt", "--artifact", str(d / "a.json"), "--signature",
+                      str(d / "a.sig"), "--public-key", str(world.pem), "--out", str(receipt)],
+                     capsys)  # fmt: skip
+    data = json.loads(receipt.read_text())["verification"]
+    assert code == 1
+    assert data["verdict"] == "VERIFIED_LIMITED"
+    expected = f"Verdict: {describe(data['verdict'], data['limitations'])}"
+    assert out.strip().splitlines()[-1] == expected
+
+
+def test_a_usage_error_of_another_command_prints_no_verdict(capsys):
+    code, out = _run(["canonicalize"], capsys)
+    assert code == 3
+    assert "Verdict:" not in out
+
+
+def test_emit_receipt_without_out_prints_only_the_receipt(tmp_path, capsys):
+    world = World(tmp_path)
+    GROUPS["verify"](world)
+    d = world.root / "verify"
+    with pytest.raises(SystemExit) as excinfo:
+        main(["emit-receipt", "--artifact", str(d / "a.json"), "--signature",
+              str(d / "a.sig"), "--public-key", str(world.pem)])  # fmt: skip
+    stdout = capsys.readouterr().out
+    assert excinfo.value.code == 1
+    assert "Verdict:" not in stdout
+    assert json.loads(stdout)["verification"]["verdict"] == "VERIFIED_LIMITED"

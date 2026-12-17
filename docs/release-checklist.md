@@ -1,4 +1,4 @@
-# Release Checklist — Public Flip (v1.0.0, flipped 2026-06-10)
+# Release Checklist
 
 This is the gate between a private working repo and the public-trust posture
 the product promises. The whole thesis of `specora-verify` is that an
