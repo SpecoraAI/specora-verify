@@ -58,7 +58,7 @@ Requires Python 3.11 or newer. Full installation matrix:
 | `specora_verify.validators.bundle` | ZIP bundle structural verification |
 | `specora_verify.validators.zipscan` | Accepts only a canonical ZIP subset (see docs/migration-2.0.md) and returns the SHA-256 of each entry's decompressed bytes |
 | `specora_verify.validators.deflate_check` | An independent reading of a deflate stream; refuses streams some inflaters reject |
-| `specora_verify.validators.extract` | `extract_scanned`: writes exactly the bytes an accepted scan hashed into a new folder, or nothing |
+| `specora_verify.validators.extract` | `extract_scanned(raw, scan, target)`: creates the new folder `target` and writes exactly the bytes an accepted scan hashed; on failure removes what it created |
 | `specora_verify.validators.anchor` | External-anchor payload validation |
 | `specora_verify.validators.certification` | Certification attestation lifecycle |
 | `specora_verify.validators.chain` | Transparency-chain verification |
@@ -305,8 +305,11 @@ repeats a JSON key fails.
 writes the verified files into a new `folder` when the verdict is a full
 pass (`VERIFIED`, or `VERIFIED_LIMITED` with only `not_authenticated` when
 `allow_unauthenticated` is true), and nothing otherwise. Files get mode
-0644 and folders 0755, less the process umask.
-`extract_into_empty_dir=True` fills an existing empty folder and keeps it.
+0644 and folders 0755, less the process umask. `folder` must not exist;
+the path rule, the order of steps and the threat model are in
+docs/migration-2.0.md under "Extracting a bundle". In short, another program
+running as the same user and changing files in the folder during the run is
+outside what extraction protects against.
 `result.extracted_to` names the folder; `result.extraction_error` says why
 nothing was written. Use this, not another unzip tool, to get the bytes the
 result speaks for.
@@ -491,6 +494,15 @@ always agree with it. Error messages are carried in the document's `error`
 field rather than as separate JSON on stderr; `exit_code` is the code the
 process exits with, and `ci_mode` records a `--ci` mapping.
 
+In text output, the last line every verification command prints on stdout
+is `Verdict: ` followed by the same verdict, and for `VERIFIED_LIMITED` the
+reasons, as the JSON document would give for the same input; a usage error
+ends with `Verdict: ERROR`. When the verdict is not `VERIFIED`, a report's
+`Status:` line that says PASS also names the verdict. A run stopped by
+SIGINT, SIGTERM or SIGHUP prints, under `--format json`, one document with
+verdict `ERROR` and error code `INTERRUPTED`, and in text ends with
+`Verdict: ERROR`; it exits `3`.
+
 | Verdict | Exit code | Meaning |
 |---|---|---|
 | `VERIFIED` | `0` | Every check ran and passed, over at least one item. |
@@ -504,7 +516,7 @@ What each command counts as an item, and which opt-in flags exist:
 
 | Command | Items counted | Without a key or signature | Opt-in flag |
 |---|---|---|---|
-| `bundle verify` | Artifacts listed in `manifest.json` (`artifacts_checked`). `schema_version` must be supported (`1.1.0`). Every listed file must be in the archive with the listed hash and size, and every file in the archive must be listed. The archive must be in the canonical ZIP subset listed in docs/migration-2.0.md (one end record at the end, no comment, ZIP64 only where needed and agreeing, entries back to back from offset 0, each local header equal to its central record, limited flags and extra fields, stored or deflated, unencrypted, deflate streams a second reading also accepts, regular files and empty directories, safe NFC names of at most 512 bytes and 32 levels, 1 to 100,000 entries with the UTF-8 flag and a Unix, macOS or NTFS host when not ASCII, no collisions); any other archive fails with a reason. The tool parses the archive itself, decompresses each entry and hashes those bytes. `--extract-to DIR` writes exactly those bytes to a new folder (or, with `--extract-into-empty-dir`, into an existing empty one) only when the run exits 0, which for a bundle needs `--allow-unauthenticated`; that is the supported extraction. The test suite also checks accepted archives with Python `zipfile`, Info-ZIP `unzip`, `bsdtar` and macOS `ditto` and `tar`, as a second line of defence. An archive over `--max-uncompressed-bytes` (default 1073741824, 1 GiB), counting the file size and the entries' declared uncompressed size, fails. | The bundle format carries no signature this tool verifies, so a bundle that passes is always `VERIFIED_LIMITED` with `not_authenticated`. | `--allow-unauthenticated` |
+| `bundle verify` | Artifacts listed in `manifest.json` (`artifacts_checked`). `schema_version` must be supported (`1.1.0`). Every listed file must be in the archive with the listed hash and size, and every file in the archive must be listed. The archive must be in the canonical ZIP subset listed in docs/migration-2.0.md (one end record at the end, no comment, ZIP64 only where needed and agreeing, entries back to back from offset 0, each local header equal to its central record, limited flags and extra fields, stored or deflated, unencrypted, deflate streams a second reading also accepts, regular files and empty directories, safe NFC names of at most 512 bytes and 32 levels, 1 to 100,000 entries with the UTF-8 flag and a Unix, macOS or NTFS host when not ASCII, no collisions); any other archive fails with a reason. The tool parses the archive itself, decompresses each entry and hashes those bytes. `--extract-to DIR` writes exactly those bytes to a new folder, which must not exist, only when the run exits 0, which for a bundle needs `--allow-unauthenticated`; that is the supported extraction. The test suite also checks accepted archives with Python `zipfile`, Info-ZIP `unzip`, `bsdtar` and macOS `ditto` and `tar`, as a second line of defence. An archive over `--max-uncompressed-bytes` (default 1073741824, 1 GiB), counting the file size and the entries' declared uncompressed size, fails. | The bundle format carries no signature this tool verifies, so a bundle that passes is always `VERIFIED_LIMITED` with `not_authenticated`. | `--allow-unauthenticated` |
 | `verify-log` | Log entries; `signatures_checked` counts entry signatures verified. | `VERIFIED_LIMITED` with `signatures_not_checked`. | `--skip-signatures` (refused with `--ci`) |
 | `registry verify`, `registry verify-chain` | Snapshots. In a chain, a witness or key revoked in any earlier snapshot must stay revoked, even if a snapshot in between leaves it out. With `--public-key`, each snapshot's `registry_key_id` must be the id of the supplied key. | Exit `1`. With `--dangerously-skip-signature`, `VERIFIED_LIMITED` with `signatures_not_checked`, exit `0`. | `--dangerously-skip-signature` (refused with `--ci`; cannot be combined with `--public-key`) |
 | `witness verify` | One statement. A witness that is `revoked` or `suspended` in the registry fails it. | Without `--registry`, exit `1`. With `--registry` but no `--expect-registry-sha256`, `VERIFIED_LIMITED` with `key_not_pinned`, exit `1`. | `--dangerously-skip-signature` (refused with `--ci`) |

@@ -6,9 +6,10 @@ bytes. Its decoding table is built in two levels (a first level of at most
 not built again. A deflated entry may be at most twice its size plus
 ``MAX_DEFLATE_OVERHEAD`` bytes long, so an entry that holds no bytes, a
 folder entry included, cannot carry a long stream at all. And the decoding
-work for all the streams of an archive is budgeted in proportion to their
-declared sizes, so a large entry cannot carry a stream of costly empty
-blocks either, while every zlib setting stays within the budget.
+work for each stream is budgeted from that stream's own declared size, never
+shared between entries and never cheaper for a table built earlier, so a
+large entry cannot carry a stream of costly empty blocks either, while every
+zlib setting stays within the budget.
 """
 
 from __future__ import annotations
@@ -24,10 +25,11 @@ import pytest
 from specora_verify.validators import deflate_check
 from specora_verify.validators.bundle import verify_bundle
 from specora_verify.validators.deflate_check import (
-    WORK_FLOOR,
+    ENTRY_FLOOR,
     WORK_PER_BYTE,
-    DeflateBudget,
     check_deflate,
+    walk,
+    work_allowed,
 )
 from specora_verify.validators.zipscan import MAX_DEFLATE_OVERHEAD
 from tests.zipbuild import Member, build, bundle_of
@@ -148,15 +150,12 @@ def _costly_stream(size: int, varying: bool) -> bytes:
 
 def _unbudgeted(data: bytes, limit: int) -> int:
     """Walk with no work limit, to measure the walker itself."""
-    return check_deflate(data, limit, DeflateBudget(10**12))
+    return walk(data, limit, 10**15)[0]
 
 
 def _work(data: bytes, limit: int) -> int:
     """The work units walking ``data`` takes."""
-    budget = DeflateBudget(10**12)
-    start = budget.remaining + WORK_PER_BYTE * limit
-    check_deflate(data, limit, budget)
-    return start - budget.remaining
+    return walk(data, limit, 10**15)[1]
 
 
 def _wide_lengths(rnd: random.Random) -> list[int]:
@@ -287,26 +286,30 @@ def _bundle_with_stream(tmp_path: Path, stream: bytes, *, folder: bool) -> list[
 def test_a_long_stream_for_an_empty_entry_is_refused_before_it_is_walked(
     tmp_path, folder, monkeypatch
 ):
-    walk = deflate_check.check_deflate
+    check = deflate_check.check_deflate
 
-    def never(data, limit, budget=None):
+    def never(data, limit):
         assert len(data) < 2000, "the long stream was walked"
-        return walk(data, limit, budget)
+        return check(data, limit)
 
     monkeypatch.setattr("specora_verify.validators.zipscan.check_deflate", never)
     errors = _bundle_with_stream(tmp_path, _costly_stream(100_000, varying=False), folder=folder)
-    assert any("longer than twice its size plus 1024 bytes" in e for e in errors), errors
+    assert any("longer than the limit of twice its size plus 1024 bytes" in e for e in errors), (
+        errors
+    )
 
 
 @pytest.mark.parametrize("folder", [False, True], ids=["file", "folder"])
-def test_the_size_bound_is_exact(tmp_path, folder):
+def test_the_size_bound_is_exact(tmp_path, folder, monkeypatch):
+    # Only the size bound is under test: lift the work budget.
+    monkeypatch.setattr(deflate_check, "ENTRY_FLOOR", 10**9)
     fits = max(n for n in range(1, 900) if len(_empty_fixed_blocks(n)) <= MAX_DEFLATE_OVERHEAD)
     at_limit = _empty_fixed_blocks(fits)
     over = _empty_fixed_blocks(fits + 1)
     assert len(at_limit) <= MAX_DEFLATE_OVERHEAD < len(over)
     assert _bundle_with_stream(tmp_path, at_limit, folder=folder) == []
     errors = _bundle_with_stream(tmp_path, over, folder=folder)
-    assert any("longer than twice its size" in e for e in errors), errors
+    assert any("longer than the limit of twice its size" in e for e in errors), errors
 
 
 def test_ordinary_compressors_stay_far_below_the_size_bound():
@@ -347,21 +350,75 @@ def test_the_wide_shape_costs_more_than_the_budget_allows_per_byte():
     assert _work(stream, 100_000) > 4 * WORK_PER_BYTE * 100_000
 
 
-def test_the_budget_is_shared_by_every_entry_of_an_archive(tmp_path, monkeypatch):
-    """The floor is for the archive, not for each entry."""
-    one = _costly_stream(40_000, varying=True)
-    per_entry = _work(one, 0)
-    count = WORK_FLOOR // per_entry + 2
-    assert per_entry < WORK_FLOOR and count * per_entry > WORK_FLOOR
-    members = bundle_of({f"e{i}.txt": b"" for i in range(count)})
-    for member in members[1:]:
-        member.payload = one
-    path = tmp_path / "many.zip"
+def _donor_bundle(tmp_path: Path, wide_size: int, donor_size: int) -> Path:
+    """A wide entry, after an entry of ``donor_size`` zeros when that is not 0."""
+    files = {"zeros.bin": bytes(wide_size)}
+    if donor_size:
+        files = {"donor.bin": bytes(donor_size), **files}
+    members = bundle_of(files)
+    members[-1].payload = _wide_stream(bytes(wide_size), 2 * wide_size + MAX_DEFLATE_OVERHEAD)
+    path = tmp_path / f"donor-{donor_size}.zip"
     path.write_bytes(build(members))
-    # Each stream is too long for an empty entry, so lift that rule here.
-    monkeypatch.setattr("specora_verify.validators.zipscan.MAX_DEFLATE_OVERHEAD", 10**9)
-    errors = verify_bundle(path, allow_unauthenticated=True).errors
-    assert any("needs more decoding work" in e for e in errors), errors
+    return path
+
+
+def test_a_compressible_entry_does_not_pay_for_a_costly_one(tmp_path):
+    """Each entry has its own budget; an earlier entry's allowance is not carried over."""
+    alone = verify_bundle(_donor_bundle(tmp_path, 200_000, 0), allow_unauthenticated=True)
+    donor_size = 50_000_000  # 6 * 50 MB of allowance, were it shared
+    with_donor = verify_bundle(
+        _donor_bundle(tmp_path, 200_000, donor_size), allow_unauthenticated=True
+    )
+    for result in (alone, with_donor):
+        assert any("'zeros.bin'" in e and "needs more decoding work" in e
+                   for e in result.errors), result.errors  # fmt: skip
+
+
+def test_the_verdict_does_not_depend_on_earlier_scans(tmp_path):
+    """A cached table costs as much as a new one, so a repeat call gives the same verdict."""
+    rnd = random.Random(11)
+    lit = _wide_lengths(rnd)
+    dist = [j + 1 for j in range(15)] + [15]
+    w = _Bits()
+    blocks = 0
+    while _work_of(w, lit, dist, blocks + 1) <= work_allowed(0):
+        blocks += 1
+    stream = _repeat_blocks(lit, dist, blocks + 1)
+    assert _work(stream, 0) > work_allowed(0)
+    deflate_check._CACHE.clear()
+    first = _verdict(stream)
+    second = _verdict(stream)  # every table is now in the cache
+    assert first == second == "refused"
+    deflate_check._CACHE.clear()
+    fits = _repeat_blocks(lit, dist, blocks)
+    assert _verdict(fits) == _verdict(fits) == "accepted"
+
+
+def _repeat_blocks(lit: list[int], dist: list[int], count: int) -> bytes:
+    w = _Bits()
+    for i in range(count):
+        _empty_dynamic_block(w, 1 if i == count - 1 else 0, lit, dist)
+    return w.bytes()
+
+
+def _work_of(w: _Bits, lit: list[int], dist: list[int], count: int) -> int:
+    return _work(_repeat_blocks(lit, dist, count), 0)
+
+
+def _verdict(stream: bytes) -> str:
+    try:
+        check_deflate(stream, 0)
+    except deflate_check.DeflateRefusedError:
+        return "refused"
+    return "accepted"
+
+
+def test_one_dynamic_block_of_any_shape_fits_the_floor():
+    rnd = random.Random(2)
+    for _ in range(20):
+        stream = _repeat_blocks(_wide_lengths(rnd), [j + 1 for j in range(15)] + [15], 1)
+        assert _work(stream, 0) <= ENTRY_FLOOR
+        assert check_deflate(stream, 0) == 0
 
 
 def test_every_zlib_setting_stays_within_the_budget():
@@ -381,5 +438,4 @@ def test_every_zlib_setting_stays_within_the_budget():
                     c = zlib.compressobj(level, zlib.DEFLATED, -15, mem_level, strategy)
                     stream = c.compress(data) + c.flush()
                     worst = max(worst, _work(stream, len(data)) / len(data))
-    # Memory level 1 with Huffman-only coding needs the most, about 4.3.
     assert worst < 0.8 * WORK_PER_BYTE, worst

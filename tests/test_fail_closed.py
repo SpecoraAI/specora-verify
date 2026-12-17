@@ -382,7 +382,7 @@ class TestCertifyVerify:
             capsys,
         )
         assert code == 0, out
-        assert "Verdict:        VERIFIED" in out
+        assert out.rstrip().splitlines()[-1] == "Verdict: VERIFIED"
 
     def test_signed_without_bundle_is_limited(self, tmp_path, capsys, ed25519_key):
         key, pem = ed25519_key

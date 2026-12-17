@@ -184,17 +184,23 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   a new folder when the run passes in full (exit 0, which for a bundle needs
   `--allow-unauthenticated`), and nothing on any other exit code: regular
   files and folders only, under the checked names, modes 0644 and 0755 less
-  the umask. `--extract-into-empty-dir` fills an existing empty folder and
-  keeps it, with its own mode and owner. The target folder is opened once,
-  never through a symbolic link, and every entry is created inside it with
-  exclusive creation; each file gets its name only once its bytes are
-  checked. An entry that appears in the folder from elsewhere during the run
-  stops the extraction, and on any failure only what the run created is
-  removed. A target that cannot be read or written, or that is not
-  usable, is a usage error found before verification, exit 3. This is the
-  supported way to unpack a verified bundle.
-- With `--format json`, an interrupted run (Ctrl-C) prints one JSON
-  document, verdict `ERROR`, code `INTERRUPTED`, exit 3.
+  the umask. `DIR` must not exist: it is created with mode 0700, every
+  entry is created inside it through folder descriptors with exclusive
+  creation, every file is read back and checked, and only then are the
+  final modes set. The path is not normalised; the folder that holds `DIR`
+  must not be a symbolic link. On any failure, or on SIGINT, SIGTERM or
+  SIGHUP, the run removes what it created. A target that exists or cannot
+  be created is a usage error found before verification, exit 3. Another
+  program running as the same user and changing files in the target during
+  the run is outside the threat model. This is the supported way to unpack
+  a verified bundle.
+- With `--format json`, a run stopped by SIGINT (Ctrl-C), SIGTERM or SIGHUP
+  prints one JSON document, verdict `ERROR`, code `INTERRUPTED`, exit 3.
+- The text report of every verification command ends with a `Verdict:`
+  line stating the run's final verdict, with its limitations when it is
+  `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON
+  verdict. A `Status:` line never says PASS on its own when the verdict is
+  not `VERIFIED`.
 - `bundle verify` accepts only a canonical subset of the ZIP format and
   refuses any other archive with a reason (exit 2): one end record at the
   very end and no comment; a ZIP64 end record only when a field needs it,
@@ -208,9 +214,9 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   or ZIP64 sizes; regular files and empty directories only; between 1 and
   100,000 entries; a deflated entry at most twice its size plus 1024 bytes
   long; and deflate streams that need no more decoding work for their
-  blocks and code tables than their declared size allows, a budget no
-  common compressor comes near, so checking any accepted archive stays
-  within a few times the cost of ordinary compressed text. It parses the
+  blocks and code tables than their own entry's budget allows (4,096 units
+  plus six per declared byte, per entry, never shared between entries; zlib
+  output without flushes needs at most 4.61 per byte). It parses the
   archive itself, decompresses each entry and hashes those bytes. As a
   second line of defence, the test suite checks that the archives it
   accepts in its corpus unpack to those bytes with Python `zipfile`,

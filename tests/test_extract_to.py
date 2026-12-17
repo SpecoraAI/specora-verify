@@ -2,11 +2,12 @@
 
 Extraction happens only when the run passes in full, that is when it exits 0:
 for a bundle, which carries no signature, only with --allow-unauthenticated.
-It creates the target folder (which must not exist), or with
---extract-into-empty-dir fills an existing empty folder and keeps it, writes
-regular files and folders under the validated names with modes 0644 and 0755
-less the umask, never follows a symbolic link at the target, and on any
-failure leaves nothing behind.
+It creates the target folder, which must not exist, privately (0700), writes
+regular files and folders under the validated names, checks every file again,
+and only then sets modes 0644 and 0755 less the umask. It never follows a
+symbolic link at the target or at the folder that holds it, never normalises
+the path, and on any failure or signal leaves nothing behind. There is no way
+to extract into an existing folder.
 """
 
 from __future__ import annotations
@@ -168,54 +169,6 @@ def test_no_mode_is_wider_than_0644_and_0755_even_with_umask_0(tmp_path):
                               "manifest.json": 0o644, "notes.txt": 0o644}  # fmt: skip
 
 
-@posix_only
-def test_an_existing_private_folder_is_kept_and_filled(tmp_path, capsys):
-    target = tmp_path / "priv"
-    target.mkdir(mode=0o700)
-    os.chmod(target, 0o700)
-    before = target.stat()
-    held = os.open(target, os.O_RDONLY)  # like a shell whose working folder it is
-    old = os.umask(0o077)
-    try:
-        code, out = _run(
-            ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
-             "--extract-to", str(target), "--extract-into-empty-dir"],
-            capsys,
-        )  # fmt: skip
-        after = target.stat()
-        assert code == 0, out
-        assert (after.st_ino, after.st_dev) == (before.st_ino, before.st_dev)
-        assert stat.S_IMODE(after.st_mode) == 0o700
-        assert sorted(os.listdir(held)) == ["ledger", "manifest.json", "notes.txt"]
-        assert _modes(target)["notes.txt"] == 0o600
-    finally:
-        os.umask(old)
-        os.close(held)
-
-
-def test_a_failure_in_an_existing_folder_leaves_it_empty(tmp_path, monkeypatch):
-    target = tmp_path / "out"
-    target.mkdir()
-    real_link = os.link
-    calls = []
-
-    def failing(src, dst, *args, **kwargs):
-        calls.append(dst)
-        if len(calls) == 2:
-            raise OSError(errno.ENOSPC, "no space left")
-        return real_link(src, dst, *args, **kwargs)
-
-    monkeypatch.setattr(extract_module.os, "link", failing)
-    result = verify_bundle(
-        _bundle(tmp_path), extract_to=target, extract_into_empty_dir=True,
-        allow_unauthenticated=True,
-    )  # fmt: skip
-    assert result.extracted_to is None
-    assert "no space left" in (result.extraction_error or "")
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-
-
 def test_nothing_is_written_when_verification_fails(tmp_path, capsys):
     members = honest_members()
     members[2].content = b"changed\n"
@@ -254,39 +207,6 @@ def test_existing_folder_is_refused(tmp_path, capsys):
     assert sorted(p.name for p in target.iterdir()) == ["keep.txt"]
 
 
-def test_non_empty_folder_is_refused_even_with_the_empty_dir_option(tmp_path, capsys):
-    target = tmp_path / "out"
-    target.mkdir()
-    (target / "keep.txt").write_text("keep")
-    code, out = _run(
-        ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
-         "--extract-to", str(target), "--extract-into-empty-dir"],
-        capsys,
-    )  # fmt: skip
-    assert code == 3, out
-    assert "not empty" in out
-    assert sorted(p.name for p in target.iterdir()) == ["keep.txt"]
-
-
-def test_empty_folder_is_used_only_with_the_option(tmp_path, capsys):
-    target = tmp_path / "out"
-    target.mkdir()
-    bundle = str(_bundle(tmp_path))
-    code, _ = _run(
-        ["bundle", "verify", bundle, "--allow-unauthenticated", "--extract-to", str(target)],
-        capsys,
-    )
-    assert code == 3
-    assert list(target.iterdir()) == []
-    code, out = _run(
-        ["bundle", "verify", bundle, "--allow-unauthenticated", "--extract-to", str(target),
-         "--extract-into-empty-dir"],
-        capsys,
-    )  # fmt: skip
-    assert code == 0, out
-    assert (target / "notes.txt").read_bytes() == NOTES
-
-
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links")
 def test_symbolic_link_target_is_never_followed(tmp_path, capsys):
     real = tmp_path / "real"
@@ -298,12 +218,13 @@ def test_symbolic_link_target_is_never_followed(tmp_path, capsys):
         pytest.skip("cannot create symbolic links here")
     code, out = _run(
         ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
-         "--extract-to", str(link), "--extract-into-empty-dir"],
+         "--extract-to", str(link)],
         capsys,
     )  # fmt: skip
     assert code == 3, out
-    assert "symbolic link" in out
+    assert "already exists" in out
     assert list(real.iterdir()) == []
+    assert link.is_symlink()
 
 
 def test_missing_parent_folder_is_refused(tmp_path):
@@ -336,14 +257,6 @@ def test_a_failure_part_way_leaves_nothing_behind(tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == before  # no staging folder left
 
 
-def test_extract_into_empty_dir_needs_extract_to(tmp_path, capsys):
-    code, out = _run(
-        ["bundle", "verify", str(_bundle(tmp_path)), "--extract-into-empty-dir"], capsys
-    )
-    assert code == 3, out
-    assert "needs --extract-to" in out
-
-
 def test_an_unusable_target_is_a_usage_error_before_any_work(tmp_path, capsys):
     target = tmp_path / "out"
     target.mkdir()
@@ -363,7 +276,7 @@ def test_extraction_error_is_an_error_verdict_in_json(tmp_path, capsys, monkeypa
     def failing(*args, **kwargs):
         raise OSError(errno.ENOSPC, "no space left")
 
-    monkeypatch.setattr(extract_module.os, "link", failing)
+    monkeypatch.setattr(extract_module, "_write_fd", failing)
     code, out = _run(
         ["--format", "json", "bundle", "verify", str(_bundle(tmp_path)),
          "--allow-unauthenticated", "--extract-to", str(tmp_path / "out")],
@@ -397,3 +310,170 @@ def test_longest_accepted_name_is_written_below_a_deep_target(tmp_path):
         assert result.extracted_to == str(target), result.extraction_error
     else:  # path-based writes may meet the Windows path limit; then nothing is left
         assert result.extracted_to or not target.exists()
+
+
+def test_an_empty_existing_folder_is_refused(tmp_path, capsys):
+    target = tmp_path / "out"
+    target.mkdir()
+    code, out = _run(
+        ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
+         "--extract-to", str(target)],
+        capsys,
+    )  # fmt: skip
+    assert code == 3, out
+    assert "already exists" in out
+    assert list(target.iterdir()) == []
+
+
+def test_the_option_to_fill_an_existing_folder_is_gone(tmp_path, capsys):
+    code, out = _run(
+        ["--format", "json", "bundle", "verify", str(_bundle(tmp_path)),
+         "--extract-to", str(tmp_path / "out"), "--extract-into-empty-dir"],
+        capsys,
+    )  # fmt: skip
+    assert code == 3
+    assert "unrecognized arguments: --extract-into-empty-dir" in out
+    with pytest.raises(TypeError):
+        verify_bundle(_bundle(tmp_path), extract_to=tmp_path / "x", extract_into_empty_dir=True)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        extract_module.extract_scanned(b"", None, tmp_path / "x", allow_empty_target=True)  # type: ignore[call-arg,arg-type]
+
+
+@pytest.mark.parametrize("value", ["", ".", "..", "out/..", "/"])
+def test_a_target_without_a_plain_last_name_is_a_usage_error(value, tmp_path, capsys):
+    code, out = _run(
+        ["--format", "json", "bundle", "verify", str(_bundle(tmp_path)),
+         "--allow-unauthenticated", "--extract-to", value],
+        capsys,
+    )  # fmt: skip
+    doc = json.loads(out)
+    assert (code, doc["error"]["code"]) == (3, "USAGE_ERROR")
+    assert "needs a new folder name" in doc["error"]["message"]
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links")
+def test_a_holding_folder_that_is_a_symbolic_link_is_refused(tmp_path, capsys):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "lnk").symlink_to(real, target_is_directory=True)
+    code, out = _run(
+        ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
+         "--extract-to", str(tmp_path / "lnk" / "out")],
+        capsys,
+    )  # fmt: skip
+    assert code == 3, out
+    assert "is a symbolic link" in out
+    assert list(real.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symbolic links")
+def test_a_path_through_a_link_and_dotdot_goes_where_the_system_resolves_it(
+    tmp_path, capsys, monkeypatch
+):
+    """lnk/../out3 is created where mkdir lnk/../out3 would put it, never normalised."""
+    real = tmp_path / "real"
+    (real / "elsewhere").mkdir(parents=True)
+    (tmp_path / "lnk").symlink_to(real / "elsewhere", target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    code, out = _run(
+        ["bundle", "verify", str(_bundle(tmp_path)), "--allow-unauthenticated",
+         "--extract-to", "lnk/../out3"],
+        capsys,
+    )  # fmt: skip
+    assert code == 0, out
+    assert (real / "out3" / "notes.txt").read_bytes() == NOTES
+    assert not (tmp_path / "out3").exists()
+
+
+@posix_only
+def test_the_target_stays_private_until_every_file_is_checked(tmp_path, monkeypatch):
+    seen = []
+    target = tmp_path / "out"
+    real_write = extract_module._write_fd
+
+    def watching(*args, **kwargs):
+        seen.append(stat.S_IMODE(target.stat().st_mode))
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(extract_module, "_write_fd", watching)
+    old = os.umask(0o022)
+    try:
+        result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    finally:
+        os.umask(old)
+    assert result.extracted_to == str(target), result.extraction_error
+    assert seen and set(seen) == {0o700}
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+
+def test_a_file_changed_before_the_final_check_fails_and_leaves_nothing(tmp_path, monkeypatch):
+    target = tmp_path / "out"
+    recheck = extract_module._NewTree.recheck
+
+    def tamper(self, scan):
+        (target / "notes.txt").write_bytes(b"x" * len(NOTES))
+        return recheck(self, scan)
+
+    monkeypatch.setattr(extract_module._NewTree, "recheck", tamper)
+    result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    assert result.extracted_to is None
+    assert "notes.txt decoded differently" in (result.extraction_error or "")
+    assert not target.exists()
+
+
+_SIGNAL_SCRIPT = """
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from specora_verify import cli
+from specora_verify.validators import extract
+write_fd = extract._write_fd
+count = [0]
+def signalled(fd, raw, start, end, method):
+    count[0] += 1
+    if count[0] == 2:
+        os.kill(os.getpid(), getattr(signal, sys.argv[4]))
+    return write_fd(fd, raw, start, end, method)
+extract._write_fd = signalled
+cli.main(["--format", "json", "bundle", "verify", sys.argv[2], "--allow-unauthenticated",
+          "--extract-to", sys.argv[3]])
+"""
+
+
+@posix_only
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_signal_midway_leaves_nothing_and_prints_one_document(name, tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "scripts" / "signal_run.py"
+    script.parent.mkdir()
+    script.write_text(_SIGNAL_SCRIPT)
+    target = tmp_path / "out"
+    repo = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, "-I", str(script), str(repo), str(_bundle(tmp_path)), str(target), name],
+        capture_output=True,
+        timeout=60,
+    )
+    assert proc.returncode == 3, proc.stderr
+    doc = json.loads(proc.stdout)
+    assert (doc["verdict"], doc["error"]["code"]) == ("ERROR", "INTERRUPTED")
+    assert b"Traceback" not in proc.stderr
+    assert not target.exists()
+
+
+def test_a_target_renamed_before_the_end_is_not_reported_as_extracted(tmp_path, monkeypatch):
+    target = tmp_path / "out"
+    moved = tmp_path / "moved"
+    set_modes = extract_module._NewTree.set_final_modes
+
+    def swap(self):
+        set_modes(self)
+        target.rename(moved)
+        target.mkdir()
+
+    monkeypatch.setattr(extract_module._NewTree, "set_final_modes", swap)
+    result = verify_bundle(_bundle(tmp_path), extract_to=target, allow_unauthenticated=True)
+    assert result.extracted_to is None
+    assert "no longer names the folder this run created" in (result.extraction_error or "")
+    assert list(target.iterdir()) == []  # the folder now at that name is left alone

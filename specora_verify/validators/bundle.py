@@ -215,7 +215,6 @@ def verify_bundle(
     *,
     max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
     extract_to: Path | str | None = None,
-    extract_into_empty_dir: bool = False,
     allow_unauthenticated: bool = False,
 ) -> BundleVerificationResult:
     """Verify a Specora proof bundle ZIP.
@@ -250,8 +249,6 @@ def verify_bundle(
         extract_to: Folder to create and fill with the verified files when
             the verdict is a full pass (see step 9); nothing is written
             otherwise
-        extract_into_empty_dir: Allow ``extract_to`` to be an existing empty
-            folder, which is kept and filled
         allow_unauthenticated: Accept the ``not_authenticated`` limitation
             for extraction, as ``--allow-unauthenticated`` does for the exit
             code
@@ -417,9 +414,7 @@ def verify_bundle(
         else:
             result.extraction_attempted = True
             try:
-                extract_scanned(
-                    raw, scan, Path(extract_to), allow_empty_target=extract_into_empty_dir
-                )
+                extract_scanned(raw, scan, extract_to)
                 result.extracted_to = str(extract_to)
             except ExtractionError as exc:
                 result.extraction_error = str(exc)

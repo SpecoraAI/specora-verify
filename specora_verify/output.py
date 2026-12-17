@@ -2028,3 +2028,43 @@ def format_stp_certification_vectors_result(
 
     lines.append(DIVIDER)
     return "\n".join(lines)
+
+
+# The command line states the run's final verdict at the end of every text
+# report (the key pin rule and accept flags can change the verdict a
+# validator reached). To know the validator's own verdict and limitations it
+# reads the first result formatted during the run, recorded here, and the
+# verdicts error messages carried.
+RECORDED_RESULTS: list[Any] = []
+RECORDED_ERROR_VERDICTS: list[str] = []
+
+
+def _recording(formatter: Any) -> Any:
+    import functools
+
+    @functools.wraps(formatter)
+    def wrapper(result: Any, *args: Any, **kwargs: Any) -> Any:
+        RECORDED_RESULTS.append(result)
+        return formatter(result, *args, **kwargs)
+
+    return wrapper
+
+
+def _recording_error(formatter: Any) -> Any:
+    import functools
+
+    @functools.wraps(formatter)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        verdict = kwargs.get("verdict")
+        if isinstance(verdict, str):
+            RECORDED_ERROR_VERDICTS.append(verdict)
+        return formatter(*args, **kwargs)
+
+    return wrapper
+
+
+format_error = _recording_error(format_error)
+for _name, _formatter in list(globals().items()):
+    if _name.startswith("format_") and _name != "format_error" and callable(_formatter):
+        globals()[_name] = _recording(_formatter)
+del _name, _formatter

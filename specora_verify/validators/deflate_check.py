@@ -19,19 +19,20 @@ particular it refuses:
 
 The caller compares the length returned here with what zlib produced.
 
-Decoding work is budgeted. Work is counted in units of at most about 0.07
-microseconds each: ``BLOCK_WORK`` for each block, one per code length a
-dynamic block header declares, and, for each decoding table not already
-cached, one per code length plus ``LONG_CODE_WORK`` for each code longer
-than the first table level. A ``DeflateBudget`` shared by every stream of an
-archive starts at ``WORK_FLOOR``, and each stream adds ``WORK_PER_BYTE``
-units for each byte of its declared size. A stream that needs more is
-refused. zlib output needs at most about 4.3 units per byte at any level,
-strategy and memory level (the most is memory level 1, whose blocks hold
-128 symbols), and ordinary settings need far less, so the budget bounds the
-time spent on an archive by its declared size, never by how many blocks or
-code tables its streams declare. A stream flushed every few bytes can need
-more and is accepted only within the floor.
+Decoding work is budgeted per stream. Work is counted in units of at most
+about 0.07 microseconds each: ``BLOCK_WORK`` for each block, one per code
+length a dynamic block header declares, and, for each decoding table, one
+per code length plus ``LONG_CODE_WORK`` for each code longer than the first
+table level. Every table is charged, including one reused from the cache of
+tables already built, so the result never depends on what the process
+decoded before. Each stream may use ``ENTRY_FLOOR`` units plus
+``WORK_PER_BYTE`` units for each byte of its own declared size; nothing is
+shared or carried between streams. A stream that needs more is refused.
+``ENTRY_FLOOR`` is more than one dynamic block of any shape needs, so a
+short file in a single block of any kind passes. The test suite checks that
+zlib output at every level, strategy and memory level stays within the
+budget, so the time spent on a stream is bounded by its declared size, never
+by how many blocks or code tables it declares.
 """
 
 from __future__ import annotations
@@ -55,17 +56,16 @@ class DeflateRefusedError(Exception):
 
 BLOCK_WORK = 12
 LONG_CODE_WORK = 6
-WORK_FLOOR = 1 << 20
 WORK_PER_BYTE = 6
+# One dynamic block costs at most BLOCK_WORK + 19 + 316 (its header) plus
+# 19 + 286 * (1 + LONG_CODE_WORK) + 30 * (1 + LONG_CODE_WORK) (its tables):
+# 2,578 units.
+ENTRY_FLOOR = 4096
 
 
-class DeflateBudget:
-    """Decoding work still allowed for the deflate streams of one archive."""
-
-    __slots__ = ("remaining",)
-
-    def __init__(self, floor: int = WORK_FLOOR) -> None:
-        self.remaining = floor
+def work_allowed(declared_size: int) -> int:
+    """Decoding work one stream of ``declared_size`` output bytes may use."""
+    return ENTRY_FLOOR + WORK_PER_BYTE * declared_size
 
 
 # Bit reversal of one byte; a code of up to 15 bits is reversed two bytes at a time.
@@ -92,7 +92,7 @@ _CACHE_LIMIT = 256
 def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[tuple[list[int], int], int]:
     """Decoding table for a code set with the bits its first level uses, and its work.
 
-    The work is 0 for a cached table and the building cost otherwise.
+    The work is the same whether the table is built or taken from the cache.
 
     A first-level entry is ``(symbol << 4) | code_length`` for a code no longer
     than the first level, 0 for a bit pattern no code starts with, or
@@ -100,13 +100,12 @@ def _table(lengths: list[int] | tuple[int, ...], kind: str) -> tuple[tuple[list[
     entries at ``offset`` in the same list, indexed by the bits that follow.
     """
     key = (kind == _CODES, tuple(lengths))
-    cached = _CACHE.get(key)
-    if cached is not None:
-        return cached, 0
-    built = _build_table(key[1], kind)
-    if len(_CACHE) >= _CACHE_LIMIT:
-        _CACHE.clear()
-    _CACHE[key] = built
+    built = _CACHE.get(key)
+    if built is None:
+        built = _build_table(key[1], kind)
+        if len(_CACHE) >= _CACHE_LIMIT:
+            _CACHE.clear()
+        _CACHE[key] = built
     root = built[1]
     work = len(lengths) + LONG_CODE_WORK * sum(map(root.__lt__, lengths))
     return built, work
@@ -339,23 +338,28 @@ def _codes(
     return produced
 
 
-def check_deflate(data: bytes | memoryview, limit: int, budget: DeflateBudget | None = None) -> int:
+def check_deflate(data: bytes | memoryview, limit: int) -> int:
     """Walk ``data`` as one raw deflate stream; return the number of bytes it decodes to.
 
-    ``budget`` is the decoding work left for the archive the stream belongs
-    to; without one the stream has a budget of its own. Raises
-    DeflateRefusedError for a stream outside the accepted forms, for output
-    longer than ``limit``, for bytes after the final block, or for a stream
-    that needs more decoding work than the budget allows.
+    ``limit`` is the stream's declared size. Raises DeflateRefusedError for a
+    stream outside the accepted forms, for output longer than ``limit``, for
+    bytes after the final block, or for a stream that needs more decoding
+    work than ``work_allowed(limit)``.
     """
-    if budget is None:
-        budget = DeflateBudget()
-    budget.remaining += WORK_PER_BYTE * limit
+    return walk(data, limit, work_allowed(limit))[0]
+
+
+def walk(data: bytes | memoryview, limit: int, allowed: int) -> tuple[int, int]:
+    """``check_deflate`` with a work limit of ``allowed`` units.
+
+    Returns the decoded length and the work units the walk used.
+    """
+    remaining = allowed
     bits = _Bits(data)
     produced = 0
     final = 0
     while not final:
-        budget.remaining -= BLOCK_WORK
+        remaining -= BLOCK_WORK
         final = bits.take(1)
         kind = bits.take(2)
         if kind == 0:
@@ -377,17 +381,17 @@ def check_deflate(data: bytes | memoryview, limit: int, budget: DeflateBudget | 
             produced = _codes(bits, _FIXED_LIT, _FIXED_DIST, produced, limit)
         elif kind == 2:
             lit, dist, work = _code_lengths(bits)
-            budget.remaining -= work
+            remaining -= work
             produced = _codes(bits, lit, dist, produced, limit)
         else:
             raise DeflateRefusedError("uses the reserved block type")
-        if budget.remaining < 0:
+        if remaining < 0:
             raise DeflateRefusedError(
-                "needs more decoding work for its blocks and code tables than its size "
-                "allows, which no common compressor writes"
+                "needs more decoding work for its blocks and code tables than its "
+                f"declared size of {limit} bytes allows ({allowed} units)"
             )
         if bits.consumed() > len(data) * 8:
             raise DeflateRefusedError("ends before its final block does")
     if (bits.consumed() + 7) // 8 != len(data):
         raise DeflateRefusedError("has bytes after its final block")
-    return produced
+    return produced, allowed - remaining

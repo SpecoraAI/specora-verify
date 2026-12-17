@@ -184,10 +184,14 @@ When the run passes in full (exit 0), this creates the folder
 regular files and folders only, under the names that were checked, with
 modes 0644 and 0755 less your umask. On any other exit code, `--ci`
 included, nothing is written; a bundle carries no signature, so exit 0 needs
-`--allow-unauthenticated`. The folder must not exist yet
-(`--extract-into-empty-dir` fills an existing empty folder and keeps its
-mode and owner), and a symbolic link in its place is refused. This is the
-extraction the verdict speaks for.
+`--allow-unauthenticated`. The folder must not exist yet; there is no way
+to extract into an existing folder. The path is used as you typed it: the
+folder that holds the new one must exist and must not itself be a symbolic
+link (`lnk/../out` is created where `mkdir lnk/../out` would create it).
+The new folder stays private (mode 0700) until every file is written and
+checked again, and only then gets its final modes. If the run fails or is
+stopped with Ctrl-C, SIGTERM or SIGHUP, it removes what it created.
+Another program running as the same user and changing files in the target during the run is outside what this protects against. This is the extraction the verdict speaks for.
 
 Other unzip tools do not always read an archive the way the verifier does, so
 `bundle verify` also accepts only a strict subset of the ZIP format (listed in

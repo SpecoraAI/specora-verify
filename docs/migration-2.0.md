@@ -144,17 +144,27 @@ producer cannot change, such as your CI configuration.
   the bytes it checked into a new folder `DIR` when the run exits 0 (for a
   bundle, with `--allow-unauthenticated`), and nothing on any other exit
   code, `--ci` included (regular files and folders only, modes 0644 and 0755
-  less the umask). `--extract-into-empty-dir` fills an existing empty folder
-  and keeps it, with its own mode and owner. The target is opened once,
-  never through a symbolic link, and entries are created relative to it with
-  exclusive creation, each file under a temporary `.specora-partial-` name
-  until its bytes are checked. If anything the run did not create appears
-  in the tree, the run stops; on failure it removes only what it created
-  and leaves everything else as it was. A run that is killed can leave the
-  files it had finished and at most one `.specora-partial-` file in the
-  target, never a staging folder and never a partly written file under an
-  archive name. A target that is unreadable, unwritable or otherwise not
-  usable is a usage error (exit 3) reported before verification. Extract with
+  less the umask). `DIR` must not exist; nothing extracts into an existing
+  folder. The path rule: the path is used as given, never normalised. Its
+  last part must be a plain name (not empty, `.` or `..`). The rest of the
+  path, or `.` when there is none, names the folder that holds `DIR`; it is
+  opened once with `O_DIRECTORY` and `O_NOFOLLOW`, so the system resolves
+  it (`lnk/../out` lands where `mkdir lnk/../out` would put it) and a
+  holding folder whose own last part is a symbolic link is refused. `DIR`
+  is created inside it with mode 0700; every folder and file is created
+  inside `DIR` relative to an open folder descriptor, files with
+  `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600. When all are written,
+  each file is opened again, checked to be the one created and hashed
+  again; only then are modes 0644 and 0755 (less the umask) set and
+  success reported. On any failure, or SIGINT, SIGTERM or SIGHUP, the run
+  removes what it created, newest first, `DIR` included. A run killed with
+  SIGKILL can leave `DIR` behind, still mode 0700. A target that exists or
+  cannot be created is a usage error (exit 3) reported before verification.
+  Threat model: another program running as the same user can change any
+  file that user owns, including the files being written, and that is
+  outside what extraction protects against; its guarantee is that the tree
+  matched the verified bytes at its own final check and that it never
+  writes outside `DIR` or follows a symbolic link inside it. Extract with
   the verifier: the subset below, and the test suite's comparison with other
   unzip tools, are a second line of defence, not the guarantee.
 - **Bundle archives** must be in a canonical subset of the ZIP format.
@@ -181,12 +191,20 @@ producer cannot change, such as your CI configuration.
     allows), code-length repeats with nothing to repeat or past the end,
     blocks without an end-of-block code, reserved block types and symbols,
     distances further back than the output so far, and bytes after the last
-    block. Each archive also has a decoding work budget of six units per
-    declared uncompressed byte (at least about a million): every block and
-    every code table built costs units, and an archive whose streams need
-    more is refused. Output of zlib at any setting uses less than five
-    units per byte; only streams built to be slow to check, such as many
-    tiny blocks each with its own code table, reach the budget.
+    block. Each deflated entry has its own decoding work budget of 4,096
+    units plus six per byte of its declared size, never shared with or
+    carried over from another entry: every block and every code table
+    costs units (a table reused from an earlier block or an earlier scan
+    costs the same as a new one, so the verdict does not depend on what was
+    checked before), and an entry whose stream needs more is refused.
+    4,096 units is more than one dynamic block of any shape needs, so an
+    empty or short file in one block always fits, and an archive of
+    empty files or folder entries (as Python `zipfile` and `jar` write
+    them) is accepted up to the 100,000-entry limit. zlib output with no
+    flushes needs at most 4.61 units per byte at every level, strategy,
+    memory level and window size we measured; a stream flushed every 16 to
+    32 bytes needs up to 36 per byte and is accepted only within the
+    4,096-unit floor.
   - Extra fields: only 0x5455 (times), 0x7875 and 0x5855 (owner ids and
     times), 0x000a (NTFS times), 0xcafe (Java marker) and 0x0001 (ZIP64
     sizes, only where needed), each with its exact layout. None of these can
@@ -352,8 +370,9 @@ signature check alone; read the receipt's `verdict` and `result`.
   Anchor results gain `anchor_key_id`, `anchor_key_id_matched` and
   `anchor_key_id_authenticated` (always false);
   `external_anchor.ANCHOR_KEY_ID_NOTE` holds the wording.
-- `extract_scanned` creates entries relative to the opened target folder and
-  removes only what it created; `check_target(target, allow_empty_target)`
-  is public and raises `ExtractionError` for an unusable target.
+- `extract_scanned(raw, scan, target)` only creates a new folder, as
+  described under "Extracting a bundle" above, and removes what it created
+  on failure; `check_target(target)` is public and raises `ExtractionError`
+  for a target that exists or cannot be created.
 - `load_public_key` and `verify_signature` refuse weak Ed25519 keys with a
   key load error.

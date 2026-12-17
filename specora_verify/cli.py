@@ -159,6 +159,9 @@ class _Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         if _Parser.json_requested:
             print(_usage_error_document(message))
+        else:
+            # As in JSON, a usage error is the verdict ERROR: nothing was verified.
+            print("Verdict: ERROR")
         self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
 
 
@@ -465,23 +468,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bundle_verify.add_argument(
         "--extract-to",
-        type=Path,
+        type=str,
         default=None,
         metavar="DIR",
         help=(
             "When the run passes in full (exit 0; for a bundle, which carries no "
             "signature, that needs --allow-unauthenticated), create DIR and write into it "
             "exactly the file bytes that were checked (regular files and folders only, "
-            "modes 0644 and 0755 less the umask). DIR must not exist. Nothing is written "
-            "on any other exit code."
-        ),
-    )
-    bundle_verify.add_argument(
-        "--extract-into-empty-dir",
-        action="store_true",
-        help=(
-            "Allow --extract-to to name an existing empty folder. The folder is kept, "
-            "with its own mode and owner, and filled."
+            "modes 0644 and 0755 less the umask). DIR must not exist, and the folder that "
+            "holds it must not be a symbolic link. Nothing is written on any other exit code."
         ),
     )
 
@@ -2912,16 +2907,15 @@ def _structure_only_exit(args: argparse.Namespace, expected_given: bool, option:
     from specora_verify.verdict import (
         LIMIT_NOT_AUTHENTICATED,
         VERIFIED_LIMITED,
-        describe,
         exit_code_for,
     )
 
     _note_limitations(args, LIMIT_NOT_AUTHENTICATED)
     if args.format == "text":
-        # On stdout, right after the report, so the status is never read without it.
+        # main() ends the stdout report with the verdict line; this says why.
         print(
-            f"Verdict: {describe(VERIFIED_LIMITED, [LIMIT_NOT_AUTHENTICATED])} - "
-            f"structure only; give {option} to compare it with a value you trust"
+            f"Structure only: give {option} to compare it with a value you trust.",
+            file=sys.stderr,
         )
     return exit_code_for(
         VERIFIED_LIMITED, limitation_accepted=getattr(args, "allow_unauthenticated", False)
@@ -2960,23 +2954,12 @@ def cmd_bundle_verify(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     extract_to = getattr(args, "extract_to", None)
-    into_empty = getattr(args, "extract_into_empty_dir", False)
-    if into_empty and extract_to is None:
-        print(
-            format_error(
-                "--extract-into-empty-dir needs --extract-to. Nothing was verified.",
-                output_format=args.format,
-                code="USAGE_ERROR",
-            ),
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
     if extract_to is not None:
         # A target that cannot be used is a usage error, found before any work.
         from specora_verify.validators.extract import ExtractionError, check_target
 
         try:
-            check_target(extract_to, into_empty)
+            check_target(extract_to)
         except ExtractionError as exc:
             print(
                 format_error(
@@ -2993,7 +2976,6 @@ def cmd_bundle_verify(args: argparse.Namespace) -> int:
         args.file,
         max_uncompressed_bytes=limit,
         extract_to=extract_to,
-        extract_into_empty_dir=into_empty,
         allow_unauthenticated=getattr(args, "allow_unauthenticated", False),
     )
     print(format_bundle_result(result, output_format=args.format))
@@ -5618,8 +5600,93 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     return _write_pending_receipt(args, exit_code)
 
 
+class _Stopped(KeyboardInterrupt):
+    """SIGTERM or SIGHUP, handled like Ctrl-C: cleanup runs and one result is printed."""
+
+
+def _raise_stopped(signum: int, frame: Any) -> None:
+    raise _Stopped(signum)
+
+
+def _stop_on_signals() -> dict[int, Any]:
+    """Map SIGTERM and SIGHUP to _Stopped for this run; return the handlers replaced."""
+    import signal
+    import threading
+
+    replaced: dict[int, Any] = {}
+    if threading.current_thread() is not threading.main_thread():
+        return replaced
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            replaced[number] = signal.signal(number, _raise_stopped)
+    return replaced
+
+
+def _restore_signals(replaced: dict[int, Any]) -> None:
+    import signal
+
+    for number, handler in replaced.items():
+        signal.signal(number, handler)
+
+
+_INTERRUPTED = "Interrupted before a verdict was reached; nothing was verified."
+
+
+def _finish_text(args: argparse.Namespace, captured: str, exit_code: int) -> str:
+    """A verification command's text report, ending with the run's final verdict.
+
+    The validator's own ``Verdict:`` line is dropped and replaced by one last
+    line stating the verdict that agrees with the exit code (as the JSON
+    document does), and when that verdict is not VERIFIED no ``Status:`` line
+    says PASS on its own.
+    """
+    from specora_verify.output import RECORDED_ERROR_VERDICTS, RECORDED_RESULTS
+    from specora_verify.verdict import VERIFIED, describe
+
+    given: Any = None
+    limitations: list[str] = []
+    if RECORDED_RESULTS:
+        first = RECORDED_RESULTS[0]
+        given = first.get("verdict") if isinstance(first, dict) else getattr(first, "verdict", None)
+        listed = (
+            first.get("limitations")
+            if isinstance(first, dict)
+            else getattr(first, "limitations", None)
+        )
+        if isinstance(listed, (list, tuple)):
+            limitations = [x for x in listed if isinstance(x, str)]
+    if not isinstance(given, str) and RECORDED_ERROR_VERDICTS:
+        given = RECORDED_ERROR_VERDICTS[0]
+    verdict, limitations = _final_verdict(
+        args,
+        exit_code,
+        given if isinstance(given, str) else None,
+        limitations,
+        getattr(args, "pin_key_source", None),
+    )
+    lines = captured.rstrip("\n").split("\n") if captured.strip() else []
+    lines = [line for line in lines if not line.startswith("Verdict:")]
+    if verdict != VERIFIED:
+        lines = [
+            re.sub(r"^(\s*Status:\s+PASS\b.*?)\s*$", rf"\1, but the verdict is {verdict}", line)
+            for line in lines
+        ]
+    lines.append(f"Verdict: {describe(verdict, limitations)}")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> NoReturn:
     """Main entry point."""
+    replaced = _stop_on_signals()
+    try:
+        _main(argv)
+    finally:
+        _restore_signals(replaced)
+
+
+def _main(argv: list[str] | None) -> NoReturn:
+    """Parse, run one command and exit with its code."""
     parser = build_parser()
     words = sys.argv[1:] if argv is None else argv
     _Parser.json_requested = _asks_for_json(words)
@@ -5638,7 +5705,34 @@ def main(argv: list[str] | None = None) -> NoReturn:
         args.ci = False
 
     capture = args.format == "json" and _command_path(args) in _VERDICT_COMMANDS
-    if capture:
+    text_capture = args.format == "text" and _command_path(args) in _VERDICT_COMMANDS
+    if text_capture:
+        import contextlib
+        import io
+
+        from specora_verify.output import RECORDED_ERROR_VERDICTS, RECORDED_RESULTS
+
+        RECORDED_RESULTS.clear()
+        RECORDED_ERROR_VERDICTS.clear()
+        text_buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(text_buffer):
+                exit_code = _execute(args, parser)
+        except SystemExit as stop:
+            if not isinstance(stop.code, int):
+                sys.stdout.write(text_buffer.getvalue())
+                raise
+            exit_code = stop.code
+        except KeyboardInterrupt:
+            print(format_error(_INTERRUPTED, output_format="text", code="INTERRUPTED"),
+                  file=sys.stderr)  # fmt: skip
+            print("Verdict: ERROR")
+            sys.exit(EXIT_ERROR)
+        except BaseException:
+            sys.stdout.write(text_buffer.getvalue())
+            raise
+        sys.stdout.write(_finish_text(args, text_buffer.getvalue(), exit_code))
+    elif capture:
         import contextlib
         import io
 
@@ -5648,13 +5742,13 @@ def main(argv: list[str] | None = None) -> NoReturn:
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(err_buffer):
                 exit_code = _execute(args, parser)
         except KeyboardInterrupt:
-            # Interrupted (Ctrl-C or SIGINT): still one JSON document on stdout,
+            # Interrupted (SIGINT, SIGTERM or SIGHUP): still one JSON document on stdout,
             # the error alone, since any partial result is not a verdict.
             from specora_verify.verdict import ERROR
 
             args.verdict_hint = ERROR
             interrupted = format_error(
-                "Interrupted before a verdict was reached; nothing was verified.",
+                _INTERRUPTED,
                 output_format="json",
                 code="INTERRUPTED",
                 verdict=ERROR,
@@ -5669,7 +5763,12 @@ def main(argv: list[str] | None = None) -> NoReturn:
             sys.stderr.write(err_buffer.getvalue())
             raise
     else:
-        exit_code = _execute(args, parser)
+        try:
+            exit_code = _execute(args, parser)
+        except KeyboardInterrupt:
+            print(format_error(_INTERRUPTED, output_format=args.format, code="INTERRUPTED"),
+                  file=sys.stderr)  # fmt: skip
+            sys.exit(EXIT_ERROR)
 
     # Apply CI mode exit code mapping
     original_exit_code = exit_code

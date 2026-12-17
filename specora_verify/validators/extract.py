@@ -6,40 +6,46 @@ each file entry again, and refuses to finish unless every file it wrote has
 the SHA-256 and size the scan reported. So the tree it leaves is the tree
 that was verified, whatever other unzip tools would do with the archive.
 
-The target is a new folder, or, with ``allow_empty_target``, an existing
-empty folder, which is kept with its own mode, owner and identity. It is
-opened once, never through a symbolic link, and everything is created
-inside it relative to that open folder: folders with ``mkdir``, files under
-a temporary ``.specora-partial-`` name with ``O_EXCL`` and ``O_NOFOLLOW``,
-then linked to their final name once their bytes are checked. Nothing is
-ever renamed over, replaced or deleted that this run did not create. If an
-entry this run did not create turns up in the tree (a file written into the
-folder by something else while the extraction runs), the extraction stops,
-and so does a change to a file it finished. On any failure the run removes
-what it created, checking each entry's identity first and keeping any file
-that something else wrote to, and leaves everything else as it found it.
+The target is always a new folder:
 
-A run that is killed can leave the files it had finished, and at most one
-``.specora-partial-`` file, in the target. It never leaves a staging folder
-behind and never leaves a partly written file under an archive name.
+1. The target path is used as given, never normalised. Its last part must be
+   a plain name (not empty, ``.`` or ``..``). The folder that holds it is the
+   rest of the path as given (``.`` when there is none), opened once with
+   ``O_DIRECTORY | O_NOFOLLOW``: the operating system resolves that path, so
+   ``lnk/../out`` goes where ``mkdir lnk/../out`` would put it, and if that
+   folder's own last part is a symbolic link the run is refused.
+2. The target is created inside that folder with ``mkdir`` (which fails if
+   anything already has that name) and mode 0700, so no other account can
+   look inside while it is being filled.
+3. Every folder and file is created inside it relative to an open folder
+   descriptor, files with ``O_CREAT | O_EXCL | O_NOFOLLOW`` and mode 0600.
+4. When every file is written, each is opened again, checked to be the file
+   this run created and hashed again against the scan.
+5. Only then are the final modes set: 0644 for files and 0755 for folders,
+   less whatever the process umask removes (a umask of 077 gives 0600 and
+   0700). The archive's own permission bits are ignored.
+6. Last, the target name must still refer to the folder created in step 2.
 
-Files are created with mode 0644 and folders with 0755, less whatever the
-process umask removes, so a umask of 077 gives 0600 and 0700. Nothing is
-ever given more access than that; the archive's own permission bits are
-ignored. Only regular files and folders are created, under the names the
-scan validated.
+On any failure, or a signal that reaches Python as an exception (the command
+line maps SIGINT, SIGTERM and SIGHUP to one), the run removes what it
+created, newest first, checking each entry's identity, and the target with
+it. Only regular files and folders are created, under the names the scan
+validated.
 
-The descriptor-based steps need POSIX support for ``dir_fd`` (Linux, macOS
-and other POSIX systems). Elsewhere the same steps are taken by path.
+Threat model: another program running as the same user can change any file
+that user owns, including files this run is writing; extraction does not try
+to defend against that. Its guarantee is that the tree it reports is the
+verified tree as of its own final check, that it never follows a symbolic
+link inside the target, and that it never writes outside the new folder.
+
+Where the platform has no ``dir_fd`` support (Windows) the same steps are
+taken by path.
 """
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import os
-import secrets
-import stat
 import zlib
 from pathlib import Path
 
@@ -47,316 +53,281 @@ from specora_verify.validators.zipscan import METHOD_STORED, ArchiveScan
 
 FILE_MODE = 0o644
 DIR_MODE = 0o755
-PARTIAL_PREFIX = ".specora-partial-"
+_PRIVATE_FILE = 0o600
+_PRIVATE_DIR = 0o700
 _CHUNK = 1 << 20
-_OPEN_FLAGS = (
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-)
-_DIR_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | getattr(os, "O_BINARY", 0)
+_READ_FLAGS = os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0)
+_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
 _USE_DIR_FD = (
     hasattr(os, "O_DIRECTORY")
     and hasattr(os, "O_NOFOLLOW")
-    and all(
-        f in os.supports_dir_fd for f in (os.mkdir, os.open, os.stat, os.unlink, os.rmdir, os.link)
-    )
-    and os.listdir in os.supports_fd
+    and hasattr(os, "fchmod")
+    and all(f in os.supports_dir_fd for f in (os.mkdir, os.open, os.stat, os.unlink, os.rmdir))
 )
-# Errors that mean the file system cannot make hard links at all.
-_NO_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK}
 
 
 class ExtractionError(Exception):
     """Nothing was extracted; the message says why."""
 
 
-def check_target(target: Path | str, allow_empty_target: bool) -> bool:
-    """Check that ``target`` can receive an extraction; return whether it exists.
+def split_target(target: Path | str) -> tuple[str, str]:
+    """Split a target path, as given, into (holding folder, new folder name).
 
-    Raises ExtractionError with a message for the user when the target is a
-    symbolic link or a file, exists without ``allow_empty_target``, is not
-    empty, cannot be read or written, or has no folder to hold it.
+    Raises ExtractionError when the last part is not a plain name.
     """
-    target = Path(target)
+    text = os.fspath(target)
+    seps = "/" + (os.sep if os.sep != "/" else "")
+    trimmed = text.rstrip(seps)
+    parent, name = os.path.split(trimmed)
+    if not text or not trimmed or name in ("", ".", ".."):
+        raise ExtractionError(
+            f"--extract-to needs a new folder name as the last part of the path, got {text!r}"
+        )
+    return parent or ".", name
+
+
+def check_target(target: Path | str) -> None:
+    """Check, without changing anything, that ``target`` can be created.
+
+    Raises ExtractionError with a message for the user when the last part is
+    not a plain name, something already has that name, or the folder that
+    would hold it does not exist, is a symbolic link, or is not writable.
+    """
+    parent, name = split_target(target)
+    fd = _open_parent(parent, target)
     try:
-        info = os.lstat(target)
-    except FileNotFoundError:
-        parent = target.parent
-        if not parent.is_dir():
-            raise ExtractionError(f"The folder that would hold {target} does not exist") from None
+        try:
+            if fd is not None:
+                os.stat(name, dir_fd=fd, follow_symlinks=False)
+            else:
+                os.lstat(os.path.join(parent, name))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ExtractionError(f"Cannot use {target}: {exc.strerror or exc}") from None
+        else:
+            raise ExtractionError(
+                f"{target} already exists; extraction only creates a new folder, "
+                "so give a name that is not in use"
+            )
         if not os.access(parent, os.W_OK | os.X_OK):
             raise ExtractionError(
                 f"Cannot create {target}: the folder that would hold it is not writable"
-            ) from None
-        return False
-    except OSError as exc:
-        raise ExtractionError(f"Cannot use {target}: {exc.strerror or exc}") from None
-    if stat.S_ISLNK(info.st_mode):
-        raise ExtractionError(f"{target} is a symbolic link; extraction never follows one")
-    if not stat.S_ISDIR(info.st_mode):
-        raise ExtractionError(f"{target} exists and is not a folder")
-    if not allow_empty_target:
-        raise ExtractionError(
-            f"{target} already exists; give a new folder name, or pass "
-            "--extract-into-empty-dir to use an existing empty folder"
-        )
-    if not os.access(target, os.R_OK | os.X_OK):
-        raise ExtractionError(f"{target} is not readable, so it cannot be checked to be empty")
-    if not os.access(target, os.W_OK | os.X_OK):
-        raise ExtractionError(f"{target} is not writable")
+            )
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _open_parent(parent: str, target: Path | str) -> int | None:
+    """Open the holding folder as given, refusing a final symbolic link."""
+    if not _USE_DIR_FD:
+        if not os.path.isdir(parent) or os.path.islink(parent):
+            raise ExtractionError(f"The folder that would hold {target} is not a usable folder")
+        return None
     try:
-        entries = os.listdir(target)
+        return os.open(parent, _DIR_FLAGS)
+    except FileNotFoundError:
+        raise ExtractionError(f"The folder that would hold {target} does not exist") from None
     except OSError as exc:
-        raise ExtractionError(f"Cannot read {target}: {exc.strerror or exc}") from None
-    if entries:
-        raise ExtractionError(f"{target} is not empty; extraction never writes into a used folder")
-    return True
-
-
-def _appeared(name: str) -> ExtractionError:
-    return ExtractionError(
-        f"{name} appeared in the target while extracting, and was not written by this run; "
-        "nothing was extracted and it was left as it was"
-    )
+        if os.path.islink(parent):
+            raise ExtractionError(
+                f"The folder that would hold {target} is a symbolic link ({parent}); "
+                "give the path without it"
+            ) from None
+        raise ExtractionError(f"Cannot use {target}: {exc.strerror or exc}") from None
 
 
 def _identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
-def _state(info: os.stat_result) -> tuple[int, int, int]:
-    """What changes when anything writes to a file: size, modification and change times."""
-    return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+def _umask() -> int:
+    """The process umask (read by setting it and restoring it at once)."""
+    mask = os.umask(0o077)
+    os.umask(mask)
+    return mask
 
 
-def _changed(name: str) -> ExtractionError:
-    return ExtractionError(
-        f"{name} was changed while extracting by something other than this run; "
-        "nothing was extracted and the changed file was left as it was"
-    )
+class _NewTree:
+    """Entries created under the new target, by descriptor or by path."""
 
+    def __init__(self, parent: str, parent_fd: int | None, name: str) -> None:
+        self.parent = parent
+        self.parent_fd = parent_fd
+        self.name = name
+        self.root: tuple[int, int] | None = None
+        # (relative path, is folder, identity), in creation order
+        self.created: list[tuple[str, bool, tuple[int, int]]] = []
 
-class _FdTree:
-    """Create entries under an open target folder and remember what was created."""
-
-    def __init__(self, root_fd: int) -> None:
-        self.root = root_fd
-        self.dirs: dict[str, tuple[int, int]] = {"": _identity(os.fstat(root_fd))}
-        # (folder relative path, name, is folder, identity), in creation order
-        self.created: list[tuple[str, str, bool, tuple[int, int]]] = []
-        # The state of each finished file, so a file someone else wrote to is noticed and kept.
-        self.states: dict[tuple[str, str], tuple[int, int, int]] = {}
-        self.links = True
-
-    def open_dir(self, rel: str) -> int:
-        """Open created folder ``rel`` (``""`` is the target), checking every step."""
-        fd = os.dup(self.root)
-        walked = ""
+    def _open_dir(self, rel: str) -> int:
+        """Open created folder ``rel`` (``""`` is the target) without following links."""
+        assert self.parent_fd is not None
+        fd = os.open(self.name, _DIR_FLAGS, dir_fd=self.parent_fd)
         try:
             for part in rel.split("/") if rel else []:
-                walked = f"{walked}/{part}" if walked else part
-                child = os.open(part, _DIR_OPEN_FLAGS, dir_fd=fd)
+                child = os.open(part, _DIR_FLAGS, dir_fd=fd)
                 os.close(fd)
                 fd = child
-                if _identity(os.fstat(fd)) != self.dirs.get(walked):
-                    raise ExtractionError(f"{walked} was replaced while extracting")
         except BaseException:
             os.close(fd)
             raise
         return fd
 
+    def _path(self, rel: str) -> str:
+        return os.path.join(self.parent, self.name, *(rel.split("/") if rel else []))
+
+    def make_root(self) -> None:
+        try:
+            if self.parent_fd is not None:
+                os.mkdir(self.name, _PRIVATE_DIR, dir_fd=self.parent_fd)
+                info = os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)
+            else:
+                os.mkdir(self._path(""), _PRIVATE_DIR)
+                info = os.lstat(self._path(""))
+        except FileExistsError:
+            raise ExtractionError(
+                f"{os.path.join(self.parent, self.name)} already exists; extraction only "
+                "creates a new folder"
+            ) from None
+        self.root = _identity(info)
+
     def make_dir(self, rel: str) -> None:
         parent, _, name = rel.rpartition("/")
-        fd = self.open_dir(parent)
+        if self.parent_fd is None:
+            os.mkdir(self._path(rel), _PRIVATE_DIR)
+            self.created.append((rel, True, _identity(os.lstat(self._path(rel)))))
+            return
+        fd = self._open_dir(parent)
         try:
-            try:
-                os.mkdir(name, DIR_MODE, dir_fd=fd)
-            except FileExistsError:
-                raise _appeared(rel) from None
+            os.mkdir(name, _PRIVATE_DIR, dir_fd=fd)
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if not stat.S_ISDIR(info.st_mode):
-                raise _appeared(rel)
-            self.dirs[rel] = _identity(info)
-            self.created.append((parent, name, True, _identity(info)))
+            self.created.append((rel, True, _identity(info)))
         finally:
             os.close(fd)
 
     def write_file(self, rel: str, raw: bytes, scan: ArchiveScan) -> None:
-        """Write entry ``rel``; it gets its archive name only once its bytes are checked."""
         start, end, method = scan.spans[rel]
+        parent, _, name = rel.rpartition("/")
+        if self.parent_fd is None:
+            out = os.open(self._path(rel), _CREATE_FLAGS, _PRIVATE_FILE)
+        else:
+            fd = self._open_dir(parent)
+            try:
+                out = os.open(name, _CREATE_FLAGS, _PRIVATE_FILE, dir_fd=fd)
+            finally:
+                os.close(fd)
+        self.created.append((rel, False, _identity(os.fstat(out))))
+        _check_written(rel, scan, _write_fd(out, raw, start, end, method))
+
+    def _open_entry(self, rel: str, is_dir: bool) -> int:
+        if self.parent_fd is None:
+            return os.open(self._path(rel), os.O_RDONLY if is_dir else _READ_FLAGS)
+        if is_dir:
+            return self._open_dir(rel)
         parent, _, name = rel.rpartition("/")
-        fd = self.open_dir(parent)
+        fd = self._open_dir(parent)
         try:
-            if not self.links:
-                _check_written(
-                    rel, scan, self._write_new(fd, parent, name, raw, start, end, method)
-                )
-                self._record(fd, parent, name)
-                return
-            partial = PARTIAL_PREFIX + secrets.token_hex(8)
-            _check_written(rel, scan, self._write_new(fd, parent, partial, raw, start, end, method))
-            entry = self.created[-1]
-            try:
-                os.link(partial, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-            except FileExistsError:
-                raise _appeared(rel) from None
-            except OSError as exc:
-                if exc.errno not in _NO_LINKS:
-                    raise
-                # This file system has no hard links: write the final name directly.
-                self.links = False
-                os.unlink(partial, dir_fd=fd)
-                self.created.pop()
-                _check_written(
-                    rel, scan, self._write_new(fd, parent, name, raw, start, end, method)
-                )
-                self._record(fd, parent, name)
-                return
-            self.created[-1] = (parent, name, False, entry[3])
-            os.unlink(partial, dir_fd=fd)
-            self._record(fd, parent, name)
+            return os.open(name, _READ_FLAGS, dir_fd=fd)
         finally:
             os.close(fd)
 
-    def _record(self, dir_fd: int, parent: str, name: str) -> None:
-        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-        if _identity(info) != self.created[-1][3]:
-            raise _appeared(f"{parent}/{name}" if parent else name)
-        self.states[(parent, name)] = _state(info)
-
-    def _write_new(
-        self, dir_fd: int, parent: str, name: str, raw: bytes, start: int, end: int, method: int
-    ) -> tuple[str, int]:
-        try:
-            fd = os.open(name, _OPEN_FLAGS, FILE_MODE, dir_fd=dir_fd)
-        except FileExistsError:
-            raise _appeared(f"{parent}/{name}" if parent else name) from None
-        self.created.append((parent, name, False, _identity(os.fstat(fd))))
-        return _write_fd(fd, raw, start, end, method)
-
-    def check_nothing_else(self, target: Path) -> None:
-        """Every entry in every created folder was created by this run."""
-        expected: dict[str, set[str]] = {rel: set() for rel in self.dirs}
-        for parent, name, _, _ in self.created:
-            expected[parent].add(name)
-        for rel, names in expected.items():
-            fd = self.open_dir(rel)
-            try:
-                extra = sorted(set(os.listdir(fd)) - names)
-            finally:
-                os.close(fd)
-            if extra:
-                raise _appeared(f"{rel}/{extra[0]}" if rel else extra[0])
-        for (parent, name), state in self.states.items():
-            fd = self.open_dir(parent)
-            try:
-                if _state(os.stat(name, dir_fd=fd, follow_symlinks=False)) != state:
-                    raise _changed(f"{parent}/{name}" if parent else name)
-            finally:
-                os.close(fd)
-
-    def remove_created(self) -> None:
-        """Remove what this run created, newest first, only if it is still the same entry.
-
-        A file that something else wrote to after this run finished it holds
-        someone else's data, so it is kept.
-        """
-        for parent, name, is_dir, identity in reversed(self.created):
-            try:
-                fd = self.open_dir(parent)
-            except (OSError, ExtractionError):
+    def recheck(self, scan: ArchiveScan) -> None:
+        """Open every file again; it must be the one created, with the scanned bytes."""
+        for rel, is_dir, identity in self.created:
+            if is_dir:
                 continue
+            fd = self._open_entry(rel, False)
             try:
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if _identity(info) != identity:
-                    continue
-                known = self.states.get((parent, name))
-                if not is_dir and known is not None and _state(info) != known:
-                    continue
-                if is_dir:
-                    os.rmdir(name, dir_fd=fd)  # fails, and keeps it, if anything else is inside
-                else:
-                    os.unlink(name, dir_fd=fd)
-            except OSError:
+                if _identity(os.fstat(fd)) != identity:
+                    raise ExtractionError(f"{rel} was replaced while extracting")
+                digest = hashlib.sha256()
+                size = 0
+                while chunk := os.read(fd, _CHUNK):
+                    digest.update(chunk)
+                    size += len(chunk)
+            finally:
+                os.close(fd)
+            _check_written(rel, scan, (digest.hexdigest(), size))
+
+    def set_final_modes(self) -> None:
+        mask = _umask()
+        entries = [(rel, is_dir) for rel, is_dir, _ in self.created]
+        # Files first, then folders deepest first, then the target itself.
+        ordered = [e for e in entries if not e[1]]
+        ordered += sorted((e for e in entries if e[1]), key=lambda e: -e[0].count("/"))
+        ordered.append(("", True))
+        for rel, is_dir in ordered:
+            mode = (DIR_MODE if is_dir else FILE_MODE) & ~mask
+            if self.parent_fd is None:
+                os.chmod(self._path(rel), mode)
                 continue
+            fd = self._open_entry(rel, is_dir)
+            try:
+                os.fchmod(fd, mode)
             finally:
                 os.close(fd)
 
-
-class _PathTree:
-    """The same steps by path, for platforms without ``dir_fd``."""
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.dirs: set[str] = {""}
-        self.created: list[tuple[str, bool, tuple[int, int]]] = []
-        self.states: dict[str, tuple[int, int, int]] = {}
-
-    def make_dir(self, rel: str) -> None:
-        path = self.root / rel
+    def check_root(self) -> None:
+        """The target name must still be the folder this run created."""
         try:
-            os.mkdir(path, DIR_MODE)
-        except FileExistsError:
-            raise _appeared(rel) from None
-        self.dirs.add(rel)
-        self.created.append((rel, True, _identity(os.lstat(path))))
+            if self.parent_fd is not None:
+                info = os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)
+            else:
+                info = os.lstat(self._path(""))
+        except OSError:
+            info = None
+        if info is None or _identity(info) != self.root:
+            raise ExtractionError(
+                f"{os.path.join(self.parent, self.name)} no longer names the folder this run "
+                "created"
+            )
 
-    def write_file(self, rel: str, raw: bytes, scan: ArchiveScan) -> None:
-        start, end, method = scan.spans[rel]
-        try:
-            fd = os.open(self.root / rel, _OPEN_FLAGS, FILE_MODE)
-        except FileExistsError:
-            raise _appeared(rel) from None
-        self.created.append((rel, False, _identity(os.fstat(fd))))
-        _check_written(rel, scan, _write_fd(fd, raw, start, end, method))
-        self.states[rel] = _state(os.lstat(self.root / rel))
-
-    def check_nothing_else(self, target: Path) -> None:
-        names = {rel for rel, _, _ in self.created}
-        for rel in self.dirs:
-            for child in os.listdir(self.root / rel):
-                if (f"{rel}/{child}" if rel else child) not in names:
-                    raise _appeared(f"{rel}/{child}" if rel else child)
-        for rel, state in self.states.items():
-            if _state(os.lstat(self.root / rel)) != state:
-                raise _changed(rel)
-
-    def remove_created(self) -> None:
+    def remove_created(self) -> list[str]:
+        """Remove what this run created, newest first; return what could not be removed."""
+        left: list[str] = []
         for rel, is_dir, identity in reversed(self.created):
-            path = self.root / rel
+            if not self._remove(rel, is_dir, identity):
+                left.append(rel)
+        if self.root is not None and not self._remove("", True, self.root):
+            left.append(".")
+        return left
+
+    def _remove(self, rel: str, is_dir: bool, identity: tuple[int, int]) -> bool:
+        try:
+            if self.parent_fd is None:
+                path = self._path(rel)
+                if _identity(os.lstat(path)) == identity:
+                    (os.rmdir if is_dir else os.unlink)(path)
+                return True
+            if rel == "":
+                info = os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)
+                if _identity(info) == identity:
+                    os.rmdir(self.name, dir_fd=self.parent_fd)
+                return True
+            parent, _, name = rel.rpartition("/")
+            fd = self._open_dir(parent)
             try:
-                info = os.lstat(path)
-                if _identity(info) != identity:
-                    continue
-                if not is_dir and rel in self.states and _state(info) != self.states[rel]:
-                    continue
-                if is_dir:
-                    os.rmdir(path)
-                else:
-                    os.unlink(path)
-            except OSError:
-                continue
-
-
-def _fill(tree: _FdTree | _PathTree, raw: bytes, scan: ArchiveScan, target: Path) -> list[str]:
-    written: list[str] = []
-    for name in scan.names:
-        parts = name.rstrip("/").split("/")
-        folders = parts if name.endswith("/") else parts[:-1]
-        for depth in range(1, len(folders) + 1):
-            rel = "/".join(folders[:depth])
-            if rel not in tree.dirs:
-                tree.make_dir(rel)
-        if not name.endswith("/"):
-            tree.write_file(name, raw, scan)
-        written.append(name)
-    tree.check_nothing_else(target)
-    return written
+                if _identity(os.stat(name, dir_fd=fd, follow_symlinks=False)) == identity:
+                    if is_dir:
+                        os.rmdir(name, dir_fd=fd)
+                    else:
+                        os.unlink(name, dir_fd=fd)
+            finally:
+                os.close(fd)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
 
 
 def _check_written(name: str, scan: ArchiveScan, got: tuple[str, int]) -> None:
     expected = scan.digests[name]
     if got != (expected.sha256, expected.size):
-        raise ExtractionError(f"{name} decoded differently while extracting; nothing was extracted")
+        raise ExtractionError(f"{name} decoded differently while extracting")
 
 
 def _write_fd(fd: int, raw: bytes, start: int, end: int, method: int) -> tuple[str, int]:
@@ -388,87 +359,55 @@ def _write_fd(fd: int, raw: bytes, start: int, end: int, method: int) -> tuple[s
     return digest.hexdigest(), size
 
 
-def _open_target(target: Path, exists: bool) -> tuple[int, tuple[int, int] | None]:
-    """Open the target folder once; create it first if it is new.
-
-    Returns its descriptor and, for a new target, its identity (so a failed
-    run removes the folder it created and nothing else).
-    """
-    target = Path(os.path.abspath(target))  # a name to open; symbolic links are not resolved
-    parent_fd = os.open(str(target.parent), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    try:
-        created = None
-        if not exists:
-            try:
-                os.mkdir(target.name, DIR_MODE, dir_fd=parent_fd)
-            except FileExistsError:
-                raise _appeared(str(target)) from None
-            created = _identity(os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False))
-        try:
-            fd = os.open(target.name, _DIR_OPEN_FLAGS, dir_fd=parent_fd)
-        except OSError as exc:
-            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                raise ExtractionError(
-                    f"{target} is a symbolic link or not a folder; extraction never follows one"
-                ) from None
-            raise
-        if (created is not None and _identity(os.fstat(fd)) != created) or os.listdir(fd):
-            os.close(fd)
-            raise ExtractionError(f"{target} changed while extracting; nothing was extracted")
-        return fd, created
-    finally:
-        os.close(parent_fd)
-
-
-def _remove_new_target(target: Path, created: tuple[int, int]) -> None:
-    try:
-        if _identity(os.lstat(target)) == created:
-            os.rmdir(target)
-    except OSError:
-        pass
-
-
-def extract_scanned(
-    raw: bytes, scan: ArchiveScan, target: Path | str, *, allow_empty_target: bool = False
-) -> list[str]:
-    """Write the files and folders of an accepted scan of ``raw`` under ``target``.
+def extract_scanned(raw: bytes, scan: ArchiveScan, target: Path | str) -> list[str]:
+    """Write the files and folders of an accepted scan of ``raw`` into a new folder.
 
     Returns the names written, in archive order. Raises ExtractionError if the
-    scan has errors, the target is not usable, an entry this run did not
-    create turns up in the tree, or any written file differs from what the
-    scan hashed. Then everything this run created is removed again.
+    scan has errors, the target cannot be created, or any written file differs
+    from what the scan hashed; everything this run created is then removed.
     """
     if scan.errors:
         raise ExtractionError("The archive was not accepted; nothing was extracted")
-    target = Path(target)
-    exists = check_target(target, allow_empty_target)
-    tree: _FdTree | _PathTree
-    created: tuple[int, int] | None = None
-    root_fd = None
+    parent, name = split_target(target)
+    parent_fd = _open_parent(parent, target)
+    tree = _NewTree(parent, parent_fd, name)
     try:
-        if _USE_DIR_FD:
-            root_fd, created = _open_target(target, exists)
-            tree = _FdTree(root_fd)
-        else:
-            if not exists:
-                os.mkdir(target, DIR_MODE)
-                created = _identity(os.lstat(target))
-            tree = _PathTree(target)
-    except OSError as exc:
-        raise ExtractionError(f"Could not extract to {target}: {exc.strerror or exc}") from None
-    try:
-        return _fill(tree, raw, scan, target)
-    except BaseException as exc:
-        tree.remove_created()
-        if created is not None:
-            _remove_new_target(target, created)
-        if isinstance(exc, ExtractionError):
+        try:
+            tree.make_root()
+        except OSError as exc:
+            raise ExtractionError(f"Cannot create {target}: {exc.strerror or exc}") from None
+        try:
+            written: list[str] = []
+            made: set[str] = set()
+            for entry in scan.names:
+                parts = entry.rstrip("/").split("/")
+                folders = parts if entry.endswith("/") else parts[:-1]
+                for depth in range(1, len(folders) + 1):
+                    rel = "/".join(folders[:depth])
+                    if rel not in made:
+                        tree.make_dir(rel)
+                        made.add(rel)
+                if not entry.endswith("/"):
+                    tree.write_file(entry, raw, scan)
+                written.append(entry)
+            tree.recheck(scan)
+            tree.set_final_modes()
+            tree.check_root()
+            return written
+        except BaseException as exc:
+            left = tree.remove_created()
+            note = (
+                f"; {len(left)} entries this run created could not be removed from {target}"
+                if left
+                else "; nothing was extracted"
+            )
+            if isinstance(exc, ExtractionError):
+                raise ExtractionError(f"{exc}{note}") from None
+            if isinstance(exc, OSError):
+                raise ExtractionError(
+                    f"Could not extract to {target}: {exc.strerror or exc}{note}"
+                ) from None
             raise
-        if isinstance(exc, OSError):
-            raise ExtractionError(
-                f"Could not extract to {target}: {exc.strerror or exc}; nothing was extracted"
-            ) from None
-        raise
     finally:
-        if root_fd is not None:
-            os.close(root_fd)
+        if parent_fd is not None:
+            os.close(parent_fd)
