@@ -988,3 +988,33 @@ def test_a_trailing_newline_does_not_pass_a_pattern(field):
     assert validate_manifest(manifest).valid
     manifest[field] = manifest[field] + "\n"
     assert not validate_manifest(manifest).valid
+
+
+ARABIC_INDIC = "٢٠٢٦-٠١-٠١T٠٠:٠٠:٠٠Z"
+
+
+@pytest.mark.parametrize(
+    "pattern_owner",
+    [
+        "specora_verify.revocation",
+        "specora_verify.contracts.registry",
+        "specora_verify.validators.registry",
+        "specora_verify.validators.witness",
+    ],
+)
+def test_timestamp_patterns_take_ascii_digits_only(pattern_owner):
+    import importlib
+
+    pattern = importlib.import_module(pattern_owner).TIMESTAMP_PATTERN
+    assert pattern.fullmatch("2026-01-01T00:00:00Z")
+    assert not pattern.fullmatch(ARABIC_INDIC)
+
+
+def test_a_revocation_list_with_non_ascii_digits_is_refused():
+    from specora_verify.revocation import parse_revocation_list
+    from specora_verify.signature import VerificationError
+
+    with pytest.raises(VerificationError, match="generated_at"):
+        parse_revocation_list(
+            {"version": 1, "generated_at": ARABIC_INDIC, "authority": "example", "keys": []}
+        )

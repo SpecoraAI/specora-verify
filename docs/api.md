@@ -18,7 +18,10 @@ custom reader, or call canonicalization from non-CLI code.
 - **Underscore-prefixed names** (e.g. `_compute_key_fingerprint`) are
   internal. Do not import them; they may change in any release.
 - **The `specora_verify.cli` module** is private to the CLI entry
-  point. Treat it as an implementation detail.
+  point. Treat it as an implementation detail. If a program calls
+  `cli.main` anyway, it gets its own signal handlers back when `main`
+  returns, a signal that arrived after the result was decided is dropped,
+  and the program's own output streams are used as they are.
 
 The byte-level guarantees of canonical JSON output, hashing, and
 signature verification are normative and match the wire spec exactly.
@@ -501,11 +504,12 @@ ends with `Verdict: ERROR`. When the verdict is not `VERIFIED`, a report's
 `Status:` line that says PASS also names the verdict. A run stopped by
 SIGINT, SIGTERM or SIGHUP prints, under `--format json`, one document with
 verdict `ERROR` and error code `INTERRUPTED`, and in text ends with
-`Verdict: ERROR`; it exits `3`. A program that calls `cli.main` itself
-gets its own signal handlers back when `main` returns; a signal that
-arrived after the result was decided is dropped, so `main` returns that
-result, unless the result could not be written, in which case the signal
-is sent again to the program's own handler.
+`Verdict: ERROR`; it exits `3`. A signal after the result is decided
+never changes the result or the exit code: the run writes its whole
+result, however slowly the reader reads. The one exception is a stdout
+pipe or socket whose reader takes no bytes for 3 seconds after the
+signal: the run then ends by that signal (killed by it, so no exit code
+from the table below), and the reader holds an incomplete result.
 
 | Verdict | Exit code | Meaning |
 |---|---|---|

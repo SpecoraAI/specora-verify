@@ -8,9 +8,12 @@ still ends the run with one result: under ``--format json`` one document
 with verdict ERROR and code INTERRUPTED, in text ``Verdict: ERROR``, exit 3.
 
 Before this module runs, the interpreter itself starts (a few to a few dozen
-milliseconds). No Python code runs then, so a signal in that window has its
-default effect: SIGTERM, SIGINT and SIGHUP end the process at once, with no
-output.
+milliseconds). No code of this package runs then. SIGTERM and SIGHUP end the
+process at once with no output (status killed by the signal). SIGINT does
+too in the first moments; a little later Python's own handler is already
+installed, and SIGINT then prints a Python traceback ending in
+``KeyboardInterrupt`` and exits with status 1, or ends the process by the
+signal.
 """
 
 from __future__ import annotations
@@ -65,6 +68,7 @@ def _interrupted_while_loading(words: list[str]) -> None:
 def run() -> None:
     """Install the signal handling, load the command line and run it."""
     _signals.install(ends_process=True)
+    _signals.install_output()
     try:
         from specora_verify.cli import main
     except KeyboardInterrupt:
@@ -72,6 +76,7 @@ def run() -> None:
     try:
         main()
     except KeyboardInterrupt:
-        # Raised only before the command's own handling starts (while the
-        # command line is parsed); later interrupts are handled inside main.
+        # Raised only while the command line is parsed: from the first
+        # printed byte on (a usage error or a result) signals are recorded,
+        # never raised, so this never prints a second result.
         _interrupted_while_loading(sys.argv[1:])

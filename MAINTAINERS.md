@@ -36,4 +36,4 @@ Per-directory code ownership is defined in [.github/CODEOWNERS](.github/CODEOWNE
 ## Change history
 
 - 2026-04-14 — initial roster (2 maintainers, both Specora).
-- 2026-04-15 — expanded with full affiliation, responsibility, and multi-maintainer commitment disclosure for CNCF Sandbox application readiness (EPIC-B04).
+- 2026-04-15: expanded with full affiliation, responsibility, and multi-maintainer commitment disclosure for CNCF Sandbox application readiness.

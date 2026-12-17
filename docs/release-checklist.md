@@ -10,7 +10,7 @@ out-of-band verification anchor resolves.
 > PyPI, this repository is public, the Homebrew tap carries the formula, and
 > the wire-spec mirror at `spec.specora.ai/v1.0` resolves. The flip landed
 > 2026-06-10, ahead of the original 2026-06-14 target. The remaining open
-> items below are post-flip verification an operator runs against the live
+> items below are verification an operator runs against the published
 > artifacts (Sigstore signature checks), not pending publish work.
 
 ## L0: In-repo correctness (must be green before a release)
@@ -61,12 +61,14 @@ python tools/qa/check_l1_distribution.py
       OIDC identity — **before** executing the binary.
 - [ ] The installed package's `canonical.py` / `signature.py` / `hash.py`
       match the tagged source (no supply-chain drift).
-- [ ] `specora-verify vectors verify` prints `PASS` from the installed artifact.
+- [ ] `specora-verify vectors verify`, run from the installed artifact, prints
+      `Status: PASS` and ends with `Verdict: VERIFIED`.
 
 ## L2 — Claim-accuracy (docs must match availability)
 
 - [x] README "Availability" note reflects the real flip date and is removed or
-      updated once anchors are live. (Updated 2026-06-11 to post-flip state.)
+      updated once anchors are live. (Updated 2026-06-11, after the repository
+      became public.)
 - [x] No present-tense install/verification claim resolves to a 404 for a
       public reader. (`check_l1_distribution.py` is the objective test;
       endpoint reachability re-verified 2026-06-11.)
@@ -77,7 +79,7 @@ python tools/qa/check_l1_distribution.py
 **Day-one definition of done:** `python tools/qa/check_l1_distribution.py`
 exits 0 with every anchor GREEN, and a clean machine can
 `pip install specora-verify`, verify its Sigstore signature, and run
-`specora-verify vectors verify` to a green `PASS` — without any access this
+`specora-verify vectors verify` to `Verdict: VERIFIED`, without any access this
 project's maintainers control.
 
 ## L3 — When a release goes bad

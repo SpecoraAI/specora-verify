@@ -7,7 +7,7 @@ What ``check_certification_bundle`` checks: that every artifact the tier
 requires is present, that each one parses, that the proof, attestation and
 anchor documents pass manifest validation, and that the anchor payload and
 anchor receipt bind to the documents they reference. It does NOT test any of
-the tier's requirements (the RCP identifiers are labels, and this tool has no
+the tier's requirements (the requirement identifiers are labels, and this tool has no
 test for them). A bundle that passes is therefore reported as
 ``VERIFIED_LIMITED`` with limitation ``requirements_not_verified``, and every
 requirement is listed as present but not verified, never as met.
@@ -631,7 +631,7 @@ def validate_attestation(
     errors: list[str] = []
     hex64 = re.compile(r"^[0-9a-f]{64}$")
     uuid = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-    timestamp = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+    timestamp = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
     def nonempty_str(value: Any) -> bool:
         return isinstance(value, str) and value != ""

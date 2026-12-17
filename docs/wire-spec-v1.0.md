@@ -20,7 +20,7 @@ Every evidence bundle conforming to this spec consists of one or more of seven c
 
 ### 1.2 What this spec is not
 
-- Not an RFC-style IETF submission. v1.0 is a **practical contract**, not an IETF standard. An RFC track is Horizon C work.
+- Not an RFC-style IETF submission. v1.0 is a **practical contract**, not an IETF standard. An RFC track is not yet scheduled.
 - Not a complete formal grammar. A formal grammar may land in v1.1 if needed.
 - Not a streaming format. Streaming / incremental verification is deferred.
 - Not an inline-enforcement / guardrail contract. Specora is an **out-of-band** verifier; policy enforcement belongs in the producer.

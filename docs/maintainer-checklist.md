@@ -25,7 +25,11 @@ If an item cannot be checked for a change, the change waits.
 
    The test suite checks the same vectors (for example
    `tests/test_vectors.py`, `tests/test_signature_vectors.py`,
-   `tests/test_anchor_vectors.py`).
+   `tests/test_anchor_vectors.py`). `tests/test_vector_files_unchanged.py`
+   fails if any vector file changes, or is added or removed, without the
+   same change updating its hash in `tests/vector-hashes.sha256`; a diff to
+   that list is the signal to look closely. `.github/CODEOWNERS` requests a
+   code-owner review for both.
 3. **Canonicalization, hashing and signing.** `.github/CODEOWNERS` requests
    a code-owner review for `specora_verify/canonical.py`, `hash.py` and
    `signature.py`. For a diff that touches one of them, or section 3
@@ -44,6 +48,9 @@ If an item cannot be checked for a change, the change waits.
    what it accepts). `tests/test_wire_spec_schemas.py` and
    `TestPublishedSchemaParity` in `tests/test_input_rules.py` (the
    verifier's own manifest rules match the published schemas) must pass.
+   `tests/test_wire_spec_schemas.py` needs the `jsonschema` package, which
+   CI installs (`pip install -e ".[dev,all]"`); without it that file cannot
+   be collected, so run it in an environment with the extras.
 5. **Changelog and migration guide.** A change users can see (a new or
    changed command, option, verdict, exit code, message they may script
    against, or a newly refused input) has a `CHANGELOG.md` entry. A change

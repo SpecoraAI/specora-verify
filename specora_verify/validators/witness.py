@@ -85,7 +85,7 @@ ERR_ANCHOR_MISMATCH = "WITNESS_ANCHOR_MISMATCH"
 HEX64_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 WITNESS_KEY_ID_PATTERN = re.compile(r"^wpk-[0-9a-f]{16}$")
 STATEMENT_ID_PATTERN = re.compile(r"^ws-[0-9a-f-]{36}$")
-TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+TIMESTAMP_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
 # Valid values
 VALID_WITNESS_STATUSES = {"active", "suspended", "revoked"}

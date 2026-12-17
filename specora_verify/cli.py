@@ -158,6 +158,7 @@ class _Parser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
     def error(self, message: str) -> NoReturn:
+        _signals.hold()  # the result (a usage error) is decided
         self.print_usage(sys.stderr)
         if _Parser.json_requested:
             print(_usage_error_document(message))

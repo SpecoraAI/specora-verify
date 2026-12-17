@@ -14,17 +14,13 @@ It is the executable form of the L1 row in docs/release-checklist.md:
   * Homebrew tap           brew install
   * Wire-spec mirror       https://spec.specora.ai/v1.0 (DNS + HTTP)
 
-Before the 2026-06-14 public flip these are EXPECTED to be red (the repo is
-private by design). Pass --expect-prelaunch to treat "all anchors absent"
-as the expected pre-flip state (exit 0). On/after flip day, run with no
-flag: every anchor MUST be green or the publish is incomplete.
+Every anchor MUST be green, or the publish is incomplete.
 
 Stdlib only. No third-party deps. Network required (this is the one check
-that is inherently online — it verifies the *online* distribution surface).
+that is inherently online: it verifies the *online* distribution surface).
 
 Usage:
-  python tools/qa/check_l1_distribution.py                # post-flip: all must be green
-  python tools/qa/check_l1_distribution.py --expect-prelaunch   # pre-flip: absent is OK
+  python tools/qa/check_l1_distribution.py    # every anchor must be green
 """
 
 from __future__ import annotations
@@ -118,12 +114,7 @@ def probe(kind: str, target: str) -> tuple[bool, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--expect-prelaunch",
-        action="store_true",
-        help="pre-flip mode: ALL anchors absent => exit 0 (expected)",
-    )
-    args = ap.parse_args()
+    ap.parse_args()
 
     print("=" * 78)
     print("L1 DISTRIBUTION-ANCHOR CHECK — can a cold third party obtain & verify?")
@@ -140,19 +131,8 @@ def main() -> int:
     total = len(results)
     all_green = green == total
 
-    if args.expect_prelaunch:
-        # Pre-flip: expect the public surface to be ABSENT. If anchors start
-        # appearing, that's fine too — but the gate passes as long as we are
-        # not in a broken half-published state.
-        print(f"pre-flip mode: {green}/{total} anchors live (public flip scheduled 2026-06-14).")
-        if all_green:
-            print("NOTE: all anchors are live — you can drop --expect-prelaunch now.")
-        print("GATE: PASS (pre-flip — public distribution intentionally pending)")
-        print("=" * 78)
-        return 0
-
-    # Post-flip mode: every anchor MUST be green.
-    print(f"post-flip mode: {green}/{total} anchors green.")
+    # Every anchor MUST be green.
+    print(f"{green}/{total} anchors green.")
     if all_green:
         print(
             "GATE: PASS — every distribution & verification anchor resolves. "

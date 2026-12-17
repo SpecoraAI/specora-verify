@@ -19,11 +19,12 @@ Last updated: 2026-12-17.
 - **Reader #1: AWS CloudTrail Lake** — `specora_verify/readers/cloudtrail.py`, `docs/readers/cloudtrail.md`, end-to-end CLI subcommand, integration tests.
 - **Reader #2: Anthropic Compliance API** — `specora_verify/readers/anthropic.py`, `docs/readers/anthropic.md`, end-to-end CLI subcommand, integration tests.
 - **Governance v2** — expanded [GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md) for CNCF Sandbox application readiness.
+- **Installation guide**: [docs/installation.md](docs/installation.md) covers pip, Homebrew, standalone binaries, air-gapped install and install from source.
+- **API reference**: [docs/api.md](docs/api.md), the library reference for programmatic use.
 
-### Carried into Horizon 2
+### Not yet done
 
-- **Installation docs**: package install, `pipx` install, Homebrew install, standalone binary install (depends on the public signing ceremony).
-- **API reference**: full library reference for programmatic use.
+- **`pipx` install instructions**: not yet written, and not yet scheduled.
 
 ## Horizon 2: 2026-H2 (current, through 2026-12-31)
 
@@ -56,31 +57,33 @@ All five readers are shipped as of 2026-04-18. Each reader includes a library mo
 ### Trust bootstrap (§8 of GOVERNANCE.md)
 
 - **CNCF Sandbox application submission**: not yet submitted, and no new date is set. Pre-submission review by an external OSS advisor.
-- **External security audit**: no engagement has been announced, and no dates are set. The earlier targets (engagement signed 2026-Q3, first report 2027-Q1) have passed. When it happens, the audit is to cover the verifier CLI, wire spec, canonicalization, and release pipeline.
+- **External security audit**: no engagement has been announced, and no dates are set. The engagement target (signed 2026-Q3) has passed, so the first-report target that followed it (2027-Q1) no longer holds. When it happens, the audit is to cover the verifier CLI, wire spec, canonicalization, and release pipeline.
 
-## Horizon 3 — 2027-H1 (2027-01-01 → 2027-06-30)
+## Horizon 3: later goals (not yet scheduled)
+
+These goals stand, but none of them has a date.
 
 ### Public root-signing ceremony
 
-A public, witnessed, reproducible ceremony to generate the Specora signing key used for golden vectors and canonical evidence bundles. Video-recorded, multi-party, hardware-secured, publishable as a transparency artifact. Aligns with the Let's Encrypt / Sigstore pattern. Target: 2027-Q1.
+A public, witnessed, reproducible ceremony to generate the Specora signing key used for golden vectors and canonical evidence bundles. Video-recorded, multi-party, hardware-secured, publishable as a transparency artifact. Aligns with the Let's Encrypt / Sigstore pattern. Not yet scheduled.
 
 ### Reproducible builds
 
-Every release must be rebuildable byte-for-byte from source by an independent auditor. Target: reproducible release pipeline in place by 2027-Q1, published verification instructions in `docs/release-signing.md`.
+Every release must be rebuildable byte-for-byte from source by an independent auditor. Not yet scheduled; verification instructions will be published with the pipeline.
 
 ### Formal verification walkthrough
 
 Earlier versions of this roadmap said that Lean and TLA+ proofs covered the canonicalization and transparency-chain properties. No machine-checked proof covers canonicalization today (see [wire spec §3.5](docs/wire-spec-v1.0.md#35-formal-proof-status)). Any future formal-verification work will be described here only once its proofs and the link between each model and the code are public.
 
-### CNCF Sandbox acceptance (target)
+### CNCF Sandbox acceptance
 
 Not yet scheduled: the application has not been submitted (see Horizon 2), so no review or acceptance date is set.
 
-## Beyond 2027-H1
+## Beyond Horizon 3
 
-The post-2027-H1 horizon is deliberately sparse because the failure modes cluster in the next 12 months and we do not want to over-promise on post-trust-bootstrap plans. Likely directions:
+This part is deliberately sparse because the failure modes cluster in the next 12 months and we do not want to over-promise on post-trust-bootstrap plans. Likely directions:
 
-- **v1.1 wire-spec release** (non-breaking) once real-world gaps have been collected.
+- **Wire spec v1.1 ratification** (non-breaking): the v1.1 draft (see Horizon 2) is ratified for production once real-world gaps have been collected. Not yet scheduled.
 - **Additional readers** contributed by external operators (the reader framework is documented in `docs/readers/README.md` to make this feasible without maintainer intervention on every new reader).
 - **CNCF Incubation application** (requires significant external adoption, external maintainers, and demonstrated governance track record — this is not a guaranteed path).
 - **v2.0 wire-spec planning** only when there is compelling evidence that the v1.x line cannot accommodate a use case without breaking.

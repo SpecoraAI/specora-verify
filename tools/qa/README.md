@@ -47,5 +47,5 @@ defects fixed, with regression guards added to `tests/`):
 - **L4:** 172/172 schema mutations rejected. Found `agent_identity.py`
   accepting uppercase `principal.public_key` while the schema + §5.2 pin
   lowercase (code looser than its own schema). **Fixed.**
-- **L1:** every public anchor 404/NXDOMAIN — expected pre-flip (public
-  release 2026-06-14). Tracked in [docs/release-checklist.md](../../docs/release-checklist.md).
+- **L1:** every public anchor 404/NXDOMAIN, as expected at the time: the
+  run was before the repository became public. Tracked in [docs/release-checklist.md](../../docs/release-checklist.md).

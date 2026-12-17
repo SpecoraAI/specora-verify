@@ -58,7 +58,8 @@
 
 # Golden vectors — wire-spec conformance artifacts. Changes require an
 # RFC per GOVERNANCE.md §5.
-/vectors/                               @cho-cvc
+/specora_verify/vectors/                @cho-cvc
+/tests/vector-hashes.sha256             @cho-cvc
 
 # Examples — Nick owns examples that exercise readers; Cho owns examples
 # that exercise the core verification path.

@@ -40,7 +40,7 @@ def _load_sample() -> dict:
     return json.loads(SAMPLE.read_text())
 
 
-def test_sample_exists_and_is_demo_lane() -> None:
+def test_sample_exists_and_is_labelled_not_for_production() -> None:
     cert = _load_sample()
     assert cert["format"] == "specora-aid-cert-v1"
     # Pre-production labeling must be unmistakable in the artifact itself.

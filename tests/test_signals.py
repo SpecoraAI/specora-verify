@@ -9,7 +9,10 @@
 - A signal the caller set to be ignored (``nohup``) stays ignored.
 - A signal while the command line is still loading still gives one result.
 - A signal while the command line is parsed gives one result.
-- A run whose output nobody reads still ends on SIGTERM.
+- A signal while the result is written: a reader that drains, however
+  slowly, gets the whole result and the run's own exit code; a reader that
+  takes nothing for STALL_SECONDS makes the run end by the signal.
+- A signal after a usage error was printed prints no second result.
 - Through the installed entry point, a signal after the result is printed,
   or a second one after an interrupted run printed its result, does not
   change the exit status.
@@ -61,12 +64,31 @@ if point == "entry_parse":
         send()  # while the command line is being parsed
         return build_parser()
     cli.build_parser = build_and_signal
-elif point == "entry_bigout":
+elif point in ("entry_bigout", "entry_bigjson"):
     finish_json = cli._finish_json
+    size = (8 << 20) if point == "entry_bigout" else (2 << 20)
     def finish_big(*args, **kwargs):
         document, other = finish_json(*args, **kwargs)
-        return document + " " * (8 << 20), other  # far more than a pipe holds
+        return document + " " * size, other  # far more than a pipe holds
     cli._finish_json = finish_big
+elif point == "entry_bigtext":
+    finish_text = cli._finish_text
+    def finish_text_big(*args, **kwargs):
+        return "padding line\\n" * 160_000 + finish_text(*args, **kwargs)  # about 2 MiB
+    cli._finish_text = finish_text_big
+elif point == "entry_pause":
+    import time
+    flush_output = _signals._flush_output
+    def pause_then_flush():
+        time.sleep(0.3)  # as if the process were descheduled before writing out
+        flush_output()
+    _signals._flush_output = pause_then_flush
+elif point == "entry_usage_sig":
+    release = _signals.release
+    def signal_then_release():
+        send()  # after a usage error was printed, before release() starts
+        release()
+    _signals.release = signal_then_release
 elif point == "entry_receipt":
     write_receipt = cli._write_pending_receipt
     def write_and_signal(*args, **kwargs):
@@ -346,3 +368,162 @@ def test_a_signal_after_the_receipt_is_written_keeps_the_receipt_verdict(name, t
     # The opt-in flag makes VERIFIED_LIMITED exit 0 (docs/api.md).
     assert (doc["verdict"], doc["exit_code"], proc.returncode) == ("VERIFIED_LIMITED", 0, 0)
     assert written["verdict"] == doc["verdict"]
+
+
+# A signal while the result is written: a reader that drains gets all of it
+# and the run's own exit code; a reader that takes nothing for
+# STALL_SECONDS after the signal makes the run end by the signal.
+
+
+def _start(tmp_path, point, name_words, members=None, prefill=False, reader="none"):
+    import threading
+
+    script = tmp_path / "scripts" / "signal_run.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(_SCRIPT)
+    bundle = tmp_path / "bundle.zip"
+    bundle.write_bytes(build(members or honest_members()))
+    point_name, words = name_words[0], name_words[1:]
+    argv = [str(bundle) if w == "BUNDLE" else w for w in words]
+    read_end, write_end = os.pipe()
+    filled = 0
+    if prefill:  # someone else already filled the pipe
+        os.set_blocking(write_end, False)
+        try:
+            while True:
+                filled += os.write(write_end, b"P" * 4096)
+        except BlockingIOError:
+            pass
+        os.set_blocking(write_end, True)
+    proc = subprocess.Popen(
+        [sys.executable, "-I", str(script), str(REPO), point, point_name, *argv],
+        stdout=write_end,
+        stderr=subprocess.DEVNULL,
+    )
+    os.close(write_end)
+    got = bytearray()
+
+    def read_all(chunk, pause, start_after):
+        import time
+
+        time.sleep(start_after)
+        while True:
+            data = os.read(read_end, chunk)
+            if not data:
+                return
+            got.extend(data)
+            time.sleep(pause)
+
+    thread = None
+    if reader == "slow":
+        thread = threading.Thread(target=read_all, args=(16384, 0.005, 0.0), daemon=True)
+    elif reader == "late":
+        thread = threading.Thread(target=read_all, args=(65536, 0.0, 1.2), daemon=True)
+    if thread is not None:
+        thread.start()
+    return proc, read_end, thread, got, filled
+
+
+def _signal_during_output(tmp_path, point, name, fmt, members=None, prefill=False, reader="none"):
+    import time
+
+    words = [name] + (["--format", "json"] if fmt == "json" else []) + list(_VERIFY)
+    proc, read_end, thread, got, filled = _start(tmp_path, point, words, members, prefill, reader)
+    try:
+        time.sleep(0.4)
+        alive = proc.poll() is None
+        proc.send_signal(getattr(signal, name))
+        started = time.monotonic()
+        code = proc.wait(timeout=20)
+        waited = time.monotonic() - started
+        if thread is not None:
+            thread.join(timeout=20)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(read_end)
+    return alive, code, waited, bytes(got[filled:])
+
+
+def _assert_complete(fmt, code, output):
+    text = output.decode()
+    if fmt == "json":
+        doc = json.loads(text)
+        assert doc["exit_code"] == code, (doc["verdict"], code)
+        return doc["verdict"]
+    last = text.strip().splitlines()[-1]
+    assert last.startswith("Verdict: "), last[:80]
+    return last
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_a_slow_reader_gets_a_large_result_whole_despite_a_signal(fmt, tmp_path):
+    point = "entry_bigjson" if fmt == "json" else "entry_bigtext"
+    alive, code, _, output = _signal_during_output(tmp_path, point, "SIGTERM", fmt, reader="slow")
+    assert alive, "the signal must arrive while the result is written"
+    assert code == 0
+    assert "VERIFIED_LIMITED" in _assert_complete(fmt, code, output)
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_reader_that_starts_late_gets_a_small_result_whole(name, fmt, tmp_path):
+    """The pipe is full when the result is written; the reader drains it after the signal."""
+    alive, code, _, output = _signal_during_output(
+        tmp_path, "entry_plain", name, fmt, prefill=True, reader="late"
+    )
+    assert alive
+    assert code == 0
+    assert "VERIFIED_LIMITED" in _assert_complete(fmt, code, output)
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_a_failed_result_keeps_its_exit_code_when_writing_is_delayed(fmt, tmp_path):
+    """FAILED stays exit 2, never 1, with a pause before the final write-out."""
+    from tests.zipbuild import Member, manifest
+
+    members = [Member("manifest.json", manifest({"notes.txt": b"listed"})),
+               Member("notes.txt", b"changed")]  # fmt: skip
+    alive, code, _, output = _signal_during_output(
+        tmp_path, "entry_pause", "SIGTERM", fmt, members=members, prefill=True, reader="late"
+    )
+    assert alive
+    assert code == 2
+    assert "FAILED" in _assert_complete(fmt, code, output)
+
+
+@posix_only
+@pytest.mark.parametrize(("fmt", "size"), [("json", "small"), ("text", "small"),
+                                            ("json", "large"), ("text", "large")])  # fmt: skip
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_with_no_reader_the_run_ends_by_the_signal(name, fmt, size, tmp_path):
+    from specora_verify._signals import STALL_SECONDS
+
+    if size == "small":
+        point, prefill = "entry_plain", True
+    else:
+        point, prefill = ("entry_bigjson" if fmt == "json" else "entry_bigtext"), False
+    alive, code, waited, _ = _signal_during_output(
+        tmp_path, point, name, fmt, prefill=prefill, reader="none"
+    )
+    assert alive
+    assert code == -getattr(signal, name)
+    assert waited < STALL_SECONDS + 5
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_a_signal_after_a_usage_error_prints_no_second_result(fmt, tmp_path):
+    args = ["--format", "json"] if fmt == "json" else []
+    proc = _run(tmp_path, "entry_usage_sig", "SIGTERM", *args, "bundle", "verify", "--bogus")
+    assert proc.returncode == 3
+    assert "Traceback" not in proc.stderr
+    if fmt == "json":
+        doc = json.loads(proc.stdout)  # exactly one document
+        assert doc["error"]["code"] == "USAGE_ERROR"
+    else:
+        assert proc.stdout.count("Verdict:") == 1

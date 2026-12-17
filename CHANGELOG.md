@@ -222,15 +222,21 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   3, and in text ends with `Verdict: ERROR`. This holds from the moment the
   package's own code starts, while the command line loads and is parsed
   included. Before that, while the Python interpreter itself starts (a few
-  to a few dozen milliseconds), no code of this package runs, and such a
-  signal ends the process at once with no output. Once the result is
-  decided (an extraction finished, or the checks are done), a later signal
-  no longer changes it: the run prints its result and exits with it, so a
-  run that wrote the files always reports them. If that output cannot be
-  written because stdout or stderr is a pipe or socket nobody reads, the
-  run does not wait: the signal ends the process (status killed by that
-  signal). A signal the caller set to be ignored (as `nohup` does for
-  SIGHUP) stays ignored.
+  to a few dozen milliseconds), no code of this package runs: SIGTERM and
+  SIGHUP end the process at once with no output, and so does SIGINT in the
+  first moments; a little later SIGINT prints a Python traceback ending in
+  `KeyboardInterrupt` and exits with status 1, or ends the process by the
+  signal. Once the result is decided (an extraction finished, the checks
+  are done, or a usage error is about to be printed), a later signal no
+  longer changes it: the run prints its whole result and exits with its own
+  exit code, however slowly the reader reads, so a run that wrote the files
+  always reports them. The one exception is a reader that has stopped: if
+  stdout is a pipe or socket and, after the signal, the reader takes no
+  bytes for 3 seconds, the run ends by that signal (status killed by the
+  signal), and what the reader holds is not a complete result (no final
+  `Verdict:` line, not a whole JSON document). A stopped reader on stderr
+  only loses the rest of the diagnostics. A signal the caller set to be
+  ignored (as `nohup` does for SIGHUP) stays ignored.
 - The text report of every verification command ends with a `Verdict:`
   line stating the run's final verdict, with its limitations when it is
   `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON
@@ -273,9 +279,9 @@ names it. The evidence formats (Wire Spec v1.0) are unchanged.
   Unicode normalization is ignored, and a file used as a directory.
 - `bundle verify --max-uncompressed-bytes N` limits the archive size and its
   declared uncompressed size; the default is 1073741824 (1 GiB).
-- Known cost: a bundle built to be slow to decompress can take about 4.6
-  times as long per byte as an ordinary one (about 0.85 against 0.19
-  microseconds per archive byte in our measurements); the worst case at the
+- Known cost: a bundle built to be slow to decompress can take 4.6 to 5.2
+  times as long per byte as an ordinary one (about 0.85 to 0.97 against
+  0.19 microseconds per archive byte in our measurements); the worst case at the
   default limit is about 6.5 minutes of CPU time. It scales with
   `--max-uncompressed-bytes`. There is no built-in time limit; run the
   verifier under one (for example `timeout`) to bound it.

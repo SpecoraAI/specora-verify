@@ -203,7 +203,7 @@ Specora commits to recruiting **at least two maintainers who are not Specora, In
 
 ### 8.3 The Specora commitment
 
-**If `specora-verify` is to be the default verifier, it cannot be controlled exclusively by Specora.** The target for foundation application submission is 2026-10-14, per the category-switch trust-bootstrap milestones.
+**If `specora-verify` is to be the default verifier, it cannot be controlled exclusively by Specora.** The target for foundation application submission was 2026-10-14; that date has passed and the application has not yet been submitted.
 
 This governance document will be revised at the point of transition. The **Apache 2.0 license**, the **wire-spec compatibility guarantees**, and the **offline verification principle** are commitments that will survive that transition intact.
 
@@ -233,4 +233,4 @@ Release signing keys and Sigstore identity policies will be documented in `docs/
 ## 11. Document history
 
 - 2026-04-14 — v1 drafted at repo creation alongside initial A01 import.
-- 2026-04-15 — v2 (this version): expanded for CNCF Sandbox application readiness (EPIC-B04). Added project scope, maintainer promotion criteria, RFC process, security escalation, conflict-of-interest rules, multi-maintainer commitment. No breaking changes to decision-making authority.
+- 2026-04-15: v2 (this version): expanded for CNCF Sandbox application readiness. Added project scope, maintainer promotion criteria, RFC process, security escalation, conflict-of-interest rules, multi-maintainer commitment. No breaking changes to decision-making authority.

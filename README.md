@@ -169,8 +169,8 @@ limit.
 
 Time to check an archive grows with its size. Ordinary bundles take about
 0.2 microseconds per byte of archive on our test machine. A bundle built to be
-slow to decompress can take about 4.6 times as long per byte (about 0.85
-microseconds), so the worst case at the default 1 GiB limit is about 6.5
+slow to decompress can take 4.6 to 5.2 times as long per byte (about 0.85
+to 0.97 microseconds, depending on its shape), so the worst case at the default 1 GiB limit is about 6.5
 minutes of CPU time (we measured 6.1 minutes for a 432 MB archive of that
 kind). Lowering `--max-uncompressed-bytes` lowers the worst case in
 proportion. The verifier has no time limit of its own; to bound the time, run
