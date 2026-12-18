@@ -38,9 +38,10 @@ On any failure, or a signal that reaches Python as an exception (the command
 line maps SIGINT, SIGTERM and SIGHUP to one), the run removes what it
 created, newest first, checking each entry's identity, and the target with
 it. Each creation and the record of it, and the whole cleanup, run with
-those signals held, so a signal cannot leave an entry the cleanup does not
-know about, and a second signal cannot cut the cleanup short (it ends the
-run once the cleanup is done). In a
+those signals held (a signal that reached the process just before is only
+recorded until the step ends), so a signal cannot leave an entry the cleanup
+does not know about. Once a signal has stopped the extraction, any later one,
+however soon after, waits until the cleanup is done and then ends the run. In a
 command-line run, a signal after step 4 (every file checked) no longer
 stops the run, so a run that finishes the extraction always reports it.
 Only regular files and folders are created, under the names the scan
@@ -440,52 +441,55 @@ def extract_scanned(raw: bytes, scan: ArchiveScan, target: Path | str) -> list[s
     parent, name = split_target(target)
     parent_fd = _open_parent(parent, target)
     tree = _NewTree(os.fspath(target), parent, parent_fd, name)
-    # While the tree is built the umask is 077, so every entry is created
-    # owner-only and usable whatever the caller's umask; the caller's umask
-    # is restored before the final modes, which it then reduces.
-    mask = os.umask(0o077)
-    try:
+    # A signal that stops this work makes any later one wait until the
+    # cleanup below is done (see _signals.owes_cleanup).
+    with _signals.owes_cleanup():
+        # While the tree is built the umask is 077, so every entry is created
+        # owner-only and usable whatever the caller's umask; the caller's
+        # umask is restored before the final modes, which it then reduces.
+        mask = os.umask(0o077)
         try:
-            written: list[str] = []
-            tree.make_root()
-            made: set[str] = set()
-            for entry in scan.names:
-                parts = entry.rstrip("/").split("/")
-                folders = parts if entry.endswith("/") else parts[:-1]
-                for depth in range(1, len(folders) + 1):
-                    rel = "/".join(folders[:depth])
-                    if rel not in made:
-                        tree.make_dir(rel)
-                        made.add(rel)
-                if not entry.endswith("/"):
-                    tree.write_file(entry, raw, scan)
-                written.append(entry)
-            tree.recheck(scan)
-            # From here a signal no longer stops a command-line run, so a
-            # finished extraction is always reported.
-            _signals.hold()
+            try:
+                written: list[str] = []
+                tree.make_root()
+                made: set[str] = set()
+                for entry in scan.names:
+                    parts = entry.rstrip("/").split("/")
+                    folders = parts if entry.endswith("/") else parts[:-1]
+                    for depth in range(1, len(folders) + 1):
+                        rel = "/".join(folders[:depth])
+                        if rel not in made:
+                            tree.make_dir(rel)
+                            made.add(rel)
+                    if not entry.endswith("/"):
+                        tree.write_file(entry, raw, scan)
+                    written.append(entry)
+                tree.recheck(scan)
+                # From here a signal no longer stops a command-line run, so a
+                # finished extraction is always reported.
+                _signals.hold()
+                os.umask(mask)
+                tree.set_final_modes(mask)
+                tree.check_root()
+                return written
+            except BaseException as exc:
+                with _signals.cleanup():
+                    left = tree.remove_created()
+                note = (
+                    f"; {len(left)} entries this run created could not be removed from {target}"
+                    if left
+                    else "; nothing was extracted"
+                )
+                if isinstance(exc, ExtractionError):
+                    message = str(exc).removesuffix("; nothing was extracted")
+                    raise ExtractionError(f"{message}{note}") from None
+                if isinstance(exc, OSError):
+                    raise ExtractionError(
+                        f"Could not extract to {target}: {exc.strerror or exc}{note}"
+                    ) from None
+                raise
+        finally:
             os.umask(mask)
-            tree.set_final_modes(mask)
-            tree.check_root()
-            return written
-        except BaseException as exc:
-            with _signals.blocked():
-                left = tree.remove_created()
-            note = (
-                f"; {len(left)} entries this run created could not be removed from {target}"
-                if left
-                else "; nothing was extracted"
-            )
-            if isinstance(exc, ExtractionError):
-                message = str(exc).removesuffix("; nothing was extracted")
-                raise ExtractionError(f"{message}{note}") from None
-            if isinstance(exc, OSError):
-                raise ExtractionError(
-                    f"Could not extract to {target}: {exc.strerror or exc}{note}"
-                ) from None
-            raise
-    finally:
-        os.umask(mask)
-        tree.close()
-        if parent_fd is not None:
-            os.close(parent_fd)
+            tree.close()
+            if parent_fd is not None:
+                os.close(parent_fd)

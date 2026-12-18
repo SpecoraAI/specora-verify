@@ -16,7 +16,8 @@ Each mutation that the schema FAILS to reject is a permissiveness finding.
 It also flags hash fields whose pattern does not pin lowercase 64-hex
 (§5.2), since loose hex patterns are a real content-addressing risk.
 
-Run: /tmp/specora-qa-venv/bin/python /tmp/specora_l4_schema_fuzz.py
+Run from the repository root, with the verification extras installed (see
+tools/qa/README.md): python tools/qa/l4_schema_fuzz.py
 """
 
 from __future__ import annotations

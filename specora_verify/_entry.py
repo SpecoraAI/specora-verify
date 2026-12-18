@@ -68,6 +68,16 @@ def _interrupted_while_loading(words: list[str]) -> None:
 def run() -> None:
     """Install the signal handling, load the command line and run it."""
     try:
+        _run()
+    except SystemExit as done:
+        # Everything is written; a signal from now on must not replace the
+        # exit code (see _signals.finish).
+        _signals.finish(done.code)
+        raise
+
+
+def _run() -> None:
+    try:
         _signals.install(ends_process=True)
         _signals.install_output()
         from specora_verify.cli import main
@@ -79,6 +89,7 @@ def run() -> None:
         # Raised only while the command line is parsed: from the first
         # printed text on (a usage error or a result) signals are held,
         # never raised, so this never prints a second result. cli.main has
-        # already run release(); in this mode that keeps holding, so a
-        # second signal still ends the run while this result is written.
+        # already run release(); in this mode that keeps holding until
+        # finish(), so a second signal still ends the run while this result
+        # is written.
         _interrupted_while_loading(sys.argv[1:])

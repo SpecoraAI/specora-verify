@@ -19,7 +19,7 @@ v1.0 ships the canonical evidence bundle (provider record stream → SHA-256 + E
 
 This is a Web PKI / Sigstore pattern: the issuer (Specora, prelaunch DEMO-ROOT) signs a short-lived cert that binds an agent's public key to an `(org_id, agent_id, identity_id)` subject. The agent's runtime embeds this cert in the upstream request envelope. The provider's compliance reader propagates it into the canonical bundle. The verifier's `validate_bundle_v1_1` checks the cert against an out-of-band issuer pubkey and surfaces a per-record verdict.
 
-**No inline authorization.** Specora is not in the agent → relying-party path at action time. The cert is issued at registration; verification happens out-of-band against the bundle. Guardrail 0 from the AID epic suite §1.2 binds.
+**No inline authorization.** Specora is not in the agent → relying-party path at action time. The cert is issued at registration; verification happens out-of-band against the bundle.
 
 ---
 
@@ -39,7 +39,7 @@ On each `records[]` entry, alongside `id`, `timestamp`, `model`, `decision`, `co
 
 ### 3.2 Envelope shape
 
-The `agent_identity` envelope is the Specora cert format `specora-aid-cert-v1`. Defined inline in [`docs/schemas/canonical-bundle-v1.1.json`](schemas/canonical-bundle-v1.1.json) under `$defs/agent_identity_envelope` and equivalent to the standalone schema [`docs/schemas/agent-identity-v1.json`] (Phase 1).
+The `agent_identity` envelope is the Specora cert format `specora-aid-cert-v1`. Defined inline in [`docs/schemas/canonical-bundle-v1.1.json`](schemas/canonical-bundle-v1.1.json) under `$defs/agent_identity_envelope` and equivalent to the standalone schema [`docs/schemas/agent-identity-v1.json`].
 
 ```json
 {
@@ -80,7 +80,7 @@ The v1.1 validator at [`specora_verify/wire_spec.py:validate_bundle_v1_1`](../sp
 2. **Aggregate** per-record verdicts into `identities_valid`: true iff the bundle has at least one record and every record's verdict is `absent` or `valid`. A single `invalid` verdict makes it false.
 3. **Check the outer signature.** The caller supplies the bundle's detached signature and the producer public key ([wire spec v1.0 §2.8](wire-spec-v1.0.md#28-signed-artifact-envelope)). The bundle is `valid` only when `identities_valid` is true and this signature verifies over the hex SHA-256 of the canonical bundle. Without a signature and key, `valid` is false and `signature_checked` is false. A certificate does not bind the record it sits on, so the outer signature is what ties each certificate to its record.
 
-The underlying cert validator (Phase 1) checks five things:
+The underlying cert validator checks five things:
 
 1. `format == "specora-aid-cert-v1"`.
 2. `issuer_key_fingerprint` matches the SHA-256 of the supplied issuer pubkey.

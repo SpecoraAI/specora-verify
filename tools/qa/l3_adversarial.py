@@ -7,7 +7,8 @@ the verifier REJECTS each forgery. A case that *should* FAIL but PASSes is a
 forged-PASS (critical). A case that *should* PASS but FAILs is a false-negative.
 FLAG cases document behavior that is technically correct but a trust footgun.
 
-Run: /tmp/specora-qa-venv/bin/python /tmp/specora_adversarial_qa.py
+Run from the repository root, with the verification extras installed (see
+tools/qa/README.md): python tools/qa/l3_adversarial.py
 """
 
 from __future__ import annotations

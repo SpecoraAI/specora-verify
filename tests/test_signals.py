@@ -125,6 +125,35 @@ elif point == "entry_slow_cleanup":
         time.sleep(1.5)  # a slow file system: the cleanup window held open
         return remove_created(self)
     extract._NewTree.remove_created = slow_cleanup
+elif point == "entry_mask_race":
+    real_mask = signal.pthread_sigmask
+    blocks = [0]
+    def mask_then_signal(how, mask):
+        old = real_mask(how, mask)
+        if how == signal.SIG_BLOCK and set(mask) == _signals._numbers():
+            blocks[0] += 1
+            if blocks[0] == 2:
+                open(os.environ["SIGNAL_MARK"], "w").close()
+                # A SIGTERM that reached the process just before the mask
+                # took effect: Python runs the handler right after this call.
+                _signals._on_signal(signal.SIGTERM, None)
+        return old
+    signal.pthread_sigmask = mask_then_signal
+elif point == "entry_two_at_once":
+    write_fd = extract._write_fd
+    calls = [0]
+    def write_and_signal_twice(*args):
+        calls[0] += 1
+        if calls[0] == 2:
+            # Two different signals that reach the process together, as from
+            # a service manager that sends both at once.
+            both = {signal.SIGTERM, signal.SIGINT}
+            signal.pthread_sigmask(signal.SIG_BLOCK, both)
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGINT)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, both)
+        return write_fd(*args)
+    extract._write_fd = write_and_signal_twice
 elif point.startswith("entry"):
     release = _signals.release
     def release_and_signal():
@@ -905,3 +934,167 @@ def test_a_non_blocking_output_is_waited_on_not_switched(monkeypatch):
     finally:
         os.close(read_end)
         os.close(write_end)
+
+
+# A signal that reaches the process just as a protected step starts, two
+# different signals at the same moment, and one after the whole result.
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("second", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_signal_as_a_protected_step_starts_leaves_later_signals_working(
+    second, fmt, tmp_path, monkeypatch
+):
+    """The step finishes, the mask comes back, and the next signal ends the run."""
+    import time
+
+    mark = tmp_path / "mark"
+    target = tmp_path / "out"
+    monkeypatch.setenv("SIGNAL_MARK", str(mark))
+    run = _Run(tmp_path, "entry_mask_race", [*_fmt(fmt), *_VERIFY, "--extract-to",
+               str(target)], prefill=True)  # fmt: skip
+    _wait_for(mark)
+    time.sleep(0.5)
+    assert run.proc.poll() is None, "the INTERRUPTED result waits for a reader"
+    run.signal(second)
+    started = time.monotonic()
+    code, _, _ = run.finish(timeout=10)
+    assert code == -getattr(signal, second)
+    assert time.monotonic() - started < 5
+    assert not target.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+def test_two_different_signals_at_once_during_extraction_still_clean_up(fmt, tmp_path):
+    """The cleanup runs to the end; then the run ends by the signal handled second."""
+    target = tmp_path / "out"
+    proc = _run(tmp_path, "entry_two_at_once", "SIGTERM", *_fmt(fmt), *_VERIFY,
+                "--extract-to", str(target))  # fmt: skip
+    assert proc.returncode in (-signal.SIGTERM, -signal.SIGINT), (proc.stdout, proc.stderr)
+    assert not target.exists()
+    assert proc.stdout == ""
+
+
+class _EndedError(Exception):
+    """Raised instead of ending the test process."""
+
+
+def test_a_handler_run_inside_another_only_records_its_signal(monkeypatch):
+    """The outer handler then acts on both; neither signal is lost."""
+    from specora_verify import _signals
+
+    class Inside:
+        f_code = _signals._on_signal.__code__
+
+    def ended(signum):
+        raise _EndedError(signum)
+
+    monkeypatch.setattr(_signals, "_end_by", ended)
+    _signals.install()
+    try:
+        with _signals.owes_cleanup():
+            try:
+                _signals._on_signal(signal.SIGTERM, Inside())
+            except _signals.Stopped:
+                pytest.fail("the inner handler acted instead of recording")
+            assert _signals._State.deferred == [signal.SIGTERM]
+            assert not _signals._State.signalled
+            with pytest.raises(_signals.Stopped):
+                _signals._on_signal(signal.SIGINT, None)
+            # SIGTERM stopped the work; SIGINT waits for the cleanup.
+            assert _signals._State.deferred == [signal.SIGINT]
+            assert _signals._State.cleanup_due
+            _signals._State.deferred.clear()
+    finally:
+        _signals.release()
+
+
+def test_a_signal_as_a_protected_step_starts_waits_and_the_mask_comes_back(monkeypatch):
+    from specora_verify import _signals
+
+    if not hasattr(signal, "pthread_sigmask"):
+        pytest.skip("no signal mask on this platform")
+    real = signal.pthread_sigmask
+    before = real(signal.SIG_BLOCK, set())
+
+    def mask_then_signal(how, mask):
+        old = real(how, mask)
+        if how == signal.SIG_BLOCK and set(mask) == _signals._numbers():
+            _signals._on_signal(signal.SIGTERM, None)  # what Python runs next
+        return old
+
+    _signals.install()
+    ran = []
+    try:
+        monkeypatch.setattr(signal, "pthread_sigmask", mask_then_signal)
+        with pytest.raises(_signals.Stopped):
+            with _signals.blocked():
+                ran.append(True)
+        monkeypatch.undo()
+        assert ran == [True], "the step ran whole"
+        assert real(signal.SIG_BLOCK, set()) == before, "the mask came back"
+    finally:
+        monkeypatch.undo()
+        real(signal.SIG_SETMASK, before)
+        _signals.release()
+
+
+@posix_only
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("name", SIGNALS)
+def test_one_signal_after_the_whole_result_keeps_the_exit_code(name, fmt, tmp_path):
+    """Sent the moment the reader has the whole result, while the process exits."""
+    script = tmp_path / "scripts" / "signal_run.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(_SCRIPT)
+    bundle = tmp_path / "bundle.zip"
+    bundle.write_bytes(build(honest_members()))
+    argv = [sys.executable, "-I", str(script), str(REPO), "entry_plain", name, *_fmt(fmt),
+            "bundle", "verify", str(bundle), "--allow-unauthenticated"]  # fmt: skip
+    reference = subprocess.run(argv, capture_output=True, timeout=60)
+    assert reference.returncode == 0
+    for _ in range(4):
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        assert proc.stdout is not None
+        got = bytearray()
+        while len(got) < len(reference.stdout):
+            data = os.read(proc.stdout.fileno(), 1 << 20)
+            if not data:
+                break
+            got.extend(data)
+        if proc.poll() is None:
+            proc.send_signal(getattr(signal, name))
+        got.extend(proc.stdout.read())
+        proc.stdout.close()
+        assert proc.wait(timeout=30) == 0
+        assert bytes(got) == reference.stdout
+
+
+def test_a_signal_between_the_stop_and_the_cleanup_waits_for_the_cleanup(monkeypatch):
+    """After the first signal stops an extraction, the next ends the run only after cleanup."""
+    from specora_verify import _signals
+
+    def ended(signum):
+        raise _EndedError(signum)
+
+    monkeypatch.setattr(_signals, "_end_by", ended)
+    _signals.install()
+    steps = []
+    try:
+        with pytest.raises(_EndedError):
+            with _signals.owes_cleanup():
+                try:
+                    with pytest.raises(_signals.Stopped):
+                        _signals._on_signal(signal.SIGTERM, None)
+                    _signals._on_signal(signal.SIGINT, None)  # before the cleanup starts
+                    steps.append("after the second signal")
+                finally:
+                    with _signals.cleanup():
+                        steps.append("cleanup")
+                    steps.append("not reached")
+        assert steps == ["after the second signal", "cleanup"]
+    finally:
+        _signals._State.deferred.clear()
+        _signals.release()
