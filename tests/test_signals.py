@@ -1098,3 +1098,40 @@ def test_a_signal_between_the_stop_and_the_cleanup_waits_for_the_cleanup(monkeyp
     finally:
         _signals._State.deferred.clear()
         _signals.release()
+
+
+def test_a_signal_handled_while_the_stop_is_built_still_ends_the_run(monkeypatch):
+    """Python can run a second handler right after the stop is built; it is not lost."""
+    from specora_verify import _signals
+
+    real_stopped = _signals.Stopped
+    injected = []
+
+    class Probe(real_stopped):
+        def __init__(self, *args):
+            super().__init__(*args)
+            caller = sys._getframe(1)
+            if not injected and caller.f_code is _signals._run_deferred.__code__:
+                injected.append(True)
+                # What the interpreter does when SIGINT arrives just then.
+                _signals._on_signal(signal.SIGINT, caller)
+
+    def ended(signum):
+        raise _EndedError(signum)
+
+    monkeypatch.setattr(_signals, "Stopped", Probe)
+    monkeypatch.setattr(_signals, "_end_by", ended)
+    _signals.install()
+    try:
+        try:
+            _signals._on_signal(signal.SIGTERM, None)  # a run still checking: no cleanup owed
+        except real_stopped:
+            pytest.fail("the second signal was recorded and never acted on")
+        except _EndedError as end:
+            assert end.args == (signal.SIGINT,)
+        else:
+            pytest.fail("the first signal did not stop the run")
+        assert injected == [True]
+    finally:
+        _signals._State.deferred.clear()
+        _signals.release()

@@ -175,6 +175,10 @@ def _run_deferred() -> None:
     """Act on recorded signals in order, unless they must still wait."""
     while _State.deferred and not _waiting():
         signum = _State.deferred.pop(0)
+        # Built before the last look at the recorded signals: Python can run
+        # a handler after any call, and one that ran between that look and
+        # the raise would be recorded here and never acted on.
+        stop = Stopped(signum)
         if _State.signalled:
             _end_by(signum)
         _State.signalled = True
@@ -184,7 +188,7 @@ def _run_deferred() -> None:
             _State.cleanup_due = True  # later signals wait for the cleanup
         elif _State.deferred:
             _end_by(_State.deferred[0])  # no cleanup to wait for
-        raise Stopped(signum)
+        raise stop
 
 
 _HANDLER_CODE = frozenset(f.__code__ for f in (_on_signal, _run_deferred, _waiting))

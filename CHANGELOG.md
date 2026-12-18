@@ -235,8 +235,9 @@ turn a failed check into a pass, are listed in
   its first text), signals are held until the result is fully written with
   ordinary blocking writes, however slowly the reader reads, and the run
   then exits with the result's own code. After the first signal, the next
-  one ends the run at once by that signal, wherever it lands, so a reader
-  that never reads cannot keep the run alive; the only wait is for a short
+  one ends the run at once by that signal, wherever it lands until the
+  result is fully written, so a reader that never reads cannot keep the run
+  alive; the only wait is for a short
   protected step already under way (one file operation, or removing what an
   interrupted extraction created), which finishes first. Output that cannot
   be written (a closed pipe such as `| head -c 100` or `| true`, a closed

@@ -179,7 +179,7 @@ SIGTERM, SIGINT or SIGHUP during the checks stops the run with `ERROR`, exit
 `3`, and nothing extracted. Once the result is decided, a signal is held until
 the result is fully written, however slowly it is read, and the run exits with
 the result's code; after the first signal, the next one ends the run at once by
-that signal. Output that cannot be written (for example `| head -c 100`, or a
+that signal if the result is not yet fully written. Output that cannot be written (for example `| head -c 100`, or a
 closed terminal) never changes the exit code. See
 [known limitations](docs/known-limitations.md).
 

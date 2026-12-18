@@ -308,7 +308,8 @@ producer cannot change, such as your CI configuration.
   until the result is fully written with ordinary blocking writes, however
   slowly the reader reads, and the run exits with the result's own code.
   After the first signal, the next one ends the run at once by that signal
-  (after a short protected step already under way). Output that cannot be
+  if the result is not yet fully written (after a short protected step
+  already under way). Output that cannot be
   written (closed pipe, closed terminal, full disk) never changes the exit
   code and prints no traceback; 1.x printed a traceback and exited 1 or 120.
   Details and limits: [known limitations](known-limitations.md).

@@ -23,6 +23,19 @@ a step ends the run as soon as the step finishes. On a very slow or stalled
 file system that can take a while; SIGKILL ends the run at once but can leave
 the target folder behind, still private (mode 0700).
 
+**A signal at almost the same moment as a failed extraction can leave the
+folder behind.** If an extraction fails for another reason (for example a
+full disk) and a signal arrives within microseconds, before the run has
+started removing what it created, the run can stop without removing it. The
+target folder stays behind, private (mode 0700) and incomplete, as after
+SIGKILL. The run still reports no verdict and exits 3.
+
+**Once the result is written, a second signal no longer ends the run by
+that signal.** In the last moments of a run, after the whole result has been
+written and the run is exiting, the three signals are ignored. A second
+signal sent then does not end the run by that signal: the run exits with the
+result's own exit code, and the result is complete.
+
 **Signals in the first milliseconds are Python's, not ours.** While the
 Python interpreter starts, before any code of this package runs, SIGTERM and
 SIGHUP end the process with no output. SIGINT does the same in the first
@@ -58,3 +71,9 @@ stdout raises `BrokenPipeError` when your program next flushes it. The signal
 rule still applies while `main` runs: a second signal ends your whole process
 by that signal. See [the API reference](api.md) for the supported library
 interface.
+
+**A signal as an extraction starts can leave library settings changed.** For
+a program that calls the extraction itself: a signal that arrives in the few
+steps between the start of an extraction and the point where it begins to
+track what it creates can leave the process umask at 077 and a directory
+descriptor open. The command line exits right after, so it is not affected.
