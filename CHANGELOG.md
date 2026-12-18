@@ -9,6 +9,16 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A bundle test that measured elapsed time now counts the decoding steps
+  instead, so its result no longer depends on how fast the machine is. The
+  verifier itself is unchanged.
+- `CONTRIBUTING.md` points to `MAINTAINERS.md` for the maintainer list and
+  states that the two-maintainer review rule is not met while the project
+  has one maintainer.
+- The release checklist's placeholder search no longer matches its own line.
+
 ## [2.0.0] - 2026-12-17
 
 This release changes exit codes and output in many commands. Read
@@ -376,6 +386,11 @@ turn a failed check into a pass, are listed in
 - CI: dependency audit, static analysis and secret scanning jobs; a release
   rollback runbook (`docs/release-rollback.md`).
 - `sbom.spdx.json` names version 2.0.0, the license and the location.
+- Files the verifier writes (`--out` files, receipts, scaffolds,
+  transparency entries) and its standard output use `\n` line endings on
+  every platform. Before 2.0.0, on Windows they used `\r\n`, so the bytes
+  differed from macOS and Linux. The test suite and type check also run on
+  Linux and Windows in CI.
 
 ### Documentation
 

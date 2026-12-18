@@ -335,15 +335,37 @@ def _wide_bundle(tmp_path: Path, size: int) -> Path:
     return path
 
 
-def test_a_large_entry_padded_with_costly_blocks_is_refused_quickly(tmp_path):
-    path = _wide_bundle(tmp_path, 300_000)
-    start = time.perf_counter()
-    result = verify_bundle(path, allow_unauthenticated=True)
-    elapsed = time.perf_counter() - start
+def test_a_large_entry_padded_with_costly_blocks_is_refused_early(tmp_path, monkeypatch):
+    """The budget stops the walk long before the end of the padded stream.
+
+    This counts dynamic block headers rather than measuring time, so the
+    result does not depend on how fast the machine is.
+    """
+    size = 300_000
+    headers = 0
+    read_header = deflate_check._code_lengths
+
+    def counting(bits, seen):
+        nonlocal headers
+        headers += 1
+        return read_header(bits, seen)
+
+    result = verify_bundle(_wide_bundle(tmp_path, size), allow_unauthenticated=True)
     assert any("needs more decoding work" in e for e in result.errors), result.errors
-    # Walking the whole padded stream takes about 0.5 s; the budget stops it
-    # after about 6 units (well under a microsecond) per byte of declared size.
-    assert elapsed < 300_000 * 1.5e-6, elapsed
+
+    stream = _wide_stream(bytes(size), 2 * size + MAX_DEFLATE_OVERHEAD)
+    monkeypatch.setattr(deflate_check, "_code_lengths", counting)
+    with pytest.raises(deflate_check.DeflateRefusedError, match="needs more decoding work"):
+        check_deflate(stream, size)
+    budgeted, headers = headers, 0
+    assert _unbudgeted(stream, size) == size
+    whole = headers
+    # Without the budget every block is read; with it, under a quarter are.
+    assert budgeted * 4 < whole, (budgeted, whole)
+    # The walk stops once its allowance is spent: the blocks it read cost no
+    # more than the allowance plus about one block.
+    per_block = _work(stream, size) / whole
+    assert budgeted <= work_allowed(size, len(stream)) / per_block + 2, (budgeted, per_block)
 
 
 def test_the_wide_shape_costs_more_than_the_budget_allows_per_byte():
