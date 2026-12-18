@@ -9,7 +9,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.0.0] - RELEASE-DATE-TBD
+## [2.0.0] - 2026-12-17
 
 This release changes exit codes and output in many commands. Read
 [`docs/migration-2.0.md`](docs/migration-2.0.md) before upgrading.
