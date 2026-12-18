@@ -176,8 +176,10 @@ def _run_deferred() -> None:
     while _State.deferred and not _waiting():
         signum = _State.deferred.pop(0)
         # Built before the last look at the recorded signals: Python can run
-        # a handler after any call, and one that ran between that look and
-        # the raise would be recorded here and never acted on.
+        # a handler after a call to C code (such as building this exception),
+        # though not on the return from a Python call, and one that ran
+        # between that look and the raise would be recorded here and never
+        # acted on.
         stop = Stopped(signum)
         if _State.signalled:
             _end_by(signum)

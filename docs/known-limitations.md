@@ -30,11 +30,22 @@ started removing what it created, the run can stop without removing it. The
 target folder stays behind, private (mode 0700) and incomplete, as after
 SIGKILL. The run still reports no verdict and exits 3.
 
-**Once the result is written, a second signal no longer ends the run by
-that signal.** In the last moments of a run, after the whole result has been
-written and the run is exiting, the three signals are ignored. A second
-signal sent then does not end the run by that signal: the run exits with the
-result's own exit code, and the result is complete.
+**Right after the result is written, a second signal may be ignored.**
+Once the whole result has been written, the run exits, and within a fraction
+of a millisecond it starts to ignore the three signals. A second signal sent
+in that time either still ends the run by that signal or is ignored, in which
+case the run exits with the result's own exit code. Either way the result is
+complete.
+
+**Which of two signals sent at almost the same moment counts as the first is
+not defined.** Both are counted, but when two different signals are sent
+microseconds apart, the run may take either one as the first. The run always
+ends by one of the signals sent.
+
+**Rarely, a second signal arrives while `INTERRUPTED` is being written.** If
+the second of two signals sent microseconds apart is handled only while the
+run writes its `INTERRUPTED` result, the run prints that result and then ends
+by the second signal. No verdict is reported either way.
 
 **Signals in the first milliseconds are Python's, not ours.** While the
 Python interpreter starts, before any code of this package runs, SIGTERM and
