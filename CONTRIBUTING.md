@@ -62,8 +62,8 @@ test then names the tools it skipped.
 
 ### 5. Review process
 
-- A maintainer will respond within 5 business days. Maintainers are listed in [GOVERNANCE.md](GOVERNANCE.md).
-- PRs touching the verification path require review from two maintainers.
+- A maintainer will respond within 5 business days. Maintainers are listed in [MAINTAINERS.md](MAINTAINERS.md).
+- PRs touching the verification path require review from two maintainers. The project has one active maintainer today, so this rule is not met yet: such PRs are reviewed by that maintainer alone until a second maintainer joins (see [MAINTAINERS.md](MAINTAINERS.md)).
 - PRs adding a provider audit-log reader (see [docs/readers/](docs/readers/)) require one maintainer review and a working integration test against a real fixture export.
 - Security-sensitive PRs (signature verification, canonicalization, key handling) get the most scrutiny. Expect thorough review and potentially a formal verification proof for load-bearing changes.
 
