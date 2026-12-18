@@ -7,9 +7,8 @@ The maintainers of `specora-verify` are listed below. Each has write access to t
 | GitHub | Name | Affiliation | Email | Responsibility area | Security sign-off | Appointed |
 |---|---|---|---|---|:-:|---|
 | [`@cho-cvc`](https://github.com/cho-cvc) | Nsang-Nhon Sone | Specora, Inc. | `cho@specora.ai` | Core verifier, wire-spec v1.0 conformance, CI, release engineering, cryptographic primitives, canonicalization | ✅ | 2026-04-14 |
-| [`@nickcontinentalvc`](https://github.com/nickcontinentalvc) | Nick (CVC) | Specora, Inc. | `nick@specora.ai` | Provider audit-log readers (CloudTrail, Anthropic, upcoming Azure/OpenAI/LangSmith), integration tests, reader documentation | ✅ | 2026-04-14 |
 
-Both initial maintainers are Specora, Inc. employees as of 2026-04-15. Security sign-off authority is held by both so that embargoed vulnerability reports received via [SECURITY.md](SECURITY.md) can be triaged without a single-person dependency.
+The roster is at one active maintainer today, a Specora, Inc. employee, who holds security sign-off alone. Embargoed vulnerability reports received via [SECURITY.md](SECURITY.md) therefore depend on a single person until a second maintainer with security sign-off is recruited; that recruitment is open.
 
 ## Affiliation disclosure
 
@@ -27,7 +26,7 @@ None yet. Maintainers who step back from active maintenance are listed here and 
 
 ## Security sign-off
 
-Maintainers marked ✅ above receive embargoed security reports sent to `security@specora.ai`. At least two maintainers must hold security sign-off at all times (see [GOVERNANCE.md §6.3](GOVERNANCE.md)). If the roster drops to one, recruiting a second is P0 and new feature releases are paused until resolved.
+Maintainers marked ✅ above receive embargoed security reports sent to `security@specora.ai`. At least two maintainers must hold security sign-off at all times (see [GOVERNANCE.md §6.3](GOVERNANCE.md)). If the roster drops to one, recruiting a second is P0 and new feature releases are paused until resolved. The roster is at one today, so this rule is not met; recruiting a second maintainer with security sign-off is open.
 
 ## Code ownership
 
@@ -37,3 +36,4 @@ Per-directory code ownership is defined in [.github/CODEOWNERS](.github/CODEOWNE
 
 - 2026-04-14 — initial roster (2 maintainers, both Specora).
 - 2026-04-15: expanded with full affiliation, responsibility, and multi-maintainer commitment disclosure for CNCF Sandbox application readiness.
+- 2026-12-17: roster corrected to one active maintainer (@cho-cvc); the second listed maintainer was removed.

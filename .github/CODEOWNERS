@@ -9,9 +9,9 @@
 #
 # The last matching pattern wins, so more-specific rules go last.
 #
-# Handle legend (see MAINTAINERS.md for affiliation and contact info):
+# Handle legend (see MAINTAINERS.md for affiliation and contact info). There
+# is one active maintainer today, who owns every path:
 #   @cho-cvc             — core verifier, wire-spec, CI, release engineering, crypto
-#   @nickcontinentalvc   — provider audit-log readers, integration tests, reader docs
 
 # Default owner — catches anything not otherwise assigned.
 *                                       @cho-cvc
@@ -24,14 +24,13 @@
 /specora_verify/cli.py                  @cho-cvc
 /specora_verify/__init__.py             @cho-cvc
 
-# Reader framework — Nick owns the readers themselves, Cho co-reviews any
-# change that touches how readers map to the wire spec.
-/specora_verify/readers/                @nickcontinentalvc @cho-cvc
+# Reader framework, including how readers map to the wire spec.
+/specora_verify/readers/                @cho-cvc
 
 # Tests mirror the layout of the code they exercise.
 /tests/                                 @cho-cvc
-/tests/readers/                         @nickcontinentalvc @cho-cvc
-/tests/fixtures/                        @nickcontinentalvc @cho-cvc
+/tests/readers/                         @cho-cvc
+/tests/fixtures/                        @cho-cvc
 /tests/test_wire_spec_schemas.py        @cho-cvc
 
 # Documentation tree
@@ -49,46 +48,44 @@
 # Trust model — positioning-sensitive, requires spec-owner review.
 /docs/trust-model.md                    @cho-cvc
 
-# Reader documentation — owned by the reader-framework owner, with
-# spec-owner co-review because reader docs describe schema mappings.
-/docs/readers/                          @nickcontinentalvc @cho-cvc
-/docs/readers/README.md                 @nickcontinentalvc @cho-cvc
-/docs/readers/cloudtrail.md             @nickcontinentalvc @cho-cvc
-/docs/readers/anthropic.md              @nickcontinentalvc @cho-cvc
+# Reader documentation, which describes schema mappings.
+/docs/readers/                          @cho-cvc
+/docs/readers/README.md                 @cho-cvc
+/docs/readers/cloudtrail.md             @cho-cvc
+/docs/readers/anthropic.md              @cho-cvc
 
 # Golden vectors — wire-spec conformance artifacts. Changes require an
 # RFC per GOVERNANCE.md §5.
 /specora_verify/vectors/                @cho-cvc
 /tests/vector-hashes.sha256             @cho-cvc
 
-# Examples — Nick owns examples that exercise readers; Cho owns examples
-# that exercise the core verification path.
-/examples/                              @nickcontinentalvc @cho-cvc
+# Examples, for the readers and for the core verification path.
+/examples/                              @cho-cvc
 
 # Governance, community, and foundation-facing files.
 # Changes to these files require explicit maintainer review and, for
 # material changes, a formal vote per GOVERNANCE.md §4.2.
-/GOVERNANCE.md                          @cho-cvc @nickcontinentalvc
-/MAINTAINERS.md                         @cho-cvc @nickcontinentalvc
-/ROADMAP.md                             @cho-cvc @nickcontinentalvc
-/COMMUNITY.md                           @cho-cvc @nickcontinentalvc
-/CONTRIBUTING.md                        @cho-cvc @nickcontinentalvc
-/CODE_OF_CONDUCT.md                     @cho-cvc @nickcontinentalvc
-/SECURITY.md                            @cho-cvc @nickcontinentalvc
-/LICENSE                                @cho-cvc @nickcontinentalvc
-/NOTICE                                 @cho-cvc @nickcontinentalvc
-/README.md                              @cho-cvc @nickcontinentalvc
+/GOVERNANCE.md                          @cho-cvc
+/MAINTAINERS.md                         @cho-cvc
+/ROADMAP.md                             @cho-cvc
+/COMMUNITY.md                           @cho-cvc
+/CONTRIBUTING.md                        @cho-cvc
+/CODE_OF_CONDUCT.md                     @cho-cvc
+/SECURITY.md                            @cho-cvc
+/LICENSE                                @cho-cvc
+/NOTICE                                 @cho-cvc
+/README.md                              @cho-cvc
 
 # CI and release infrastructure.
 /.github/                               @cho-cvc
 /.github/workflows/                     @cho-cvc
-/.github/CODEOWNERS                     @cho-cvc @nickcontinentalvc
+/.github/CODEOWNERS                     @cho-cvc
 /.github/dependabot.yml                 @cho-cvc
 
 # Packaging and project metadata.
 /pyproject.toml                         @cho-cvc
 /sbom.spdx.json                         @cho-cvc
-/specora-security-public.asc            @cho-cvc @nickcontinentalvc
+/specora-security-public.asc            @cho-cvc
 
 # Ops runbooks (release ceremonies, PGP key generation).
-/ops/                                   @cho-cvc @nickcontinentalvc
+/ops/                                   @cho-cvc
