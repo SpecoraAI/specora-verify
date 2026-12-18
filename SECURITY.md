@@ -112,4 +112,4 @@ Researchers who report valid vulnerabilities are credited in the release notes a
 
 ## Past advisories
 
-No advisories yet. This section will be populated as advisories are published.
+- [GHSA-8r7w-h8vf-6fcg](https://github.com/SpecoraAI/specora-verify/security/advisories/GHSA-8r7w-h8vf-6fcg) (2026-12-18, High): verification commands in 1.x reported success for checks they did not perform. Fixed in 2.0.0.
