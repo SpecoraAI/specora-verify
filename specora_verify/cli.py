@@ -2359,7 +2359,7 @@ def _write_pending_receipt(args: argparse.Namespace, exit_code: int) -> int:
     _signals.hold()
     try:
         args.emit_receipt.write_text(
-            json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8"
+            json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8", newline="\n"
         )
     except OSError as e:
         print(
@@ -2688,7 +2688,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
     output = canonical_json_str(result.bundle_payload)
     _signals.hold()  # the bundle is final: written whole, never disowned
     if args.out:
-        args.out.write_text(output + "\n", encoding="utf-8")
+        args.out.write_text(output + "\n", encoding="utf-8", newline="\n")
     else:
         print(output)
 
@@ -3737,7 +3737,7 @@ def cmd_emit_receipt(args: argparse.Namespace) -> int:
     _signals.hold()  # the receipt is final: written whole, never disowned
 
     if args.out:
-        args.out.write_text(receipt_json, encoding="utf-8")
+        args.out.write_text(receipt_json, encoding="utf-8", newline="\n")
         if args.format == "text":
             print(f"Receipt written to: {args.out}")
             if receipt.verification.public_key is not None and key_source is not None:
@@ -3880,7 +3880,7 @@ def cmd_certify_attest(args: argparse.Namespace) -> int:
     # Write attestation
     attestation_json = json.dumps(attestation, indent=2, sort_keys=True)
     _signals.hold()  # the attestation is final: written whole, never disowned
-    args.out.write_text(attestation_json, encoding="utf-8")
+    args.out.write_text(attestation_json, encoding="utf-8", newline="\n")
 
     from specora_verify.verdict import describe, exit_code_for
 
@@ -5531,7 +5531,7 @@ def cmd_stp_certify_attest(args: argparse.Namespace) -> int:
     _signals.hold()  # the attestation is final: written whole, never disowned
     try:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(attestation, indent=2), encoding="utf-8")
+        args.out.write_text(json.dumps(attestation, indent=2), encoding="utf-8", newline="\n")
     except OSError as e:
         print(
             format_error(

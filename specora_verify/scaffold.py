@@ -452,27 +452,31 @@ def generate_scaffold(
         # Create meta.json
         meta_path = output_dir / "meta.json"
         meta_content = _create_meta_json(tier, name, version, timestamp, vendor_id)
-        meta_path.write_text(json.dumps(meta_content, indent=2), encoding="utf-8")
+        meta_path.write_text(json.dumps(meta_content, indent=2), encoding="utf-8", newline="\n")
         result.files_created.append("meta.json")
 
         # Create proof-manifest.json
         proof_manifest_path = output_dir / "proofs" / "proof-manifest.json"
         proof_manifest = _create_proof_manifest_template(manifest_id, org_id, timestamp)
-        proof_manifest_path.write_text(json.dumps(proof_manifest, indent=2), encoding="utf-8")
+        proof_manifest_path.write_text(
+            json.dumps(proof_manifest, indent=2), encoding="utf-8", newline="\n"
+        )
         result.files_created.append("proofs/proof-manifest.json")
 
         # Create attestation-manifest.json
         attestation_manifest_path = output_dir / "proofs" / "attestation-manifest.json"
         attestation_manifest = _create_attestation_manifest_template(manifest_id, org_id, timestamp)
         attestation_manifest_path.write_text(
-            json.dumps(attestation_manifest, indent=2), encoding="utf-8"
+            json.dumps(attestation_manifest, indent=2), encoding="utf-8", newline="\n"
         )
         result.files_created.append("proofs/attestation-manifest.json")
 
         # Create verification output placeholder
         verify_output_path = output_dir / "verification" / "specora-verify-output.json"
         verify_output = _create_verification_output()
-        verify_output_path.write_text(json.dumps(verify_output, indent=2), encoding="utf-8")
+        verify_output_path.write_text(
+            json.dumps(verify_output, indent=2), encoding="utf-8", newline="\n"
+        )
         result.files_created.append("verification/specora-verify-output.json")
         result.warnings.append(
             "verification/specora-verify-output.json is a placeholder. "
@@ -482,7 +486,7 @@ def generate_scaffold(
         # Create CI badges
         badges_path = output_dir / "ci" / "badges.json"
         badges_content = _create_badges_json()
-        badges_path.write_text(json.dumps(badges_content, indent=2), encoding="utf-8")
+        badges_path.write_text(json.dumps(badges_content, indent=2), encoding="utf-8", newline="\n")
         result.files_created.append("ci/badges.json")
 
         # Copy CI workflow template
@@ -495,7 +499,7 @@ def generate_scaffold(
                 "CERTIFICATION_TIER: basic",
                 f"CERTIFICATION_TIER: {tier}",
             )
-            ci_workflow_dst.write_text(ci_content, encoding="utf-8")
+            ci_workflow_dst.write_text(ci_content, encoding="utf-8", newline="\n")
             result.files_created.append("ci/specora-governance.yml")
 
         # Copy baseline policy template
@@ -513,7 +517,9 @@ def generate_scaffold(
             if tier == "regulated":
                 policy_content["governance"]["audit_export_enabled"] = True
 
-            policy_dst.write_text(json.dumps(policy_content, indent=2), encoding="utf-8")
+            policy_dst.write_text(
+                json.dumps(policy_content, indent=2), encoding="utf-8", newline="\n"
+            )
             result.files_created.append("policy/baseline-policy.json")
 
         # Enterprise/Regulated artifacts
@@ -521,13 +527,17 @@ def generate_scaffold(
             # Anchor payload
             anchor_payload_path = output_dir / "proofs" / "anchor-payload.json"
             anchor_payload = _create_anchor_payload_template(proof_manifest, org_id)
-            anchor_payload_path.write_text(json.dumps(anchor_payload, indent=2), encoding="utf-8")
+            anchor_payload_path.write_text(
+                json.dumps(anchor_payload, indent=2), encoding="utf-8", newline="\n"
+            )
             result.files_created.append("proofs/anchor-payload.json")
 
             # Anchor receipt
             anchor_receipt_path = output_dir / "proofs" / "anchor-receipt.json"
             anchor_receipt = _create_anchor_receipt_template(anchor_payload, org_id, timestamp)
-            anchor_receipt_path.write_text(json.dumps(anchor_receipt, indent=2), encoding="utf-8")
+            anchor_receipt_path.write_text(
+                json.dumps(anchor_receipt, indent=2), encoding="utf-8", newline="\n"
+            )
             result.files_created.append("proofs/anchor-receipt.json")
 
         # Regulated artifacts
@@ -535,7 +545,9 @@ def generate_scaffold(
             # TLA+ summary
             tla_summary_path = output_dir / "optional" / "tla-summary.json"
             tla_summary = _create_tla_summary_template()
-            tla_summary_path.write_text(json.dumps(tla_summary, indent=2), encoding="utf-8")
+            tla_summary_path.write_text(
+                json.dumps(tla_summary, indent=2), encoding="utf-8", newline="\n"
+            )
             result.files_created.append("optional/tla-summary.json")
 
         # Create instructions
@@ -543,7 +555,7 @@ def generate_scaffold(
         instructions_content = _generate_instructions(
             tier, name, version, str(output_dir), timestamp
         )
-        instructions_path.write_text(instructions_content, encoding="utf-8")
+        instructions_path.write_text(instructions_content, encoding="utf-8", newline="\n")
         result.files_created.append("INSTRUCTIONS.md")
 
         # Add warnings about placeholder values

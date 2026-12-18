@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -850,12 +852,18 @@ class TestPublishedSchemaParity:
 class TestPassElevenInputRules:
     """Unusable inputs are ERROR (exit 3), never a failed verification."""
 
-    @pytest.mark.parametrize("path", [".", "/dev/null"])
+    # os.devnull is /dev/null on POSIX and nul on Windows.
+    @pytest.mark.parametrize("path", [".", os.devnull], ids=["folder", "devnull"])
     def test_bundle_verify_of_a_folder_or_device_is_an_error(self, path, capsys):
         code, out = _run(["--format", "json", "bundle", "verify", path], capsys)
         doc = json.loads(out)
         assert (code, doc["verdict"]) == (3, "ERROR")
-        assert "not a regular file" in doc["error"]["message"]
+        message = doc["error"]["message"]
+        if sys.platform == "win32" and path == os.devnull:
+            # Whether nul can be stat'ed varies; either way nothing is checked.
+            assert "not a regular file" in message or "File not found" in message, message
+        else:
+            assert "not a regular file" in message
 
     def test_an_empty_path_argument_is_a_usage_error(self, tmp_path, capsys, monkeypatch):
         monkeypatch.chdir(tmp_path)

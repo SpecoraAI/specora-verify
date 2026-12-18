@@ -523,7 +523,37 @@ def _python_archives(root: Path, out: Path) -> dict[str, Path]:
         made[label] = path
     base = shutil.make_archive(str(out / "shutil"), "zip", root)
     made["shutil_make_archive"] = Path(base)
+    # The documented way to write non-ASCII names on Windows: record Unix.
+    path = out / "python_unix_host.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in SOURCE.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (0o40755 if name.endswith("/") else 0o100644) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, content)
+    made["python_unix_host"] = path
     return made
+
+
+# Python's zipfile records DOS on Windows (create_system 0), and a non-ASCII
+# name from DOS is refused by rule (README, "Making a bundle"): only that.
+_DOS_HOST_ON_WINDOWS = (
+    "python_deflated",
+    "python_stored",
+    "python_zip64",
+    "python_stream",
+    "python_stream_stored",
+    "shutil_make_archive",
+)
+
+
+def _refused_as_documented_on_windows(label: str, errors: list[str]) -> bool:
+    return (
+        sys.platform == "win32"
+        and label in _DOS_HOST_ON_WINDOWS
+        and errors == [e for e in errors if "café.txt" in e and "written on DOS" in e]
+    )
 
 
 def _tool_archives(root: Path, out: Path) -> dict[str, Path]:
@@ -586,6 +616,8 @@ def test_archives_from_common_tools_are_accepted_and_unpack_identically(tmp_path
             # Plain ditto -c -k adds AppleDouble entries for files with
             # extended attributes; those are refused with a reason.
             if label == "ditto" and all("macOS metadata" in e for e in scan.errors):
+                continue
+            if _refused_as_documented_on_windows(label, scan.errors):
                 continue
             failures.append(f"{label}: refused: {scan.errors}")
             continue

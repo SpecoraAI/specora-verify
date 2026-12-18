@@ -370,14 +370,14 @@ def generate_stp_certification_scaffold(
         "requirements": STP_TIER_REQUIREMENTS.get(tier, []),
     }
     meta_path = output_dir / "meta.json"
-    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8", newline="\n")
     result.artifacts_found.append("meta.json")
 
     # Generate sample request/response pairs
     samples = _generate_sample_messages(tier, adapter_name, timestamp)
     for filename, content in samples.items():
         sample_path = output_dir / "samples" / filename
-        sample_path.write_text(json.dumps(content, indent=2), encoding="utf-8")
+        sample_path.write_text(json.dumps(content, indent=2), encoding="utf-8", newline="\n")
         result.artifacts_found.append(f"samples/{filename}")
 
     # Generate placeholder verification output
@@ -389,7 +389,7 @@ def generate_stp_certification_scaffold(
         "requirements_checked": [],
     }
     verify_path = output_dir / "verification" / "specora-verify-output.json"
-    verify_path.write_text(json.dumps(verification, indent=2), encoding="utf-8")
+    verify_path.write_text(json.dumps(verification, indent=2), encoding="utf-8", newline="\n")
     result.artifacts_found.append("verification/specora-verify-output.json")
 
     # Generate tier-specific artifacts
@@ -402,7 +402,7 @@ def generate_stp_certification_scaffold(
             "signed_at": None,
         }
         sig_path = output_dir / "proofs" / "attestation-signature.json"
-        sig_path.write_text(json.dumps(sig_placeholder, indent=2), encoding="utf-8")
+        sig_path.write_text(json.dumps(sig_placeholder, indent=2), encoding="utf-8", newline="\n")
         result.artifacts_found.append("proofs/attestation-signature.json")
 
     if tier == "enterprise":
@@ -413,7 +413,9 @@ def generate_stp_certification_scaffold(
             "chain_hash": "",
         }
         evidence_path = output_dir / "proofs" / "evidence-ledger-receipt.json"
-        evidence_path.write_text(json.dumps(evidence_placeholder, indent=2), encoding="utf-8")
+        evidence_path.write_text(
+            json.dumps(evidence_placeholder, indent=2), encoding="utf-8", newline="\n"
+        )
         result.artifacts_found.append("proofs/evidence-ledger-receipt.json")
 
         # Placeholder SIEM test
@@ -423,13 +425,13 @@ def generate_stp_certification_scaffold(
             "provider": None,
         }
         siem_path = output_dir / "optional" / "siem-integration-test.json"
-        siem_path.write_text(json.dumps(siem_placeholder, indent=2), encoding="utf-8")
+        siem_path.write_text(json.dumps(siem_placeholder, indent=2), encoding="utf-8", newline="\n")
         result.artifacts_found.append("optional/siem-integration-test.json")
 
     # Generate README
     readme = _generate_certification_readme(tier, adapter_name)
     readme_path = output_dir / "README.md"
-    readme_path.write_text(readme, encoding="utf-8")
+    readme_path.write_text(readme, encoding="utf-8", newline="\n")
 
     # Determine missing requirements (all pending until verification)
     result.requirements_missing = STP_TIER_REQUIREMENTS.get(tier, []).copy()

@@ -267,10 +267,13 @@ def install_output() -> None:
             continue
         stream.flush()
         kind = _Text if attr == "stdout" else io.TextIOWrapper
+        # newline="\n": every line ends in "\n" on every platform, so output
+        # (canonical JSON included) has the same bytes on Windows.
         wrapped = kind(
             io.BufferedWriter(_Output(fd)),
             encoding=stream.encoding,
             errors=stream.errors,
+            newline="\n",
             line_buffering=stream.line_buffering,
         )
         setattr(sys, attr, wrapped)

@@ -47,7 +47,7 @@ def signing_key(tmp_path) -> Path:
 
 def test_documents_do_not_pipe_read_output_into_bundle_verify():
     for doc in ("README.md", "docs/quickstart.md"):
-        text = (ROOT / doc).read_text()
+        text = (ROOT / doc).read_text(encoding="utf-8")
         assert "--out bundle.sev" not in text
         assert "bundle verify bundle.sev" not in text
 
@@ -65,7 +65,7 @@ def test_readme_read_run_verify_sequence(tmp_path, signing_key):
         str(bundle_json),
     )
     assert read.returncode == 0, read.stderr
-    assert json.loads(bundle_json.read_text())["records"]
+    assert json.loads(bundle_json.read_text(encoding="utf-8"))["records"]
 
     bundle_dir = tmp_path / "bundle-dir"
     run = _cli(
@@ -100,7 +100,11 @@ def test_readme_read_run_verify_sequence(tmp_path, signing_key):
 
     # A changed payload must not verify.
     payload = bundle_dir / "payload.json"
-    payload.write_text(payload.read_text().replace("anthropic", "anthropiX", 1))
+    payload.write_text(
+        payload.read_text(encoding="utf-8").replace("anthropic", "anthropiX", 1),
+        encoding="utf-8",
+        newline="\n",
+    )
     tampered = _cli(
         "verify",
         "--artifact",
@@ -115,7 +119,9 @@ def test_readme_read_run_verify_sequence(tmp_path, signing_key):
 
 def test_readme_vector_cross_check():
     vector = ROOT / "specora_verify" / "vectors" / "manifest" / "proof-manifest-1.0.0.json"
-    expected = (vector.parent / "proof-manifest-1.0.0.sha256.txt").read_text().strip()
+    expected = (
+        (vector.parent / "proof-manifest-1.0.0.sha256.txt").read_text(encoding="utf-8").strip()
+    )
     out = _cli("canonicalize", str(vector))
     assert out.returncode == 0, out.stderr
     digest = hashlib.sha256(out.stdout.rstrip("\n").encode()).hexdigest()
@@ -159,7 +165,7 @@ def test_readme_signed_artifact_example(tmp_path):
     )
     # Like verify, the receipt is WARN (exit 1) without a revocation list.
     assert emit.returncode == verify.returncode == 1, emit.stdout + emit.stderr
-    assert json.loads(receipt.read_text())["verification"]["result"] == "WARN"
+    assert json.loads(receipt.read_text(encoding="utf-8"))["verification"]["result"] == "WARN"
 
 
 def test_quickstart_round_trip(tmp_path):
@@ -196,14 +202,16 @@ def test_quickstart_schema_step(tmp_path):
         str(out),
     )
     assert read.returncode == 0, read.stderr
-    payload = json.loads(out.read_text())
+    payload = json.loads(out.read_text(encoding="utf-8"))
     payload["metadata"].pop("upstream_signatures", None)
-    schema = json.loads((ROOT / "docs" / "schemas" / "canonical-bundle-v1.1.json").read_text())
+    schema = json.loads(
+        (ROOT / "docs" / "schemas" / "canonical-bundle-v1.1.json").read_text(encoding="utf-8")
+    )
     jsonschema.validate(payload, schema)
 
 
 def test_quickstart_does_not_mention_missing_flags():
-    text = (ROOT / "docs" / "quickstart.md").read_text()
+    text = (ROOT / "docs" / "quickstart.md").read_text(encoding="utf-8")
     assert "--sign " not in text
     assert "from specora_verify.canonical import canonicalize" not in text
 
@@ -272,6 +280,6 @@ def test_out_of_band_tutorial_steps_as_written(tmp_path):
     # The tutorial says: WARN and exit 1 without a revocation list.
     assert verify.returncode == 1, verify.stdout + verify.stderr
     assert "Status:         WARN" in verify.stdout
-    text = (ROOT / "docs" / "tutorials" / "out-of-band-verification.md").read_text()
+    text = (ROOT / "docs" / "tutorials" / "out-of-band-verification.md").read_text(encoding="utf-8")
     assert "prints `Status: WARN` and exits `1`" in text
     assert "and `verify` does not" not in text

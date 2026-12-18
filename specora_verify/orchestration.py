@@ -275,9 +275,9 @@ def run_pipeline(
     public_key_path_out = out_dir / "signing-key.pub"
     metadata_path = out_dir / "metadata.json"
 
-    payload_path.write_text(canonical_json_str(payload) + "\n", encoding="utf-8")
-    signature_path.write_text(signature_b64 + "\n", encoding="utf-8")
-    public_key_path_out.write_text(public_key_b64 + "\n", encoding="utf-8")
+    payload_path.write_text(canonical_json_str(payload) + "\n", encoding="utf-8", newline="\n")
+    signature_path.write_text(signature_b64 + "\n", encoding="utf-8", newline="\n")
+    public_key_path_out.write_text(public_key_b64 + "\n", encoding="utf-8", newline="\n")
 
     metadata = {
         "provider": result.provider,
@@ -290,7 +290,7 @@ def run_pipeline(
         "pipeline": "specora-verify run",
     }
     metadata_path.write_text(
-        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
     )
 
     return RunResult(

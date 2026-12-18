@@ -263,7 +263,7 @@ def generate_stp_scaffold(
         "api_url": "http://localhost:8765",
     }
     config_path = output_dir / "config.json"
-    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8", newline="\n")
     result.files_created.append("config.json")
 
     # Generate sample-identity.json
@@ -282,7 +282,7 @@ def generate_stp_scaffold(
         },
     }
     identity_path = output_dir / "sample-identity.json"
-    identity_path.write_text(json.dumps(identity_request, indent=2), encoding="utf-8")
+    identity_path.write_text(json.dumps(identity_request, indent=2), encoding="utf-8", newline="\n")
     result.files_created.append("sample-identity.json")
 
     # Generate sample-authorize.json
@@ -298,7 +298,9 @@ def generate_stp_scaffold(
         },
     }
     authorize_path = output_dir / "sample-authorize.json"
-    authorize_path.write_text(json.dumps(authorize_request, indent=2), encoding="utf-8")
+    authorize_path.write_text(
+        json.dumps(authorize_request, indent=2), encoding="utf-8", newline="\n"
+    )
     result.files_created.append("sample-authorize.json")
 
     # Generate sample-record.json
@@ -314,7 +316,7 @@ def generate_stp_scaffold(
         },
     }
     record_path = output_dir / "sample-record.json"
-    record_path.write_text(json.dumps(record_request, indent=2), encoding="utf-8")
+    record_path.write_text(json.dumps(record_request, indent=2), encoding="utf-8", newline="\n")
     result.files_created.append("sample-record.json")
 
     # Generate policy.json (sample governance policy)
@@ -338,7 +340,7 @@ def generate_stp_scaffold(
         "default_decision": "block",
     }
     policy_path = output_dir / "policy.json"
-    policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+    policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8", newline="\n")
     result.files_created.append("policy.json")
 
     # Generate README.md
@@ -384,7 +386,7 @@ Then use the sample messages against `http://localhost:8765/api/v1/stp/`.
 - [Certification](https://docs.specora.ai/protocol/stp-certification)
 """
     readme_path = output_dir / "README.md"
-    readme_path.write_text(readme, encoding="utf-8")
+    readme_path.write_text(readme, encoding="utf-8", newline="\n")
     result.files_created.append("README.md")
 
     return result

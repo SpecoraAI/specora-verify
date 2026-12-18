@@ -228,7 +228,7 @@ class TransparencyLog:
         leaf = _leaf_hash(entry_partial)
         full = {**entry_partial, "leaf_hash": leaf}
 
-        with open(entries_path, "a", encoding="utf-8") as fh:
+        with open(entries_path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(full, separators=(",", ":")) + "\n")
 
         # Refresh the epoch root metadata.
@@ -258,7 +258,9 @@ class TransparencyLog:
         root_path = self.root_dir / epoch_id / "root.json"
         tmp_path = root_path.with_suffix(root_path.suffix + ".tmp")
         tmp_path.write_text(
-            json.dumps(root_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            json.dumps(root_payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
         os.replace(tmp_path, root_path)
 
