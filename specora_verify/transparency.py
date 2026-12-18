@@ -257,7 +257,9 @@ class TransparencyLog:
         }
         root_path = self.root_dir / epoch_id / "root.json"
         tmp_path = root_path.with_suffix(root_path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(root_payload, indent=2, sort_keys=True) + "\n")
+        tmp_path.write_text(
+            json.dumps(root_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         os.replace(tmp_path, root_path)
 
     # ---- Read / proof path ------------------------------------------
@@ -280,7 +282,7 @@ class TransparencyLog:
 
     def epoch_root(self, epoch_id: str) -> dict[str, Any]:
         path = self.root_dir / epoch_id / "root.json"
-        data: dict[str, Any] = loads_strict(path.read_text())
+        data: dict[str, Any] = loads_strict(path.read_text(encoding="utf-8"))
         return data
 
     def inclusion_proof(self, *, epoch_id: str, seq: int) -> InclusionProof:

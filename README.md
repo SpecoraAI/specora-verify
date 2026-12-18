@@ -181,7 +181,9 @@ the result is fully written, however slowly it is read, and the run exits with
 the result's code; after the first signal, the next one ends the run at once by
 that signal if the result is not yet fully written. Output that cannot be
 written (for example `| head -c 100`, or a closed terminal) never changes the
-exit code. See [known limitations](docs/known-limitations.md).
+exit code. On Windows only Ctrl-C applies, and a second Ctrl-C ends the run
+with exit code 130 rather than by the signal. See
+[known limitations](docs/known-limitations.md).
 
 `bundle verify` verifies no signature, so its verdict is `VERIFIED_LIMITED`
 (not authenticated) and it exits `1`; pass `--allow-unauthenticated` to accept
@@ -208,6 +210,8 @@ to extract into an existing folder. The path is used as you typed it: the
 folder that holds the new one must exist, and is found as `mkdir` would
 find it, symbolic links included (`lnk/../out` is created where
 `mkdir lnk/../out` would create it).
+Extraction is not available on Windows: there `--extract-to` is a usage
+error (exit 3), reported before any work, and nothing is created.
 The new folder stays private (mode 0700) until every file is written and
 checked again, and only then gets its final modes. If the run fails or is
 stopped with Ctrl-C, SIGTERM or SIGHUP, it removes what it created. Once

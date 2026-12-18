@@ -42,10 +42,13 @@ import select
 import signal
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 
 _NAMES = ("SIGINT", "SIGTERM", "SIGHUP")
+# Windows has no signal mask; there each call below is skipped. The
+# ``sys.platform`` test is what lets a type checker see that.
 _CAN_MASK = hasattr(signal, "pthread_sigmask")
 
 
@@ -88,7 +91,9 @@ def install(ends_process: bool = False) -> None:
         _State.handled.add(number)
         _State.previous[number] = current
         signal.signal(number, _on_signal)
-    _State.mask = set(signal.pthread_sigmask(signal.SIG_BLOCK, set())) if _CAN_MASK else None
+    _State.mask = None
+    if sys.platform != "win32" and _CAN_MASK:
+        _State.mask = set(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
     _State.holding = _State.signalled = _State.cleanup_due = False
     _State.depth = _State.owed = 0
     _State.deferred = []
@@ -108,11 +113,11 @@ def blocked(ends_cleanup: bool = False) -> Iterator[None]:
         _State.depth += 1
     before: set[int] | None = None
     try:
-        if _CAN_MASK:
+        if sys.platform != "win32" and _CAN_MASK:
             before = set(signal.pthread_sigmask(signal.SIG_BLOCK, _numbers()))
         yield
     finally:
-        if before is not None:
+        if sys.platform != "win32" and before is not None:
             signal.pthread_sigmask(signal.SIG_SETMASK, before)
         if main:
             _State.depth -= 1
@@ -143,11 +148,17 @@ def owes_cleanup() -> Iterator[None]:
 
 
 def _end_by(signum: int) -> None:
-    """End the process by ``signum``, as if no handler had been installed."""
+    """End the process by ``signum``, as if no handler had been installed.
+
+    Windows cannot end a process by a signal: ``os.kill`` there terminates it
+    with ``signum`` as the exit code, which would read as a verdict's code
+    (2 for SIGINT). There the run exits with 128 + ``signum`` instead.
+    """
     signal.signal(signum, signal.SIG_DFL)
-    if _CAN_MASK:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signum})
-    os.kill(os.getpid(), signum)
+    if sys.platform != "win32":
+        if _CAN_MASK:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signum})
+        os.kill(os.getpid(), signum)
     os._exit(128 + signum)  # only reached if the signal did not end the process
 
 
@@ -224,7 +235,11 @@ class _Output(io.RawIOBase):
                 return os.write(self.fd, data)
             except BlockingIOError:
                 # Inherited non-blocking: wait until writable, mode unchanged.
-                select.select([], [self.fd], [])
+                # Windows can wait with select only on sockets: poll instead.
+                if sys.platform == "win32":
+                    time.sleep(0.01)
+                else:
+                    select.select([], [self.fd], [])
             except OSError:
                 # Closed or failed output (EPIPE, EIO, ...): send the rest to
                 # the null device, so the run still exits with its own code.
@@ -271,12 +286,12 @@ def release() -> None:
             stream.flush()
     if _State.ends_process:
         return  # still holding until ``finish``: a second signal ends the run
-    if _CAN_MASK:
+    if sys.platform != "win32" and _CAN_MASK:
         signal.pthread_sigmask(signal.SIG_BLOCK, _numbers())
     _State.active = _State.holding = False
     for number, handler in _State.previous.items():
         signal.signal(number, handler)
-    if _CAN_MASK and _State.mask is not None:
+    if sys.platform != "win32" and _CAN_MASK and _State.mask is not None:
         signal.pthread_sigmask(signal.SIG_SETMASK, _State.mask)
 
 

@@ -37,6 +37,7 @@ from cryptography.hazmat.primitives import serialization  # noqa: E402
 from specora_verify.cli import main  # noqa: E402
 from specora_verify.fingerprint import compute_key_fingerprint, derive_key_id  # noqa: E402
 from specora_verify.hash import compute_manifest_hash  # noqa: E402
+from specora_verify.validators import extract as extract_module  # noqa: E402
 from specora_verify.validators.registry import derive_registry_key_id  # noqa: E402
 from tests.test_cli_agent_identity import PINNED_KEY_HEX, SAMPLE  # noqa: E402
 from tests.test_expected_values import _stp_message  # noqa: E402
@@ -505,16 +506,18 @@ def _bundle(world: World) -> list[Expect]:
     bad = d / "bad.zip"
     bad.write_bytes(build(members))
     existing = world.dir("bundle/existing")
+    can = extract_module._USE_DIR_FD
     (existing / "x").write_text("x")
     return [
         (["bundle", "verify", str(good)], L),
         (["bundle", "verify", str(good), "--allow-unauthenticated"], L),
         (["bundle", "verify", str(bad)], F),
         (["bundle", "verify", str(d / "missing.zip")], E),
-        (["bundle", "verify", str(good), "--extract-to", str(d / "out-new")], L),
+        # Where extraction is refused (Windows), --extract-to is a usage error.
+        (["bundle", "verify", str(good), "--extract-to", str(d / "out-new")], L if can else E),
         (["bundle", "verify", str(good), "--allow-unauthenticated", "--extract-to",
           str(existing)], E),
-        (["bundle", "verify", str(bad), "--extract-to", str(d / "out-bad")], F),
+        (["bundle", "verify", str(bad), "--extract-to", str(d / "out-bad")], F if can else E),
     ]  # fmt: skip
 
 

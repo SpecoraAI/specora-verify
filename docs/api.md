@@ -314,7 +314,8 @@ pass (`VERIFIED`, or `VERIFIED_LIMITED` with only `not_authenticated` when
 the path rule, the order of steps and the threat model are in
 docs/migration-2.0.md under "Extracting a bundle". In short, another program
 running as the same user and changing files in the folder during the run is
-outside what extraction protects against.
+outside what extraction protects against. On Windows nothing is extracted:
+`result.extraction_error` says extraction is not available on this platform.
 `result.extracted_to` names the folder; `result.extraction_error` says why
 nothing was written. Use this, not another unzip tool, to get the bytes the
 result speaks for.
@@ -510,7 +511,9 @@ verdict `ERROR` and code `INTERRUPTED`, and in text ends with `Verdict:
 ERROR`; a command without a verdict (such as `canonicalize` or `read`)
 prints only the `INTERRUPTED` error on stderr (under `--format json` an
 error object with no `verdict` field). Either way it exits 3. A signal
-inherited as ignored (as `nohup` does for SIGHUP) stays ignored. Once a
+inherited as ignored (as `nohup` does for SIGHUP) stays ignored. On Windows
+only Ctrl-C (SIGINT) applies, and a second one ends the run with exit code
+130 rather than by the signal. Once a
 result is decided (the checks are done, an extraction finished, a receipt or
 bundle is about to be written, a usage error is about to be printed, or a
 command without a verdict has printed its first text), signals are held

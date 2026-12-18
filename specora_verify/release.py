@@ -193,7 +193,7 @@ def verify_sigstore_signature(
 
         from sigstore.models import Bundle
 
-        bundle = Bundle.from_json(sig_bundle_path.read_text())
+        bundle = Bundle.from_json(sig_bundle_path.read_text(encoding="utf-8"))
 
         # Read file content
         content = file_path.read_bytes()

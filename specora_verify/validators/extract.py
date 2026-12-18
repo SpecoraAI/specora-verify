@@ -54,8 +54,11 @@ only inside the folder it created, never follows a symbolic link inside it,
 and reports success only when the target path leads to that folder and
 every file in it was checked.
 
-Where the platform has no ``dir_fd`` support (Windows) the same steps are
-taken by path.
+Where the platform cannot take these steps by descriptor (Windows has no
+``dir_fd`` support and no ``O_NOFOLLOW``), extraction is refused with an
+``ExtractionError`` before anything is created: taken by path, the steps
+could not keep the guarantee above. The by-path code below is kept for such
+platforms but is not used.
 """
 
 from __future__ import annotations
@@ -63,6 +66,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import sys
 import zlib
 from pathlib import Path
 
@@ -89,6 +93,30 @@ _USE_DIR_FD = (
 
 class ExtractionError(Exception):
     """Nothing was extracted; the message says why."""
+
+
+UNSUPPORTED_PLATFORM = (
+    "extraction is not available on this platform (it needs folders opened by "
+    "descriptor, as on macOS and Linux; Windows does not have them)"
+)
+
+# ``os.fchmod`` and ``os.geteuid`` are only used where ``_USE_DIR_FD`` holds,
+# which needs both. The ``sys.platform`` test lets a type checker see that.
+if sys.platform == "win32":
+
+    def _fchmod(fd: int, mode: int) -> None:
+        raise ExtractionError(UNSUPPORTED_PLATFORM)
+
+    def _geteuid() -> int:
+        raise ExtractionError(UNSUPPORTED_PLATFORM)
+
+else:
+
+    def _fchmod(fd: int, mode: int) -> None:
+        os.fchmod(fd, mode)
+
+    def _geteuid() -> int:
+        return os.geteuid()
 
 
 def split_target(target: Path | str) -> tuple[str, str]:
@@ -143,9 +171,7 @@ def check_target(target: Path | str) -> None:
 def _open_parent(parent: str, target: Path | str) -> int | None:
     """Open the holding folder as the operating system resolves it."""
     if not _USE_DIR_FD:
-        if not os.path.isdir(parent):
-            raise ExtractionError(f"The folder that would hold {target} does not exist")
-        return None
+        raise ExtractionError(UNSUPPORTED_PLATFORM)
     try:
         return os.open(parent, _PARENT_FLAGS)
     except FileNotFoundError:
@@ -214,11 +240,11 @@ class _NewTree:
         fd = os.open(self.name, _DIR_FLAGS, dir_fd=self.parent_fd)
         self.root_fd = fd
         info = os.fstat(fd)
-        if _identity(info) != self.root or info.st_uid != os.geteuid() or os.listdir(fd):
+        if _identity(info) != self.root or info.st_uid != _geteuid() or os.listdir(fd):
             raise ExtractionError(
                 f"{self.target} was replaced right after it was created; nothing was extracted"
             )
-        os.fchmod(fd, _PRIVATE_DIR)
+        _fchmod(fd, _PRIVATE_DIR)
 
     def make_dir(self, rel: str) -> None:
         parent, _, name = rel.rpartition("/")
@@ -238,7 +264,7 @@ class _NewTree:
             try:
                 if _identity(os.fstat(child)) != self.created[-1][2]:
                     raise ExtractionError(f"{rel} was replaced while extracting")
-                os.fchmod(child, _PRIVATE_DIR)
+                _fchmod(child, _PRIVATE_DIR)
             finally:
                 os.close(child)
         finally:
@@ -306,7 +332,7 @@ class _NewTree:
                 continue
             fd = self._open_entry(rel, is_dir)
             try:
-                os.fchmod(fd, mode)
+                _fchmod(fd, mode)
             finally:
                 os.close(fd)
 
@@ -366,7 +392,7 @@ class _NewTree:
                 return False
             fd = self._open_dir(parent)
             try:
-                os.fchmod(fd, _PRIVATE_DIR)  # in case the final modes were already set
+                _fchmod(fd, _PRIVATE_DIR)  # in case the final modes were already set
                 if _identity(os.stat(name, dir_fd=fd, follow_symlinks=False)) != identity:
                     return False
                 if is_dir:

@@ -76,6 +76,21 @@ differs.
 POSIX systems only. On a Windows console, text with non-ASCII characters (for
 example in the preview-reader warning) may display incorrectly.
 
+**On Windows, only Ctrl-C is handled.** Windows has no SIGHUP, and what
+other programs use to stop a process there (`taskkill /F`, or `os.kill` with
+SIGTERM) ends it at once without running any handler. Ctrl-C (SIGINT)
+follows the rules above, except that Windows cannot end a process by a
+signal: a second Ctrl-C ends the run with exit code 130 (128 plus the signal
+number 2). Ctrl-Break and closing the console window end the run at once with
+no result, as SIGKILL does elsewhere.
+
+**`--extract-to` is not available on Windows.** Windows cannot open folders
+by descriptor, which the extraction needs to write only inside the folder it
+created. There `--extract-to` is a usage error (exit 3), reported before any
+work, and nothing is created; in a program, `verify_bundle` reports the
+same reason in `extraction_error` and `extract_scanned` raises
+`ExtractionError`. Use macOS or Linux to extract a verified bundle.
+
 **Calling `cli.main` from your own program is not the command line.** Your
 program's own `sys.stdout` and `sys.stderr` are used as they are, so a closed
 stdout raises `BrokenPipeError` when your program next flushes it. The signal

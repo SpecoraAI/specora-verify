@@ -23,6 +23,7 @@ separator) of ``.zip`` files, searched recursively, to add them.
 
 from __future__ import annotations
 
+import io
 import locale
 import os
 import random
@@ -40,7 +41,14 @@ from pathlib import Path
 
 import pytest
 
-from specora_verify.validators.extract import DIR_MODE, FILE_MODE, extract_scanned
+from specora_verify.validators import extract as extract_module
+from specora_verify.validators.extract import (
+    DIR_MODE,
+    FILE_MODE,
+    UNSUPPORTED_PLATFORM,
+    ExtractionError,
+    extract_scanned,
+)
 from specora_verify.validators.zipscan import ArchiveScan, scan_archive
 from tests.test_archive_names_and_streams import _lengths_but_no_distances
 from tests.zipbuild import (
@@ -210,6 +218,15 @@ def _modes(root: Path) -> list[str]:
 
 def _check_verifier_extraction(raw: bytes, scan: ArchiveScan, workdir: Path) -> list[str]:
     target = workdir / "specora-verify"
+    if not extract_module._USE_DIR_FD:
+        # Windows: the verifier refuses to extract at all, and creates nothing.
+        try:
+            extract_scanned(raw, scan, target)
+        except ExtractionError as exc:
+            if UNSUPPORTED_PLATFORM not in str(exc) or target.exists():
+                return [f"specora-verify: refused otherwise: {exc}"]
+            return []
+        return ["specora-verify: extracted where extraction is refused"]
     try:
         written = extract_scanned(raw, scan, target)
     except Exception as exc:
@@ -580,15 +597,53 @@ def test_archives_from_common_tools_are_accepted_and_unpack_identically(tmp_path
     assert not failures, "\n".join(failures)
 
 
-@pytest.mark.skipif(not shutil.which("zip"), reason="Info-ZIP zip is not installed")
-def test_non_ascii_names_without_the_utf8_flag_are_refused_with_a_reason(tmp_path):
+def _without_utf8_flag(raw: bytes) -> bytes:
+    """Clear flag bit 11 in the one local header and the one central record."""
+    out = bytearray(raw)
+    central = struct.unpack_from("<I", out, len(out) - 22 + 16)[0]
+    for offset, field in ((0, 6), (central, 8)):
+        (flags,) = struct.unpack_from("<H", out, offset + field)
+        struct.pack_into("<H", out, offset + field, flags & ~0x0800)
+    return bytes(out)
+
+
+def test_non_ascii_names_without_the_utf8_flag_are_refused_with_a_reason():
     # Info-ZIP zip, ditto and bsdtar on macOS write such names as raw UTF-8
     # without flag bit 11; Python's zipfile then reads them as cp437 and
-    # writes another file name. The verifier refuses them and says why.
+    # writes another file name. The verifier refuses them and says why. The
+    # archive is built here, the same way on every platform: Python's zipfile
+    # writes the name as UTF-8 with the flag, which is then cleared.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        info = zipfile.ZipInfo("café.txt", date_time=(2026, 1, 1, 0, 0, 0))
+        info.create_system = 3  # Unix, where a non-ASCII name is otherwise accepted
+        info.external_attr = 0o100644 << 16
+        zf.writestr(info, b"x")
+    flagged = buf.getvalue()
+    unflagged = _without_utf8_flag(flagged)
+    assert zipfile.ZipFile(io.BytesIO(unflagged)).infolist()[0].flag_bits & 0x0800 == 0
+    assert scan_archive(flagged, LIMIT).errors == []
+    errors = scan_archive(unflagged, LIMIT).errors
+    assert any("UTF-8 flag" in e for e in errors), errors
+
+
+@pytest.mark.skipif(not shutil.which("zip"), reason="Info-ZIP zip is not installed")
+def test_a_zip_tool_non_ascii_name_gets_the_verdict_its_utf8_flag_calls_for(tmp_path):
+    # Whether this platform's zip sets flag bit 11 for a non-ASCII name
+    # varies. Without the flag the name must be refused with the reason; with
+    # it, accepted under the same name.
     src = tmp_path / "src"
     src.mkdir()
     _write_source(src)
     path = tmp_path / "zip.zip"
     subprocess.run(["zip", "-q", "-r", str(path), "café.txt"], cwd=src, check=True)
-    scan = scan_archive(path.read_bytes(), LIMIT)
-    assert any("UTF-8 flag" in e for e in scan.errors), scan.errors
+    raw = path.read_bytes()
+    (info,) = zipfile.ZipFile(io.BytesIO(raw)).infolist()
+    flagged = bool(info.flag_bits & 0x0800)
+    scan = scan_archive(raw, LIMIT)
+    seen = f"flags {info.flag_bits:#06x}, name {info.filename!r}, errors {scan.errors}"
+    if flagged or info.filename.isascii():
+        assert scan.errors == [], seen
+        assert scan.names == [info.filename], seen
+    else:
+        assert any("UTF-8 flag" in e for e in scan.errors), seen

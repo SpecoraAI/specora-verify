@@ -221,7 +221,8 @@ turn a failed check into a pass, are listed in
   cannot be created is a usage error found before verification, exit 3.
   Another program running as the same user and changing files in the
   target during the run is outside the threat model. This is the supported
-  way to unpack a verified bundle.
+  way to unpack a verified bundle. Not available on Windows, where
+  `--extract-to` is a usage error (exit 3) and nothing is created.
 - Signals and output. Before a result is decided, the first SIGINT (Ctrl-C),
   SIGTERM or SIGHUP stops the run. A verification command then prints, under
   `--format json`, one document with verdict `ERROR` and code `INTERRUPTED`,
@@ -251,7 +252,8 @@ turn a failed check into a pass, are listed in
   SIGTERM and SIGHUP end the process with no output; so does SIGINT in the
   first moments, and a little later SIGINT prints a Python traceback ending
   in `KeyboardInterrupt` and exits with status 1, or ends the process by the
-  signal.
+  signal. On Windows only Ctrl-C (SIGINT) applies, and a second one ends the
+  run with exit code 130 rather than by the signal.
 - The text report of every verification command ends with a `Verdict:`
   line stating the run's final verdict, with its limitations when it is
   `VERIFIED_LIMITED`; it always agrees with the exit code and the JSON

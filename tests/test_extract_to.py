@@ -27,6 +27,11 @@ from specora_verify.validators.bundle import verify_bundle
 from tests.zipbuild import NOTES, ROWS, Member, build, bundle_of, honest_members, sha256
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="permission bits are POSIX")
+pytestmark = pytest.mark.skipif(
+    not extract_module._USE_DIR_FD,
+    reason="extraction is refused where folders cannot be opened by descriptor (Windows); "
+    "tests/test_extract_unsupported.py checks the refusal",
+)
 
 
 def _run(argv: list[str], capsys) -> tuple[int, str]:

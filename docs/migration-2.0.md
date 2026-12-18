@@ -176,6 +176,8 @@ producer cannot change, such as your CI configuration.
   3) reported before verification. Threat model: another program running
   as the same user can change any file that user owns, including the files
   being written, and that is outside what extraction protects against.
+  Extraction is not available on Windows: there `--extract-to` is a usage
+  error (exit 3) and nothing is created.
   Against anyone else, it writes only inside the folder it created, never
   follows a symbolic link inside it, and reports success only when `DIR`
   leads to that folder and every file in it was checked. Extract with
@@ -303,7 +305,9 @@ producer cannot change, such as your CI configuration.
   with at most 17 significant digits.
 - **Signals and a closed output.** Before a result is decided, SIGINT,
   SIGTERM or SIGHUP stops the run with the `INTERRUPTED` error, exit 3; a
-  signal inherited as ignored stays ignored. Once a result is decided (or a
+  signal inherited as ignored stays ignored. On Windows only Ctrl-C (SIGINT)
+  applies, and a second one ends the run with exit code 130 rather than by
+  the signal. Once a result is decided (or a
   command without a verdict has printed its first text), signals are held
   until the result is fully written with ordinary blocking writes, however
   slowly the reader reads, and the run exits with the result's own code.
