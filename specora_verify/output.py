@@ -41,6 +41,7 @@ from specora_verify.verdict import NO_EVIDENCE, VERIFIED_LIMITED
 from specora_verify.verdict import describe as describe_verdict
 
 if TYPE_CHECKING:
+    from specora_verify.regulatory_export import RegulatoryExportVerificationResult
     from specora_verify.signature import KeyInfo, SignatureVerificationResult
     from specora_verify.validators.external_anchor import (
         ExternalAnchorChainResult,
@@ -2029,6 +2030,55 @@ def format_stp_certification_vectors_result(
         for e in result.errors:
             lines.append(f"  - {e}")
 
+    lines.append(DIVIDER)
+    return "\n".join(lines)
+
+
+def format_regulatory_export_result(
+    result: RegulatoryExportVerificationResult,
+    *,
+    output_format: str = "text",
+    file_path: str = "",
+) -> str:
+    """Format a regulatory export verification result.
+
+    Args:
+        result: Result of ``verify_regulatory_export`` or ``check_export_contents``
+        output_format: "text" or "json"
+        file_path: Path to the export file (for display)
+
+    Returns:
+        Formatted string output
+    """
+    if output_format == "json":
+        data = result.to_dict()
+        data["file"] = file_path
+        return json.dumps(data, indent=2)
+
+    lines = [
+        DIVIDER,
+        "SPECORA REGULATORY EXPORT VERIFICATION",
+        DIVIDER,
+        f"File:           {file_path}",
+        f"Export ID:      {result.export_id or 'N/A'}",
+        f"Org ID:         {result.org_id or 'N/A'}",
+        f"Seal:           {result.export_sha256 or 'N/A'}"
+        + (" (recomputed from the export)" if result.valid else ""),
+        f"Key ID:         {result.key_id or 'N/A'}",
+    ]
+    if result.key_status is not None:
+        lines.append(f"Key Status:     {result.key_status} (as stated in the public-keys document)")
+    lines += [
+        f"Signed At:      {result.signed_at or 'N/A'}",
+        f"Status:         {'PASS' if result.valid else 'FAIL'}",
+    ]
+    if result.reason:
+        lines.append(f"Reason:         {result.reason}")
+    if result.valid:
+        lines.append(
+            "Note:           This proves the export is the record the key holder signed. "
+            "It is not a finding that any control is met."
+        )
     lines.append(DIVIDER)
     return "\n".join(lines)
 

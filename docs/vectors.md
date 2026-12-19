@@ -45,6 +45,12 @@ vectors/
 │       ├── stp-certification-attestation-1.0.0.json
 │       ├── stp-certification-attestation-1.0.0.canonical.json
 │       └── stp-certification-attestation-1.0.0.sha256.txt
+├── regulatory-export/
+│   ├── export.json                (GET response for one synthetic export)
+│   ├── expected.json              (expected verdict, seal and signed bytes)
+│   ├── public-keys.json           (public-keys response: one active, one revoked key)
+│   ├── public-key.pem             (the active key as PEM)
+│   └── README.md
 └── signature/
     ├── signed-artifact-001/
     │   ├── artifact.json              (pretty-printed payload)
@@ -85,6 +91,15 @@ Breaking either of those invariants means the vector is corrupt.
 | Certification Attestation | `certification-attestation` | [schemas/certification-attestation-v1.0.json](schemas/certification-attestation-v1.0.json) | [certification/certification-attestation-1.0.0.canonical.json](../specora_verify/vectors/certification/certification-attestation-1.0.0.canonical.json) |
 | STP Certification Attestation | `stp-certification-attestation` | [schemas/stp-certification-attestation-v1.0.json](schemas/stp-certification-attestation-v1.0.json) | [stp-certification/compatible/stp-certification-attestation-1.0.0.canonical.json](../specora_verify/vectors/stp-certification/compatible/stp-certification-attestation-1.0.0.canonical.json) |
 | Governance Attestation (inside Signed Artifact Envelope) | `governance-attestation` | [schemas/governance-attestation-v1.0.json](schemas/governance-attestation-v1.0.json) | [signature/signed-artifact-001/artifact.canonical.json](../specora_verify/vectors/signature/signed-artifact-001/artifact.canonical.json) |
+
+The `regulatory-export/` vector is not a wire-spec payload type and has
+no schema under `docs/schemas/`. It is a regulatory compliance export
+sealed and signed with a synthetic key, used by
+`specora-verify regulatory-export verify`. The tests in
+`tests/test_regulatory_export.py` and the example
+`examples/verify-regulatory-export.sh` check it; see its
+[README](../specora_verify/vectors/regulatory-export/README.md) and
+[regulatory-export-attestation.md](regulatory-export-attestation.md).
 
 ## 4. Vector canonicality (source-of-truth policy)
 

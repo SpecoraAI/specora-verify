@@ -1,11 +1,13 @@
-# Known limitations in 2.0.0
+# Known limitations
 
 You run `specora-verify` in a script, a CI job or a terminal, and you act on
-its exit code. This page lists the cases where 2.0.0 behaves in a way you
-might not expect. None of them can turn a failed check into a pass: in each
-case the verdict and exit code still come from the checks, or the run ends by
-a signal and reports no verdict at all. We plan to address these in 2.0.x
-releases.
+its exit code. This page lists the cases where it behaves in a way you might
+not expect. None of them can turn a failed check into a pass: in each case
+the verdict and exit code still come from the checks, or the run ends by a
+signal and reports no verdict at all. The signal, output and platform cases
+were first listed for 2.0.0 and still apply in 2.1.0; we plan to address them
+in later 2.x releases. The regulatory export cases describe what that check
+covers by design.
 
 ## Signals
 
@@ -103,3 +105,41 @@ a program that calls the extraction itself: a signal that arrives in the few
 steps between the start of an extraction and the point where it begins to
 track what it creates can leave the process umask at 077 and a directory
 descriptor open. The command line exits right after, so it is not affected.
+
+## Regulatory export checks
+
+These apply to `regulatory-export verify`, added in 2.1.0. Each one is a
+limit on what a `VERIFIED` result tells you, not a way for an edited export
+to pass.
+
+**`VERIFIED` is not a finding that any control is met.** The export records,
+for each mapped control, which evidence fields occur in the team's decision
+records. The check proves this record is the one the key holder signed.
+Whether a control works as intended is for you to judge from the records.
+
+**Fields outside the seal are not checked.** `created_at`, `created_by`,
+`storage_path`, `anchor_id`, `anchor_method` and any other top-level field
+outside the seal may be changed or added without changing the verdict. The
+only exceptions are `compliance_score`, `controls_satisfied`,
+`controls_partial` and `controls_gaps`, which fail the export whenever they
+appear.
+
+**The source evidence bundles are not checked.** Only their ids are sealed.
+Verify each bundle on its own with `bundle verify`.
+
+**The shape of `control_mapping` is not checked.** It is sealed as one
+object, so any change to it fails the export, but the command does not check
+that it has the documented fields.
+
+**With `--public-key-file`, the key's status is unknown.** A key file carries
+no status, so a key that Specora has since retired or revoked still verifies.
+Use `--public-keys-json` with a current copy of the public-keys response to
+have the status and the `not_before` and `not_after` bounds applied. Those
+bounds are checked only when the document gives them.
+
+**The key status comes from a document that is not signed.** The
+public-keys response says which key is active, retired or revoked, and
+whoever can change your copy of it can mark a revoked key active.
+`--expect-fingerprint` ties the signature to the key you expect; it does not
+vouch for the status the document gives. Fetch the document yourself, close
+to the time you run the check.

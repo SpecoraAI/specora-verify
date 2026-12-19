@@ -148,6 +148,12 @@ specora-verify verify \
     --signature signature.b64 \
     --public-key pubkey.pem
 
+# Check a regulatory compliance export: seal recomputed, attestation verified,
+# key pinned to the fingerprint you obtained out of band
+specora-verify regulatory-export verify export.json \
+    --public-keys-json keys.json \
+    --expect-fingerprint <sha256>
+
 # Produce an archival verification receipt for an auditor
 specora-verify emit-receipt \
     --artifact artifact.json \
@@ -400,8 +406,9 @@ Supported GRC platforms (commercial connectors available from Specora):
 - **Quickstart tutorial:** [docs/quickstart.md](docs/quickstart.md)
 - **Trust model:** [docs/trust-model.md](docs/trust-model.md)
 - **Golden vectors guide:** [docs/vectors.md](docs/vectors.md)
+- **Verifying a regulatory compliance export:** [docs/regulatory-export-attestation.md](docs/regulatory-export-attestation.md)
 - **Reader reference:** [docs/readers/](docs/readers/)
-- **Known limitations in 2.0.0:** [docs/known-limitations.md](docs/known-limitations.md)
+- **Known limitations:** [docs/known-limitations.md](docs/known-limitations.md)
 - **Evidence Source API (for GRC integrations):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
 - **Installation guide:** [docs/installation.md](docs/installation.md)
 - **API reference (for library users):** [docs/api.md](docs/api.md)

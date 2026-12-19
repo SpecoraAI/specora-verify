@@ -43,6 +43,8 @@ Usage:
         [--dns-fqdn FQDN] [--quorum N]
     specora-verify mirror verify-anchors --since DATE [--github-repo REPO]
         [--s3-prefix URL] [--quorum N]
+    specora-verify regulatory-export verify <file>
+        (--public-key-file <key> | --public-keys-json <keys.json>) [--expect-fingerprint SHA256]
 
 Global Options:
     --ci                        CI mode: map WARN exit code to FAIL (exit 2)
@@ -1796,6 +1798,47 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # regulatory-export command: verify a regulatory compliance export's seal
+    # and Ed25519 attestation. Offline only; the caller supplies the key.
+    regulatory_export_parser = subparsers.add_parser(
+        "regulatory-export",
+        help="Regulatory compliance export operations",
+    )
+    regulatory_export_sub = regulatory_export_parser.add_subparsers(
+        dest="regulatory_export_command"
+    )
+    rx_verify = regulatory_export_sub.add_parser(
+        "verify",
+        help=(
+            "Verify a regulatory export's seal and Ed25519 attestation against a "
+            "Specora governance public key (offline)"
+        ),
+    )
+    rx_verify.add_argument(
+        "file",
+        type=_path_value,
+        help=(
+            "Saved JSON response of "
+            "GET /api/v1/decision-accountability/regulatory-exports/{export_id}"
+        ),
+    )
+    rx_verify.add_argument(
+        "--public-key-file",
+        type=_input_path,
+        default=None,
+        help="Governance public key file: PEM, base64 of the raw 32 bytes, or 64 hex characters",
+    )
+    rx_verify.add_argument(
+        "--public-keys-json",
+        type=_input_path,
+        default=None,
+        help=(
+            "Saved JSON response of GET /api/v1/authority/public-keys; the key whose "
+            "public_key_id is the export's attestation_key_id is used. A revoked key "
+            "fails the export; a retired key limits the verdict (key_retired)."
+        ),
+    )
+
     # Commands that verify with a caller-supplied key accept a fingerprint pin.
     for key_parser in (
         verify_parser,
@@ -1817,6 +1860,7 @@ def build_parser() -> argparse.ArgumentParser:
         _add_expect_fingerprint(key_parser, "--public-key")
     _add_expect_fingerprint(aid_verify, "--issuer-key-hex, --issuer-key-file or --issuer-url")
     _add_expect_fingerprint(certify_verify, "--public-key")
+    _add_expect_fingerprint(rx_verify, "--public-key-file or --public-keys-json")
     for anchor_parser in (
         verify_external_anchor_parser,
         verify_external_chain_parser,
@@ -2223,6 +2267,7 @@ _VERDICT_COMMANDS = frozenset(
         "stp certify verify",
         "stp certify vectors verify",
         "agent-identity verify",
+        "regulatory-export verify",
     }
 )
 
@@ -3204,6 +3249,170 @@ def cmd_agent_identity_verify(args: argparse.Namespace) -> int:
         else:
             print(f"verification: FAIL ({result.reason})", file=sys.stderr)
     return EXIT_PASS if result.valid else EXIT_FAIL
+
+
+def _read_public_keys_document(args: argparse.Namespace, path: Path) -> tuple[Any] | int:
+    """Read and parse a --public-keys-json file once.
+
+    Returns the parsed document in a one-item tuple (the document itself may
+    be any JSON value, a number included, so it is never returned bare), or
+    exit code 3. A repeated key raises DuplicateKeyError, which the command
+    reports as FAILED (DUPLICATE_KEY), as for every other JSON input.
+    """
+    data = _read_input_once(args, path, "--public-keys-json")
+    if isinstance(data, int):
+        return data
+    try:
+        return (loads_strict(data.decode("utf-8")),)
+    except DuplicateKeyError:
+        raise
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, ValueError) as exc:
+        print(
+            format_error(
+                f"Failed to parse the --public-keys-json file {path}: {exc}. Nothing was verified.",
+                output_format=args.format,
+                code="PARSE_ERROR",
+                verdict="ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+
+def cmd_regulatory_export_verify(args: argparse.Namespace) -> int:
+    """Handle: specora-verify regulatory-export verify <export.json> --public-key*
+
+    Checks that need no key run first: an unattested export, a rejected
+    field, a malformed field or a seal mismatch is FAILED (exit 2) whatever
+    the key. Then the key is taken from --public-key-file or, by the
+    export's attestation_key_id, from --public-keys-json, and the signature
+    is checked. A pass under a key not pinned with --expect-fingerprint is
+    VERIFIED_LIMITED (key_not_pinned, exit 1); a key the document marks
+    retired is VERIFIED_LIMITED (key_retired, exit 1); a revoked key is
+    FAILED. A missing, unreadable or unusable key is ERROR (exit 3), and a
+    missing crypto extra is NOT_VERIFIED (exit 3).
+    """
+    from specora_verify.errors import CryptoUnavailableError, VerificationError
+    from specora_verify.key_source import attach_key_source
+    from specora_verify.output import format_regulatory_export_result
+    from specora_verify.regulatory_export import (
+        check_export_contents,
+        select_public_key,
+        verify_regulatory_export,
+    )
+    from specora_verify.signature import require_crypto
+    from specora_verify.verdict import VERIFIED, VERIFIED_LIMITED
+
+    conflict = _conflicting_options(
+        args,
+        {"public_key_file": "--public-key-file", "public_keys_json": "--public-keys-json"},
+    )
+    if conflict is not None:
+        return conflict
+    if args.public_key_file is None and args.public_keys_json is None:
+        print(
+            format_error(
+                "regulatory-export verify needs --public-key-file or --public-keys-json: "
+                "the attestation cannot be checked without a key. Nothing was verified.",
+                output_format=args.format,
+                code="USAGE_ERROR",
+                verdict="ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    # A missing crypto extra is NOT_VERIFIED before any input is judged.
+    require_crypto()
+
+    export = _load_json_file(args.file, args.format)
+    if export is None:
+        return EXIT_ERROR
+
+    # Read the key input exactly once: the pin and the signature check use
+    # the same bytes.
+    key_text: str | None = None
+    keys_document: tuple[Any] | None = None
+    if args.public_key_file is not None:
+        data = _read_input_once(args, args.public_key_file, "--public-key-file")
+        if isinstance(data, int):
+            return data
+        decoded = _decode_key_text(args, data, "--public-key-file")
+        if isinstance(decoded, int):
+            return decoded
+        key_text = decoded.strip()
+    else:
+        loaded = _read_public_keys_document(args, args.public_keys_json)
+        if not isinstance(loaded, tuple):
+            return loaded
+        keys_document = loaded
+
+    file_path = str(args.file)
+    failed = check_export_contents(export)
+    if failed is not None:
+        print(
+            format_regulatory_export_result(failed, output_format=args.format, file_path=file_path)
+        )
+        return EXIT_FAIL
+
+    key_material: Any
+    if keys_document is not None:
+        key_id = export["attestation_key_id"]
+        try:
+            published = select_public_key(keys_document[0], key_id)
+        except ValueError as exc:
+            print(
+                format_error(
+                    f"{exc}. Nothing was verified.",
+                    output_format=args.format,
+                    code="PUBLIC_KEYS_ERROR",
+                    verdict="ERROR",
+                ),
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+        key_material, key_text = published, published.public_key
+        supplied_via = "--public-keys-json"
+        detail: str | None = (
+            f"Key {key_id!r} was taken from the public-keys document as given; "
+            "the document is not a pin."
+        )
+    else:
+        key_material, supplied_via, detail = key_text, "--public-key-file", None
+
+    key_source = _caller_key_source(args, key_text, supplied_via, detail=detail, pin_required=True)
+    if isinstance(key_source, int):
+        return key_source
+
+    try:
+        result = verify_regulatory_export(export, public_key=key_material)
+    except CryptoUnavailableError:
+        raise
+    except VerificationError as exc:
+        print(
+            format_error(
+                f"The {supplied_via} key cannot be used: {exc.message}. Nothing was verified.",
+                output_format=args.format,
+                code="KEY_LOAD_ERROR",
+                verdict="ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    print(
+        attach_key_source(
+            format_regulatory_export_result(result, output_format=args.format, file_path=file_path),
+            key_source,
+            args.format,
+        )
+    )
+    if result.verdict == VERIFIED:
+        return EXIT_PASS
+    if result.verdict == VERIFIED_LIMITED:
+        _note_limitations(args, *result.limitations)
+        return EXIT_WARN
+    return EXIT_FAIL
 
 
 def cmd_anchor_vectors_verify(args: argparse.Namespace) -> int:
@@ -5868,6 +6077,8 @@ _FILE_OPTIONS = {
     "artifact": "--artifact",
     "manifest": "--manifest",
     "log": "--log",
+    "public_key_file": "--public-key-file",
+    "public_keys_json": "--public-keys-json",
 }
 
 
@@ -6160,6 +6371,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif args.command == "agent-identity":
         if args.agent_identity_command == "verify":
             exit_code = cmd_agent_identity_verify(args)
+        else:
+            exit_code = _incomplete_command(args, parser)
+    elif args.command == "regulatory-export":
+        if args.regulatory_export_command == "verify":
+            exit_code = cmd_regulatory_export_verify(args)
         else:
             exit_code = _incomplete_command(args, parser)
     else:
