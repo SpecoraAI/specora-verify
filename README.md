@@ -386,9 +386,9 @@ If your independent implementation disagrees with `specora-verify`, we want to k
 - **Example payloads:** [docs/openapi/examples/](docs/openapi/examples/)
 - **GRC integration guide (for platform vendors):** [docs/integrations/grc-integration-guide.md](docs/integrations/grc-integration-guide.md)
 
-Supported GRC platforms (commercial connectors available from Specora):
+Planned GRC platform connectors (none is available yet):
 
-- [x] Drata — SOC 2, ISO 27001, ISO 42001
+- [ ] Drata *(planned)*
 - [ ] Vanta *(planned)*
 - [ ] Splunk *(planned)*
 - [ ] AuditBoard *(planned)*
