@@ -26,7 +26,7 @@ info:
 
 servers:
   - url: https://api.specora.ai/v1/evidence
-    description: Production
+    description: Planned address. Specora does not serve this API yet.
 
 security:
   - BearerAuth: []
