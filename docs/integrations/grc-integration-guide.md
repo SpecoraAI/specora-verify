@@ -1,148 +1,198 @@
-# GRC Platform Integration Guide
+# Evidence Source API: a draft contract for GRC platform vendors
 
-This guide is for GRC platform vendors (Drata, Vanta, AuditBoard, Splunk,
-Workiva, and others) who want to integrate Specora as an evidence source.
+> **Status: draft, not served.** Specora does not serve the Evidence Source
+> API yet. No API keys are issued for it, no webhooks are delivered, no rate
+> limit is enforced, and no GRC platform connector is available. The contract
+> described here may change before it is served. If you want to plan or build
+> an integration against it, open an
+> [issue on this repository](https://github.com/SpecoraAI/specora-verify/issues)
+> or write to partnerships@specora.ai.
 
-## What Specora provides
+Your customers are starting to rely on AI systems that take actions for them,
+and their auditors are starting to ask for records of what those systems did.
+If you build a GRC platform, you may want to plan how those records could reach
+the evidence library your customers already use. This guide walks through the
+draft contract Specora has published for that purpose, so you can judge
+whether it fits your product and tell us what should change before it is
+served.
 
-Specora produces cryptographically signed evidence bundles that prove what
-an AI system did, when it did it, and under what policy. Each bundle is
-independently verifiable — an auditor can confirm the evidence is intact
-without trusting Specora or the AI vendor that produced it.
+## What an evidence bundle is
 
-When your platform integrates with the Specora Evidence Source API, your
-customers see Specora evidence bundles alongside their existing compliance
-evidence (SOC 2, ISO 27001, ISO 42001, and others).
+A Specora evidence bundle is a signed record of AI activity taken from an AI
+provider's audit log. Each record notes when the activity happened, which
+model was used, the decision outcome, and the policies it referenced. Anyone
+can run the open-source verifier in this repository to check that a bundle has
+not changed since it was signed, without trusting Specora or the AI provider.
 
-## The evidence-source contract
+The verifier works today without the API. The [quickstart](../quickstart.md)
+shows how to produce and verify a bundle on your own machine with no account
+and no network call.
 
-The contract is defined as an OpenAPI 3.1 specification:
+## The draft contract
 
-- **Spec:** [evidence-source-v1.yaml](../openapi/evidence-source-v1.yaml)
-- **Examples:** [examples/](../openapi/examples/)
+The contract is an OpenAPI 3.1 specification:
+
+- **Spec (draft):** [evidence-source-v1.yaml](../openapi/evidence-source-v1.yaml)
+- **Example payloads:** [examples/](../openapi/examples/)
 - **Wire Spec (normative):** [wire-spec-v1.0.md](../wire-spec-v1.0.md)
 - **Bundle schema:** [canonical-bundle-v1.0.json](../schemas/canonical-bundle-v1.0.json)
 
-### Endpoints
+### Endpoints in the draft
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/v1/evidence/bundles` | List evidence bundles (paginated) |
 | GET | `/v1/evidence/bundles/{id}` | Retrieve a complete bundle |
-| GET | `/v1/evidence/bundles/{id}/verification` | Retrieve verification result |
-| POST | `/v1/evidence/webhooks` | Register for real-time bundle events |
+| GET | `/v1/evidence/bundles/{id}/verification` | Retrieve the verification result |
+| POST | `/v1/evidence/webhooks` | Register for bundle events |
 | DELETE | `/v1/evidence/webhooks/{id}` | Unregister a webhook |
 | GET | `/v1/evidence/schemas` | List available schemas |
 
-## Authentication
+## Authentication in the draft
 
-The API uses Bearer token authentication. Each organization receives an
-API key scoped to read-only evidence access. Webhook management requires
-a key with the `webhooks:write` scope.
+The draft specifies Bearer token authentication with an API key issued per
+organization. Keys would be limited to reading evidence by default, and
+managing webhooks would need a key with the `webhooks:write` scope. No keys
+exist yet, and the draft does not define how they would be issued.
 
 ```
-Authorization: Bearer spk_live_abc123...
+Authorization: Bearer <key>
 ```
 
-Keys are issued through the Specora dashboard under Settings > API Keys.
-Test keys (prefixed `spk_test_`) are available for staging environments.
+## How a platform could receive bundles
 
-## Connecting your platform
+The draft defines two ways for a platform to learn about new bundles.
 
-### Option 1: Polling
+### Polling
 
-Poll `GET /v1/evidence/bundles` periodically with a `created_after`
-filter set to the timestamp of the last bundle you ingested. Recommended
-interval: every 5 minutes for near-real-time sync, or hourly for batch.
+A platform would call `GET /v1/evidence/bundles` with a `created_after` filter
+set to the time of the last bundle it took in. Results come back in pages,
+using an opaque `cursor` and a `page_size` of up to 100.
 
-### Option 2: Webhooks (recommended)
+### Webhooks
 
-Register a webhook endpoint via `POST /v1/evidence/webhooks`. Specora
-delivers a signed POST to your URL when a bundle is created or verified.
-Each delivery includes an `X-Specora-Signature` header containing the
-HMAC-SHA256 of the request body using the shared secret returned at
-registration time. Always verify this signature before processing.
+A platform would register an HTTPS URL with `POST /v1/evidence/webhooks`.
+Under the draft, Specora would then send a POST to that URL when a bundle is
+created or its verification result changes. Each delivery would carry an
+`X-Specora-Signature` header holding the HMAC-SHA256 of the raw request body,
+keyed with the shared secret returned at registration. A receiver should check
+that signature before it processes the delivery.
 
-Webhook event types:
-- `bundle.created` — a new evidence bundle is available
-- `bundle.verified` — verification completed with a PASS result
-- `bundle.verification_failed` — verification completed with a FAIL result
+The draft names three event types:
 
-## Displaying verification status
+- `bundle.created`: a new bundle is available.
+- `bundle.verified`: verification finished and the bundle passed.
+- `bundle.verification_failed`: verification finished and the bundle did not
+  pass.
 
-Each evidence bundle has an independent verification result accessible via
-`GET /v1/evidence/bundles/{id}/verification`. The result includes:
+These event names follow the draft's pass or fail verification field, which
+the next section explains.
 
-- **status**: `pass` or `fail`
-- **checks**: array of individual verification checks (schema conformance,
-  canonical hash, signature, timestamp ordering)
-- **verifier_version**: the `specora-verify` version used
+## Showing verification results
 
-Display the verification status prominently in your evidence library. A
-`pass` means the bundle is cryptographically intact and schema-conformant.
-See the [trust model](../trust-model.md) for what `pass` does and does
-not prove.
+Under the draft, each bundle would have a verification result at
+`GET /v1/evidence/bundles/{id}/verification`, produced by running
+`specora-verify` against the bundle and its signature. The result would
+include:
 
-## Mapping bundles to compliance controls
+- **status**: the outcome of verification.
+- **checks**: each individual check, such as schema conformance, canonical
+  hash, signature, and timestamp ordering.
+- **verifier_version**: the `specora-verify` version that ran the checks.
 
-Evidence bundles map to compliance framework controls as follows:
+The draft still describes the outcome as `pass` or `fail`, in the `status`
+field, in the `verification_status` field of bundle summaries, and in the
+webhook event names. The verifier itself reports one of six verdicts. The
+draft fields will be aligned with these verdicts before the API is served.
+
+| Verdict | What it means |
+|---------|---------------|
+| `VERIFIED` | Every check ran and passed, over at least one item. |
+| `VERIFIED_LIMITED` | The checks that ran passed, but at least one check did not run. The result names each one, for example `signatures_not_checked`. |
+| `FAILED` | A check ran and the input did not pass it. |
+| `NO_EVIDENCE` | There was nothing to check, for example a bundle with zero records. Zero items checked is never a pass. |
+| `NOT_VERIFIED` | A required check could not run, so no verdict about the input was reached. |
+| `ERROR` | Bad arguments, an unreadable input, or an internal error. No verdict about the input was reached. |
+
+If your platform shows these results, show the verdict and any limitation it
+names, not only a green or red mark. A `VERIFIED_LIMITED` result is not the
+same as `VERIFIED`, and your customers' auditors will want to see the
+difference. A verdict is about the bundle itself, such as whether it is
+unchanged and whether its signature checks out. It does not say that the AI
+system behaved well or that any control is met. The
+[trust model](../trust-model.md) explains what a result does and does not
+prove, and the [verdict table in the API reference](../api.md#verdicts) gives
+the exit code for each verdict.
+
+## Suggested evidence for common frameworks
+
+A bundle can be one piece of evidence an auditor may consider. It does not
+show that any control is met. The auditor decides what a record supports and
+how much weight to give it.
+
+The tables below suggest where bundle fields may be relevant. The control
+descriptions are our own short summaries, not text from the frameworks.
 
 ### SOC 2
 
-| SOC 2 criteria | Evidence mapping |
-|----------------|------------------|
-| CC6.1 (logical access) | `decision.outcome` + `decision.policy_refs` — proves policy enforcement |
-| CC7.2 (system monitoring) | Bundle existence — proves AI activity is monitored and recorded |
-| CC8.1 (change management) | `model.name` + `model.version` — proves model versioning is tracked |
+| Criterion | Our summary | Suggested evidence |
+|-----------|-------------|--------------------|
+| CC7.2 | Watching systems for signs of problems | Timestamped records showing that AI activity was logged |
+| CC8.1 | Managing changes to systems | `model.name` and `model.version`, showing which model version was in use for each record |
 
-### ISO 42001
+### ISO/IEC 42001
 
-| ISO 42001 clause | Evidence mapping |
-|-------------------|------------------|
-| 6.1.2 (AI risk assessment) | `decision.outcome` = `rejected` or `escalated` — proves risk-based decisions |
-| 9.1 (monitoring and measurement) | Bundle with `verification.status` = `pass` — proves ongoing monitoring |
-| 10.1 (continual improvement) | Temporal sequence of bundles — proves governance evolves over time |
+| Clause | Our summary | Suggested evidence |
+|--------|-------------|--------------------|
+| 9.1 | Tracking and reviewing how the AI management system performs | A series of bundles over time, with their verification results, as input to the organization's own reviews |
 
-### ISO 27001
+### ISO/IEC 27001
 
-| ISO 27001 control | Evidence mapping |
-|--------------------|------------------|
-| A.8.16 (monitoring activities) | Bundle creation events — proves AI system monitoring |
-| A.5.23 (cloud service security) | `metadata.provider` + verification — proves cloud AI provider oversight |
+| Control | Our summary | Suggested evidence |
+|---------|-------------|--------------------|
+| A.8.16 | Watching systems for unusual behavior | Records of AI activity taken from provider audit logs |
+| A.5.23 | Oversight of the cloud services an organization relies on | `metadata.provider`, showing which cloud AI provider's audit log a bundle came from |
 
 ## Bundle payload shape
 
 The canonical bundle follows the schema at
 [canonical-bundle-v1.0.json](../schemas/canonical-bundle-v1.0.json).
-Key fields:
+The fields most useful to a GRC platform are:
 
-- `metadata.provider` — which AI provider produced the evidence
-- `metadata.content_hash` — SHA-256 of the canonical records (tamper evidence)
-- `records[].decision.outcome` — `approved`, `rejected`, `deferred`, or `escalated`
-- `records[].decision.policy_refs` — which policies governed the decision
-- `records[].model` — which AI model was used
-- `records[].upstream_signature` — cryptographic signature from the provider
+- `metadata.provider`: which AI provider's audit log the records came from.
+- `metadata.content_hash`: the SHA-256 hash of the canonical records, so any
+  change to them can be detected.
+- `records[].timestamp`: when the activity happened, in UTC.
+- `records[].decision.outcome`: one of `approved`, `rejected`, `deferred`, or
+  `escalated`.
+- `records[].decision.policy_refs`: the policies the decision referenced.
+- `records[].model`: the AI model name and version.
+- `records[].upstream_signature`: the provider's Ed25519 signature on the
+  record, or a note that the provider does not sign each record, naming the
+  integrity mechanism it uses instead.
 
 See [examples/get-bundle-response.json](../openapi/examples/get-bundle-response.json)
 for a complete example.
 
 ## Versioning
 
-The API includes an `X-Specora-Wire-Spec` response header indicating the
-wire spec version. The current version is `1.0.0`. The wire spec follows
-semver: minor versions add optional fields, major versions may change
-canonicalization rules. Your integration should check the header and
-handle unknown fields gracefully.
+Under the draft, every response would carry an `X-Specora-Wire-Spec` header
+naming the wire spec version of its payloads. The draft's payloads follow
+wire spec v1.0. Under the [versioning policy](../versioning-policy.md), a
+minor version may add optional fields, and a major version may change
+anything but must provide a migration path. An integration should read the
+header and ignore fields it does not recognize.
 
 ## Rate limits
 
-The API enforces 100 requests per minute per API key. A `429` response
-includes a `Retry-After` header. For high-volume integrations, use
-webhooks instead of polling.
+The draft specifies a limit of 100 requests per minute per API key. A request
+over the limit would get a `429` response with a `Retry-After` header. Nothing
+is enforced today because the API is not served. Webhooks would reduce the
+need to poll.
 
-## Support
+## Questions and feedback
 
-- **Technical questions:** Open an issue at
+- **Technical questions or proposed changes to the contract:** open an issue at
   [github.com/SpecoraAI/specora-verify](https://github.com/SpecoraAI/specora-verify/issues)
 - **Partnership inquiries:** partnerships@specora.ai
-- **Security disclosures:** See [SECURITY.md](../../SECURITY.md)
+- **Security disclosures:** see [SECURITY.md](../../SECURITY.md)

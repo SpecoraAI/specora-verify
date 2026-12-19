@@ -7,9 +7,8 @@ info:
 
     Specora produces cryptographically signed evidence bundles that prove
     what an AI system did, when, and under what policy. This API exposes
-    those bundles to compliance automation platforms (Drata, Vanta,
-    AuditBoard, Splunk, Workiva, and others) so that auditors can review
-    AI evidence alongside their existing compliance evidence.
+    those bundles to compliance automation platforms so that auditors can
+    review AI evidence alongside their existing compliance evidence.
 
     All response payloads conform to the Specora Wire Spec v1.0 and the
     Canonical Evidence Bundle v1.0 schema. Bundles are immutable after
