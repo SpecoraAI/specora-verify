@@ -3,19 +3,25 @@ info:
   title: Specora Evidence Source API
   version: 1.0.0
   description: |
-    Public evidence-source contract for GRC platform integrations.
+    Draft evidence-source contract for GRC platform integrations.
+    Specora does not serve this API yet, and the contract may change
+    before it is served.
 
-    Specora produces cryptographically signed evidence bundles that prove
-    what an AI system did, when, and under what policy. This API exposes
-    those bundles to compliance automation platforms so that auditors can
-    review AI evidence alongside their existing compliance evidence.
+    A Specora evidence bundle is a sealed record of what an AI system did,
+    when, and under what policy, which anyone can check independently with
+    specora-verify. See docs/trust-model.md for what a bundle does and does
+    not prove. This API would expose those bundles to compliance automation
+    platforms so that auditors can review AI evidence alongside their
+    existing compliance evidence.
 
     All response payloads conform to the Specora Wire Spec v1.0 and the
     Canonical Evidence Bundle v1.0 schema. Bundles are immutable after
-    signing — the API is read-only for bundle content.
+    signing, so the API is read-only for bundle content.
 
-    Authentication: Bearer token (API key issued per-organization).
-    Rate limiting: 100 requests per minute per API key.
+    Authentication (as drafted): Bearer token, with an API key issued per
+    organization. No keys are issued yet.
+    Rate limiting (as drafted): 100 requests per minute per API key. No
+    limit is enforced yet.
   contact:
     name: Specora Engineering
     email: security@specora.ai
