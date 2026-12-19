@@ -40,6 +40,15 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The README no longer says GRC platform connectors are available. It lists
+  Drata, Vanta, Splunk and AuditBoard as planned, and says Specora does not
+  serve the Evidence Source API yet.
+- The Evidence Source API documents now describe a draft contract. The GRC
+  integration guide opens with a status note (not served, no keys, no
+  connector), frames control mappings as suggested evidence an auditor
+  weighs, and uses the verifier's verdicts. The spec's server address is
+  labelled as planned, and the webhook examples use a neutral example
+  address.
 - The release checklist no longer names a specific version as the one live
   on PyPI.
 - A bundle test that measured elapsed time now counts the decoding steps
