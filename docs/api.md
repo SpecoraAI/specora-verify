@@ -52,6 +52,7 @@ Requires Python 3.11 or newer. Full installation matrix:
 | `specora_verify.signature` | Ed25519 signature verification (Wire Spec v1.0 §4) |
 | `specora_verify.weak_keys` | Refusal of small-order and malformed Ed25519 public keys |
 | `specora_verify.wire_spec` | Wire Spec v1.1 bundle check: agent identity and outer signature |
+| `specora_verify.regulatory_export` | Regulatory compliance export check: seal and Ed25519 attestation |
 | `specora_verify.fingerprint` | Key fingerprint and key-id derivation |
 | `specora_verify.revocation` | Offline revocation-list parsing and trust checks |
 | `specora_verify.key_source` | Caller-supplied key labelling and `--expect-fingerprint` |
@@ -181,6 +182,40 @@ result = validate_bundle_v1_1(
 `result.signature_checked` whether a signature was verified. A certificate
 does not bind the record it sits on, so without the outer signature
 `valid` is false.
+
+### Regulatory compliance exports: `specora_verify.regulatory_export`
+
+```python
+import json
+
+from specora_verify.regulatory_export import select_public_key, verify_regulatory_export
+
+export = json.load(open("export.json", encoding="utf-8"))
+keys = json.load(open("keys.json", encoding="utf-8"))
+key = select_public_key(keys, export["attestation_key_id"])  # ValueError if not listed or malformed
+result = verify_regulatory_export(export, public_key=key)
+print(result.verdict, result.limitations, result.reason)
+```
+
+`verify_regulatory_export` recomputes the export's seal (`export_sha256`)
+from its sealed fields and verifies the Ed25519 signature over the
+`specora.regulatory-export-attestation/v1` envelope. `result.verdict` is
+`VERIFIED`, `VERIFIED_LIMITED` (only for a key the document marks
+`retired`, with `key_retired` in `result.limitations`) or `FAILED` (with
+`result.reason`). An unattested export, an export carrying
+`compliance_score`, `controls_satisfied`, `controls_partial` or
+`controls_gaps` (even `null`), a malformed field, a seal mismatch, a bad
+signature, a `revoked` key and an attestation time outside the key's
+`not_before` and `not_after` are all `FAILED`. `public_key` may also be a
+PEM, base64 or hex string or raw bytes; the function does not pin the key,
+so check its fingerprint yourself (the CLI does this with
+`--expect-fingerprint`). A key that cannot be loaded, or is a small-order
+key, raises `VerificationError`; a missing `crypto` extra raises
+`CryptoUnavailableError`. `check_export_contents(export)` runs only the
+checks that need no key and returns a `FAILED` result or `None`.
+`VERIFIED` proves the export is the record the key holder signed, not that
+any control is met. The format is in
+[regulatory-export-attestation.md](regulatory-export-attestation.md).
 
 ## Key fingerprints — `specora_verify.fingerprint`
 
@@ -394,8 +429,9 @@ the SHA-256 of the raw 32-byte Ed25519 public key, as in
 A valid signature under an unpinned key is not `VERIFIED`. In
 `certify verify`, `verify-log`, `verify-external-anchor`,
 `verify-external-anchor-chain`, `mirror verify-latest`,
-`mirror verify-anchors`, `registry verify`, `registry verify-chain` and
-`agent-identity verify`, such a result is `VERIFIED_LIMITED` with
+`mirror verify-anchors`, `registry verify`, `registry verify-chain`,
+`agent-identity verify` and `regulatory-export verify`, such a result is
+`VERIFIED_LIMITED` with
 `key_not_pinned`: exit `1`, and exit `2` with `--ci`. JSON output sets
 `verdict` and `limitations` accordingly (commands whose JSON has no
 `verdict` field gain one), and a `Verdict:` line is printed on stderr. A
@@ -565,6 +601,7 @@ What each command counts as an item, and which opt-in flags exist:
 | Any command with `--expected`, `--expected-hash` or `--expected-seal` | The value must be 64 lowercase hex characters; an empty or malformed value is a usage error (exit `3`), never skipped. | | |
 | `read <provider>`, `run` | Records in the export. Only the `anthropic` reader verifies upstream per-record signatures with `--public-key`; for `cloudtrail`, `azure-cl`, `openai` and `langsmith`, `--public-key` is a usage error (exit `3`) and nothing is read. | A zero-record export is refused with `NO_EVIDENCE` and no output is written. | `--allow-empty` |
 | `verify` | One artifact. An evidence bundle (`metadata` plus `records`) with zero records is refused with `NO_EVIDENCE`. | | |
+| `regulatory-export verify` | One export. It must be attested, carry no `compliance_score`, `controls_satisfied`, `controls_partial` or `controls_gaps` field, match its seal, and its signature must verify. These checks need no key and run first. With `--public-keys-json`, the key whose `public_key_id` is the export's `attestation_key_id` is used: `revoked`, or an attestation time outside `not_before` and `not_after`, is `FAILED`; `retired` is `VERIFIED_LIMITED` with `key_retired`; a key not listed, or a status other than `active`, `retired` or `revoked`, is `ERROR` (`PUBLIC_KEYS_ERROR`). A key that cannot be used is `ERROR` (`KEY_LOAD_ERROR`). | A key is required (`--public-key-file` or `--public-keys-json`, not both): without one, exit `3`. Without `--expect-fingerprint`, a pass is `VERIFIED_LIMITED` with `key_not_pinned`. | |
 
 Every JSON input, in every command, is parsed strictly: an object that
 repeats a key is refused (`DUPLICATE_KEY`), and so are `NaN`, `Infinity`
@@ -575,8 +612,9 @@ object are refused when they are not (`NOT_AN_OBJECT`, exit `2`).
 Two options that cannot be combined are refused (`CONFLICTING_OPTIONS`,
 exit `3`) even when one of them is given an empty value. A file option
 (`--public-key`, `--signature`, `--issuer-key-file`, `--private-key`,
-`--artifact`, `--manifest`, `--log`) that names a directory, including an
-empty value, is a usage error (exit `3`).
+`--artifact`, `--manifest`, `--log`, `--public-key-file`,
+`--public-keys-json`) that names a directory, including an empty value, is
+a usage error (exit `3`).
 
 Signature checks need the `crypto` extra (`pip install "specora-verify[crypto]"`).
 Without it, any command asked to check a signature or certificate exits `3`

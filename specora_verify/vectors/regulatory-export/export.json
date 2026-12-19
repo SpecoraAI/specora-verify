@@ -1,0 +1,79 @@
+{
+  "anchor_id": null,
+  "anchor_method": null,
+  "attestation_key_id": "synthetic-test-key-1",
+  "attestation_signature": "yviTLraop7oIiY92vywUp/jY9GHxWbsd0Ps/r8ega/XjyFW7QrOk3vyf8jjQHU4lKzHB6D1douHIxTYfRDHHCg==",
+  "attested_at": "2026-02-02T09:15:00Z",
+  "control_mapping": {
+    "basis": "field_presence",
+    "controls": {
+      "164.308(a)(1)(i)": {
+        "applies_to_industry": true,
+        "description": "Security Management Process",
+        "evidence_fields": [
+          "policy_disposition",
+          "policy_evaluation_id",
+          "decision_classification"
+        ],
+        "fields_missing": [
+          "policy_disposition",
+          "policy_evaluation_id",
+          "decision_classification"
+        ],
+        "fields_present": []
+      },
+      "164.308(a)(1)(ii)(D)": {
+        "applies_to_industry": true,
+        "description": "Information System Activity Review",
+        "evidence_fields": [
+          "decision_timestamp",
+          "initiator_type",
+          "initiator_id"
+        ],
+        "fields_missing": [
+          "initiator_type",
+          "initiator_id"
+        ],
+        "fields_present": [
+          "decision_timestamp"
+        ]
+      },
+      "164.308(a)(3)(ii)(C)": {
+        "applies_to_industry": true,
+        "description": "Termination Procedures",
+        "evidence_fields": [
+          "decision_type",
+          "decision_timestamp",
+          "human_actor_id"
+        ],
+        "fields_missing": [],
+        "fields_present": [
+          "decision_type",
+          "decision_timestamp",
+          "human_actor_id"
+        ]
+      }
+    },
+    "evaluated_at": "2026-02-02T09:00:00+00:00",
+    "framework": "hipaa",
+    "framework_name": "HIPAA Security Rule",
+    "framework_version": "2013",
+    "industry": "healthcare",
+    "note": "For each mapped control this lists the decision-record fields the mapping refers to and whether they occur in the exported records. It is not a finding that any control is designed or operating effectively."
+  },
+  "created_at": "2026-02-02T09:00:00Z",
+  "created_by": null,
+  "export_id": "00000000-0000-4000-8000-0000000000e1",
+  "export_sha256": "42eb4704f84cdc22f5f04a59ad349acde1c2c92d7ee1dd37c2642f41029b70b3",
+  "framework": "hipaa",
+  "framework_version": "1.0",
+  "industry": "healthcare",
+  "org_id": "00000000-0000-4000-8000-0000000000aa",
+  "period_end": "2026-01-31T23:59:59.999999Z",
+  "period_start": "2026-01-01T00:00:00Z",
+  "source_bundle_ids": [
+    "00000000-0000-4000-8000-0000000000b2",
+    "00000000-0000-4000-8000-0000000000b1"
+  ],
+  "storage_path": null
+}
