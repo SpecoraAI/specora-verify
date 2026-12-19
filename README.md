@@ -380,15 +380,15 @@ If your independent implementation disagrees with `specora-verify`, we want to k
 
 ## Integrations
 
-`specora-verify` defines a public [Evidence Source API](docs/openapi/evidence-source-v1.yaml) (OpenAPI 3.1) that GRC platforms integrate against to ingest Specora evidence bundles as compliance evidence.
+The [Evidence Source API](docs/openapi/evidence-source-v1.yaml) (OpenAPI 3.1) describes how a GRC platform could read Specora evidence bundles as compliance evidence. Specora does not serve this API yet, so no GRC platform can connect to it today.
 
 - **OpenAPI spec:** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
 - **Example payloads:** [docs/openapi/examples/](docs/openapi/examples/)
 - **GRC integration guide (for platform vendors):** [docs/integrations/grc-integration-guide.md](docs/integrations/grc-integration-guide.md)
 
-Supported GRC platforms (commercial connectors available from Specora):
+Planned GRC platform connectors (none is available yet):
 
-- [x] Drata — SOC 2, ISO 27001, ISO 42001
+- [ ] Drata *(planned)*
 - [ ] Vanta *(planned)*
 - [ ] Splunk *(planned)*
 - [ ] AuditBoard *(planned)*
@@ -402,7 +402,7 @@ Supported GRC platforms (commercial connectors available from Specora):
 - **Golden vectors guide:** [docs/vectors.md](docs/vectors.md)
 - **Reader reference:** [docs/readers/](docs/readers/)
 - **Known limitations in 2.0.0:** [docs/known-limitations.md](docs/known-limitations.md)
-- **Evidence Source API (for GRC integrations):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
+- **Evidence Source API (not served yet):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)
 - **Installation guide:** [docs/installation.md](docs/installation.md)
 - **API reference (for library users):** [docs/api.md](docs/api.md)
 
