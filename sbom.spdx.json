@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "specora-verify-sbom",
-  "documentNamespace": "https://specora.ai/sbom/specora-verify-2.0.0",
+  "documentNamespace": "https://specora.ai/sbom/specora-verify-2.1.0",
   "creationInfo": {
     "created": "2026-03-01T00:00:00Z",
     "creators": [
@@ -16,7 +16,7 @@
     {
       "SPDXID": "SPDXRef-Package-specora-verify",
       "name": "specora-verify",
-      "versionInfo": "2.0.0",
+      "versionInfo": "2.1.0",
       "downloadLocation": "https://github.com/SpecoraAI/specora-verify",
       "filesAnalyzed": false,
       "licenseConcluded": "Apache-2.0",
@@ -30,7 +30,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/specora-verify@2.0.0"
+          "referenceLocator": "pkg:pypi/specora-verify@2.1.0"
         }
       ]
     },

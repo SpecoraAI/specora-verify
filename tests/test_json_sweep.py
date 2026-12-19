@@ -441,6 +441,50 @@ def _agent_identity(world: World) -> list[Expect]:
     ]
 
 
+RX_VECTORS = VECTORS / "regulatory-export"
+
+
+def _regulatory_export(world: World) -> list[Expect]:
+    d = world.dir("regulatory-export")
+    export_path = RX_VECTORS / "export.json"
+    export = json.loads(export_path.read_text())
+    keys_path = RX_VECTORS / "public-keys.json"
+    keys = json.loads(keys_path.read_text())
+    raw = base64.b64decode(
+        json.loads((RX_VECTORS / "expected.json").read_text())["public_key_base64"]
+    )
+    pin = ["--expect-fingerprint", compute_key_fingerprint(raw)]
+    changed = _write(d / "changed.json", {**export, "industry": "finance"})
+    added = _write(d / "added-field.json", {**export, "compliance_score": None})
+    unattested = _write(d / "unattested.json", {**export, "attestation_signature": None})
+    retired = _write(
+        d / "retired.json",
+        {**keys, "keys": [{**keys["keys"][0], "status": "retired"}, keys["keys"][1]]},
+    )
+    revoked = _write(
+        d / "revoked.json",
+        {**keys, "keys": [{**keys["keys"][0], "status": "revoked"}, keys["keys"][1]]},
+    )
+    pem = RX_VECTORS / "public-key.pem"
+    base = ["regulatory-export", "verify", str(export_path)]
+    by_file = ["--public-key-file", str(pem)]
+    by_doc = ["--public-keys-json", str(keys_path)]
+    return [
+        ([*base, *by_file], L),
+        ([*base, *by_file, *pin], V),
+        ([*base, *by_doc], L),
+        ([*base, *by_doc, *pin], V),
+        ([*base, *by_doc, "--expect-fingerprint", WRONG_PIN], F),
+        ([*base, "--public-keys-json", str(retired), *pin], L),
+        ([*base, "--public-keys-json", str(revoked), *pin], F),
+        (["regulatory-export", "verify", str(changed), *by_doc, *pin], F),
+        (["regulatory-export", "verify", str(added), *by_doc, *pin], F),
+        (["regulatory-export", "verify", str(unattested), *by_doc, *pin], F),
+        ([*base, *by_file, *by_doc], E),
+        (base, E),
+    ]  # fmt: skip
+
+
 def _witnesses(world: World) -> tuple[list[Expect], list[Expect]]:
     d = world.dir("witness")
     members = [_witness(f"org-{n}") for n in "abc"]
@@ -581,6 +625,7 @@ GROUPS: dict[str, Callable[[World], list[Expect]]] = {
     "registry verify-chain": lambda w: _registry(w)[1],
     "verify": _verify,
     "agent-identity verify": _agent_identity,
+    "regulatory-export verify": _regulatory_export,
     "witness verify": lambda w: _witnesses(w)[0],
     "witness verify-network": lambda w: _witnesses(w)[1],
     "bundle verify": _bundle,
@@ -620,7 +665,8 @@ def test_receipts_and_json_agree(tmp_path, capsys):
 INCOMPLETE = [[], ["vectors"], ["manifest"], ["bundle"], ["anchor"], ["anchor", "vectors"],
               ["receipt"], ["receipt", "vectors"], ["certify"], ["certify", "vectors"],
               ["read"], ["mirror"], ["witness"], ["registry"], ["stp"], ["stp", "vectors"],
-              ["stp", "certify"], ["stp", "certify", "vectors"], ["agent-identity"]]  # fmt: skip
+              ["stp", "certify"], ["stp", "certify", "vectors"], ["agent-identity"],
+              ["regulatory-export"]]  # fmt: skip
 
 
 @pytest.mark.parametrize("words", INCOMPLETE, ids=lambda w: " ".join(w) or "no command")

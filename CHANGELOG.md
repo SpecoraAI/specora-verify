@@ -9,8 +9,39 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-19
+
+### Added
+
+- `specora-verify regulatory-export verify` checks a Specora regulatory
+  compliance export offline. It recomputes the export's seal
+  (`export_sha256`) from the export's own sealed fields (ids, industry,
+  framework and version, reporting period, field-coverage control mapping,
+  source bundle ids) and verifies the Ed25519 signature over the
+  `specora.regulatory-export-attestation/v1` envelope. The key comes from
+  `--public-key-file` (PEM, base64 or hex) or `--public-keys-json` (a saved
+  public-keys response, where the key matching `attestation_key_id` is
+  used), and is pinned with `--expect-fingerprint`. Verdicts follow the 2.0
+  rules: `VERIFIED` (exit 0) needs a pinned key; an unpinned key gives
+  `VERIFIED_LIMITED` with `key_not_pinned`, and a key the document marks
+  retired gives `key_retired` (exit 1, 2 with `--ci`). An unattested export,
+  an export carrying `compliance_score`, `controls_satisfied`,
+  `controls_partial` or `controls_gaps` (even `null`), a malformed field, a
+  seal mismatch, a bad signature, a revoked key, or an attestation time
+  outside the key's `not_before` and `not_after` is `FAILED` (exit 2). No
+  key, an unusable key, or a key the document does not list is `ERROR`;
+  without the `crypto` extra the result is `NOT_VERIFIED` (both exit 3). A
+  `VERIFIED` result proves the export is the record the key holder signed,
+  not that any control is met. Library: `specora_verify.regulatory_export`.
+  Guide: `docs/regulatory-export-attestation.md`. Synthetic golden vector:
+  `specora_verify/vectors/regulatory-export/`. Runnable example:
+  `examples/verify-regulatory-export.sh`. What the check does not cover is
+  listed in `docs/known-limitations.md`.
+
 ### Changed
 
+- The release checklist no longer names a specific version as the one live
+  on PyPI.
 - A bundle test that measured elapsed time now counts the decoding steps
   instead, so its result no longer depends on how fast the machine is. The
   verifier itself is unchanged.

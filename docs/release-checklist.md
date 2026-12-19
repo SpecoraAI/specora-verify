@@ -49,7 +49,7 @@ python tools/qa/check_l1_distribution.py
 
 | Anchor | What it unlocks | Status |
 |---|---|---|
-| **PyPI package** `specora-verify` | `pip install specora-verify` | **Live.** `1.0.0` published via the trusted-publishing release job. |
+| **PyPI package** `specora-verify` | `pip install specora-verify` | **Live.** The release job publishes each `v*` tag through trusted publishing. Which versions are live is listed at `pypi.org/project/specora-verify`, not in this file. |
 | **GitHub repo public** `SpecoraAI/specora-verify` | source review, signed commits, issues | **Live.** Repository is public (`gh repo view` reports `PUBLIC`). |
 | **GitHub release + Sigstore bundles** | signed sdist/wheel + standalone binaries; `cosign verify-blob` / `sigstore verify` before running | Release job uploads artifacts + `.sigstore` bundles. Operator verifies per L1 post-publish checklist below. |
 | **Homebrew tap** `SpecoraAI/homebrew-tap` | `brew install specora-verify` | **Live.** Tap repository carries the `specora-verify` formula. |
