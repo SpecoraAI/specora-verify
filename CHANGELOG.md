@@ -13,9 +13,11 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 - The draft Evidence Source API (`docs/openapi/evidence-source-v1.yaml`) now
   uses the verifier's verdict names. `VerificationResult.status` is one of
-  `VERIFIED`, `VERIFIED_LIMITED`, `FAILED` or `ERROR`, and the bundle
-  summary's `verification_status` is one of those or `PENDING` (not verified
-  yet). Per-check results stay `pass`, `fail` or `skipped`. The examples and
+  the six verdicts (`VERIFIED`, `VERIFIED_LIMITED`, `FAILED`, `NO_EVIDENCE`,
+  `NOT_VERIFIED`, `ERROR`), and the bundle summary's `verification_status` is
+  one of those or `PENDING` (not verified yet). `bundle.verified` fires on
+  `VERIFIED` or `VERIFIED_LIMITED`; `bundle.verification_failed` fires on
+  every other final verdict. Per-check results stay `pass`, `fail` or `skipped`. The examples and
   the GRC integration guide match. The spec is still a draft that no server
   implements.
 
