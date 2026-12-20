@@ -392,13 +392,6 @@ The [Evidence Source API](docs/openapi/evidence-source-v1.yaml) (OpenAPI 3.1) de
 - **Example payloads:** [docs/openapi/examples/](docs/openapi/examples/)
 - **GRC integration guide (for platform vendors):** [docs/integrations/grc-integration-guide.md](docs/integrations/grc-integration-guide.md)
 
-Planned GRC platform connectors (none is available yet):
-
-- [ ] Drata *(planned)*
-- [ ] Vanta *(planned)*
-- [ ] Splunk *(planned)*
-- [ ] AuditBoard *(planned)*
-
 ## Documentation
 
 - **Wire Spec v1.0 (canonical):** [docs/wire-spec-v1.0.md](docs/wire-spec-v1.0.md) — normative contract, also rendered at [spec.specora.ai/v1.0](https://spec.specora.ai/v1.0). The in-repo document is the authoritative source; the hosted page mirrors it.

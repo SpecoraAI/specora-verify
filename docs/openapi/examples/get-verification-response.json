@@ -1,6 +1,6 @@
 {
   "bundle_id": "b7e2a1f0-4d3c-4e8b-9f1a-0123456789ab",
-  "status": "pass",
+  "status": "VERIFIED",
   "verified_at": "2026-06-10T14:22:05Z",
   "verifier_version": "1.0.0",
   "checks": [

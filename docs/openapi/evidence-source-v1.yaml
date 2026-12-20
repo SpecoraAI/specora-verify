@@ -298,7 +298,17 @@ components:
           format: date-time
         verification_status:
           type: string
-          enum: [pass, fail, pending]
+          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, ERROR, PENDING]
+          description: |
+            Verification state of the bundle. The first four values are
+            specora-verify verdicts. PENDING means the bundle has not been
+            verified yet.
+            VERIFIED: every check ran and passed, over at least one item.
+            VERIFIED_LIMITED: the checks that ran passed, but at least one
+            check did not run; the verification result names each one.
+            FAILED: a check ran and the input did not pass it.
+            ERROR: an operational or internal error; no verdict about the
+            input was reached.
 
     CanonicalBundle:
       type: object
@@ -411,7 +421,16 @@ components:
           format: uuid
         status:
           type: string
-          enum: [pass, fail]
+          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, ERROR]
+          description: |
+            The specora-verify verdict for the bundle.
+            VERIFIED: every check ran and passed, over at least one item.
+            VERIFIED_LIMITED: the checks that ran passed, but at least one
+            check did not run; the check results name each one.
+            FAILED: a check ran and the input did not pass it.
+            ERROR: an operational or internal error; no verdict about the
+            input was reached. An interrupted run also ends as ERROR, so
+            it is not a separate value.
         verified_at:
           type: string
           format: date-time
