@@ -80,6 +80,8 @@ Removal requires a 2/3 majority of active maintainers excluding the maintainer b
 
 Most changes land via lazy consensus: a PR is opened, reviewed by one maintainer (two for security-sensitive paths — signature verification, canonicalization, key handling, release pipeline), and merged if no maintainer objects within the review period.
 
+Today the project has one maintainer (see [MAINTAINERS.md](MAINTAINERS.md)), so every change, including changes to security-sensitive paths, is reviewed by that maintainer alone and the second review does not happen. The two-maintainer rule applies once a second maintainer is added. In the meantime `main` and `staging` require two CI checks to pass before a merge (the dependency audit, static analysis and secret scan job, and CodeQL), and CI also runs lint, strict type checks, the test suite and the golden-vector self-test on every pull request. These checks do not replace a second reviewer, and the branches do not require a pull request review.
+
 ### 4.2 Formal vote (reserved for)
 
 A formal maintainer vote is required for:
@@ -156,9 +158,13 @@ If a security report alleges:
 
 There must be at least two maintainers with security sign-off authority at all times. If the roster drops to one, recruiting a second is P0 and new feature releases are paused until resolved.
 
+Today the roster is at one, so this rule is not met (see [MAINTAINERS.md](MAINTAINERS.md)). Recruiting a second maintainer with security sign-off is open, embargoed reports depend on one person until then, and the release pause described above is not being applied. What covers the gap now: releases are built and published by the CI release job from a version tag, with a PyPI trusted-publisher upload and Sigstore signatures on the artifacts, so a user can check where a release came from. That does not show that two people approved it.
+
 ### 6.4 Security fixes bypass the normal review cadence but still require two-maintainer sign-off
 
 This is the only case where the 5-business-day review SLO is compressed. It is not the case where review is skipped.
+
+Today there is one maintainer with security sign-off, so a security fix is signed off by that maintainer alone. The two-maintainer sign-off applies once a second maintainer with security sign-off is added. A security fix still goes through the required CI checks and the same Sigstore-signed release job as any other release.
 
 ## 7. Funding and conflicts of interest
 

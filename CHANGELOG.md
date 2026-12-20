@@ -11,6 +11,11 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `GOVERNANCE.md` sections 4.1, 6.3 and 6.4 keep their two-maintainer rules as
+  the target and now say what happens today: the project has one maintainer, so
+  review and security sign-off are by that maintainer alone, the release pause
+  in 6.3 is not being applied, and the CI checks and Sigstore-signed releases
+  that cover the gap are named. No other section changed.
 - The draft Evidence Source API (`docs/openapi/evidence-source-v1.yaml`) now
   uses the verifier's verdict names. `VerificationResult.status` is one of
   the six verdicts (`VERIFIED`, `VERIFIED_LIMITED`, `FAILED`, `NO_EVIDENCE`,
