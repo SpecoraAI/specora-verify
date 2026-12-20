@@ -81,12 +81,12 @@ that signature before it processes the delivery.
 The draft names three event types:
 
 - `bundle.created`: a new bundle is available.
-- `bundle.verified`: verification finished and the bundle passed.
-- `bundle.verification_failed`: verification finished and the bundle did not
-  pass.
+- `bundle.verified`: verification finished with a `VERIFIED` or
+  `VERIFIED_LIMITED` verdict.
+- `bundle.verification_failed`: verification finished with a `FAILED` or
+  `ERROR` verdict.
 
-These event names follow the draft's pass or fail verification field, which
-the next section explains.
+The next section explains the verdicts.
 
 ## Showing verification results
 
@@ -100,10 +100,13 @@ include:
   hash, signature, and timestamp ordering.
 - **verifier_version**: the `specora-verify` version that ran the checks.
 
-The draft still describes the outcome as `pass` or `fail`, in the `status`
-field, in the `verification_status` field of bundle summaries, and in the
-webhook event names. The verifier itself reports one of six verdicts. The
-draft fields will be aligned with these verdicts before the API is served.
+The draft uses the verifier's verdict names in the `status` field of a
+verification result and in the `verification_status` field of bundle
+summaries. The draft carries four of the verifier's six verdicts: `VERIFIED`,
+`VERIFIED_LIMITED`, `FAILED` and `ERROR`. `verification_status` also allows
+`PENDING`, which means the bundle has not been verified yet. The individual
+check results in `checks` stay `pass`, `fail` or `skipped`. The full set of
+verifier verdicts is:
 
 | Verdict | What it means |
 |---------|---------------|
