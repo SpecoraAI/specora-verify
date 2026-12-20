@@ -298,15 +298,19 @@ components:
           format: date-time
         verification_status:
           type: string
-          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, ERROR, PENDING]
+          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, NO_EVIDENCE, NOT_VERIFIED, ERROR, PENDING]
           description: |
-            Verification state of the bundle. The first four values are
+            Verification state of the bundle. The first six values are
             specora-verify verdicts. PENDING means the bundle has not been
             verified yet.
             VERIFIED: every check ran and passed, over at least one item.
             VERIFIED_LIMITED: the checks that ran passed, but at least one
             check did not run; the verification result names each one.
             FAILED: a check ran and the input did not pass it.
+            NO_EVIDENCE: there was nothing to check, for example a bundle
+            with zero records. Zero items checked is never a pass.
+            NOT_VERIFIED: a required check could not run, so no verdict
+            about the input was reached.
             ERROR: an operational or internal error; no verdict about the
             input was reached.
 
@@ -421,13 +425,17 @@ components:
           format: uuid
         status:
           type: string
-          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, ERROR]
+          enum: [VERIFIED, VERIFIED_LIMITED, FAILED, NO_EVIDENCE, NOT_VERIFIED, ERROR]
           description: |
             The specora-verify verdict for the bundle.
             VERIFIED: every check ran and passed, over at least one item.
             VERIFIED_LIMITED: the checks that ran passed, but at least one
             check did not run; the check results name each one.
             FAILED: a check ran and the input did not pass it.
+            NO_EVIDENCE: there was nothing to check, for example a bundle
+            with zero records. Zero items checked is never a pass.
+            NOT_VERIFIED: a required check could not run, so no verdict
+            about the input was reached.
             ERROR: an operational or internal error; no verdict about the
             input was reached. An interrupted run also ends as ERROR, so
             it is not a separate value.
