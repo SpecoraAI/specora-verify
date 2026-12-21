@@ -51,6 +51,12 @@ vectors/
 │   ├── public-keys.json           (public-keys response: one active, one revoked key)
 │   ├── public-key.pem             (the active key as PEM)
 │   └── README.md
+├── evidence-package/
+│   ├── valid/                     (three packages that pass)
+│   ├── tampered/                  (ten packages that must fail)
+│   ├── keys/                      (public test keys: the signer's and a wrong one)
+│   ├── expected.json              (expected counts and failures)
+│   └── README.md
 └── signature/
     ├── signed-artifact-001/
     │   ├── artifact.json              (pretty-printed payload)
@@ -100,6 +106,16 @@ sealed and signed with a synthetic key, used by
 `examples/verify-regulatory-export.sh` check it; see its
 [README](../specora_verify/vectors/regulatory-export/README.md) and
 [regulatory-export-attestation.md](regulatory-export-attestation.md).
+
+The `evidence-package/` vectors are not a wire-spec payload type either.
+They are synthetic ZIP packages in the format of
+[evidence-package-v1.md](evidence-package-v1.md), signed with a published
+test key and used by `specora-verify package verify`.
+`tools/build_evidence_package_vectors.py` builds them, and its `--check`
+option confirms that the committed files are the ones it builds. The tests
+in `tests/test_evidence_package.py` and the example
+`examples/verify-evidence-package.sh` check them; see their
+[README](../specora_verify/vectors/evidence-package/README.md).
 
 ## 4. Vector canonicality (source-of-truth policy)
 

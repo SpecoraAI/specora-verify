@@ -9,7 +9,36 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.2.0] - RELEASE-DATE-TBD
+
+### Added
+
+- `specora-verify package verify` checks a Specora evidence package (format
+  version 1) offline, with the package file, the public key and the key id
+  and nothing else. It checks the archive, the canonical form of every file,
+  the signature, every file and record hash, the counts, the attempt
+  numbering and the scope of every record, and stops at the first step that
+  fails. Verdicts follow the 2.0 rules: `VERIFIED` (exit 0) needs
+  `--expect-fingerprint`; without it a pass is `VERIFIED_LIMITED` with
+  `key_not_pinned` (exit 1, 2 with `--ci`); a failed check is `FAILED`
+  (exit 2); a missing or unusable key or file is `ERROR`, and without the
+  `crypto` extra the result is `NOT_VERIFIED` (both exit 3). The report shows
+  the gaps, the package's own limitations and what the check does not show. A
+  pass means the package is intact and was signed with the key given, not
+  that every request was captured or that any control works. Library:
+  `specora_verify.evidence_package`. Guide: `docs/evidence-package-review.md`.
+  Runnable example: `examples/verify-evidence-package.sh`.
+- The evidence package format, version 1, is published in
+  `docs/evidence-package-v1.md`.
+- Synthetic evidence package vectors, signed with a published test key, in
+  `specora_verify/vectors/evidence-package/`: three packages that pass and ten
+  that must fail. `tools/build_evidence_package_vectors.py` builds them.
+
 ### Changed
+
+- `bundle verify` given an evidence package now ends with `ERROR` (exit 3)
+  and names `specora-verify package verify`. It was `FAILED` (exit 2) with a
+  manifest error.
 
 - `GOVERNANCE.md` sections 4.1, 6.3 and 6.4 keep their two-maintainer rules as
   the target and now say what happens today: the project has one maintainer, so

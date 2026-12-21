@@ -1,0 +1,119 @@
+{
+  "note": "Synthetic data. The keys are TEST keys with published seeds; never trust them.",
+  "key_id": "evidence-package-vector-test-key",
+  "key_fingerprint_sha256": "6f45ecf9b081d7b03623274f650e763a756dc48684596d210dfa3ca1887292e6",
+  "wrong_key_id": "evidence-package-vector-wrong-key",
+  "wrong_key_fingerprint_sha256": "46b1ef3fc72bcf5572642eebb46b3921ae5d933c95720fa363b1605b05067b5c",
+  "valid": {
+    "normal": {
+      "proxy_attempts": {
+        "abandoned": 0,
+        "denied": 0,
+        "denied_by_reason": {},
+        "gaps": 0,
+        "gaps_by_reason": {},
+        "provider_error": 0,
+        "provider_error_by_reason": {},
+        "seal_failed": 0,
+        "sealed": 3,
+        "total": 3
+      },
+      "self_reported": 1,
+      "population_statement": "requests_received",
+      "supersedes_package_id": null
+    },
+    "two-gaps": {
+      "proxy_attempts": {
+        "abandoned": 1,
+        "denied": 1,
+        "denied_by_reason": {
+          "example_check": 1
+        },
+        "gaps": 2,
+        "gaps_by_reason": {
+          "abandoned": 1,
+          "seal_not_recorded": 1
+        },
+        "provider_error": 1,
+        "provider_error_by_reason": {
+          "provider_rejected": 1
+        },
+        "seal_failed": 1,
+        "sealed": 3,
+        "total": 7
+      },
+      "self_reported": 2,
+      "population_statement": "requests_received",
+      "supersedes_package_id": "0047c5fc-4c50-5ce9-ab17-eb4c68bd49a6"
+    },
+    "zero": {
+      "proxy_attempts": {
+        "abandoned": 0,
+        "denied": 0,
+        "denied_by_reason": {},
+        "gaps": 0,
+        "gaps_by_reason": {},
+        "provider_error": 0,
+        "provider_error_by_reason": {},
+        "seal_failed": 0,
+        "sealed": 0,
+        "total": 0
+      },
+      "self_reported": 0,
+      "population_statement": "zero_requests_received",
+      "supersedes_package_id": null
+    }
+  },
+  "tampered": {
+    "altered-record": {
+      "step": 7,
+      "code": "file_hash_mismatch",
+      "change": "one digit of a token count changed"
+    },
+    "removed-record": {
+      "step": 7,
+      "code": "file_length_mismatch",
+      "change": "one proxy attempt record deleted"
+    },
+    "added-record": {
+      "step": 7,
+      "code": "file_length_mismatch",
+      "change": "one proxy attempt record added"
+    },
+    "reordered-records": {
+      "step": 7,
+      "code": "file_hash_mismatch",
+      "change": "two proxy attempt records swapped"
+    },
+    "altered-counts": {
+      "step": 4,
+      "code": "signature_invalid",
+      "change": "a count changed in the manifest and the manifest hash updated, without signing again"
+    },
+    "altered-manifest": {
+      "step": 5,
+      "code": "manifest_hash_mismatch",
+      "change": "one value in the manifest changed"
+    },
+    "missing-signature": {
+      "step": 1,
+      "code": "missing_entry",
+      "change": "signature.json removed"
+    },
+    "control-trace-present": {
+      "step": 1,
+      "code": "reserved_entry",
+      "change": "an extra control_trace.json"
+    },
+    "resigned-false-count": {
+      "step": 11,
+      "code": "count_mismatch",
+      "change": "signed with the test key, but the manifest states one gap and the records show two"
+    },
+    "resigned-hidden-gap": {
+      "step": 12,
+      "code": "sequence_mismatch",
+      "change": "signed with the test key, with the abandoned record left out and the counts changed to match, but not the attempt numbering"
+    }
+  }
+}

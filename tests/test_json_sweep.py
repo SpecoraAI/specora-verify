@@ -485,6 +485,35 @@ def _regulatory_export(world: World) -> list[Expect]:
     ]  # fmt: skip
 
 
+EP_VECTORS = VECTORS / "evidence-package"
+
+
+def _package(world: World) -> list[Expect]:
+    d = world.dir("package")
+    expected = json.loads((EP_VECTORS / "expected.json").read_text())
+    key = ["--public-key", str(EP_VECTORS / "keys" / "test-signing-key.pub.pem"),
+           "--key-id", expected["key_id"]]  # fmt: skip
+    wrong = ["--public-key", str(EP_VECTORS / "keys" / "wrong-key.pub.pem"),
+             "--key-id", expected["key_id"]]  # fmt: skip
+    pin = ["--expect-fingerprint", expected["key_fingerprint_sha256"]]
+    good = str(EP_VECTORS / "valid" / "two-gaps.zip")
+    base = ["package", "verify"]
+    not_zip = d / "not-a-zip.zip"
+    not_zip.write_bytes(b"not a zip")
+    tampered = sorted((EP_VECTORS / "tampered").glob("*.zip"))
+    return [
+        ([*base, good, *key], L),
+        ([*base, good, *key, *pin], V),
+        ([*base, good, *key, "--expect-fingerprint", WRONG_PIN], F),
+        ([*base, good, *wrong], F),
+        *[([*base, str(path), *key, *pin], F) for path in tampered],
+        ([*base, str(not_zip), *key, *pin], F),
+        ([*base, str(d / "missing.zip"), *key], E),
+        ([*base, good], E),
+        (["bundle", "verify", good], E),
+    ]
+
+
 def _witnesses(world: World) -> tuple[list[Expect], list[Expect]]:
     d = world.dir("witness")
     members = [_witness(f"org-{n}") for n in "abc"]
@@ -626,6 +655,7 @@ GROUPS: dict[str, Callable[[World], list[Expect]]] = {
     "verify": _verify,
     "agent-identity verify": _agent_identity,
     "regulatory-export verify": _regulatory_export,
+    "package verify": _package,
     "witness verify": lambda w: _witnesses(w)[0],
     "witness verify-network": lambda w: _witnesses(w)[1],
     "bundle verify": _bundle,
@@ -666,7 +696,7 @@ INCOMPLETE = [[], ["vectors"], ["manifest"], ["bundle"], ["anchor"], ["anchor", 
               ["receipt"], ["receipt", "vectors"], ["certify"], ["certify", "vectors"],
               ["read"], ["mirror"], ["witness"], ["registry"], ["stp"], ["stp", "vectors"],
               ["stp", "certify"], ["stp", "certify", "vectors"], ["agent-identity"],
-              ["regulatory-export"]]  # fmt: skip
+              ["regulatory-export"], ["package"]]  # fmt: skip
 
 
 @pytest.mark.parametrize("words", INCOMPLETE, ids=lambda w: " ".join(w) or "no command")

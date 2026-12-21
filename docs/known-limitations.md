@@ -5,9 +5,9 @@ its exit code. This page lists the cases where it behaves in a way you might
 not expect. None of them can turn a failed check into a pass: in each case
 the verdict and exit code still come from the checks, or the run ends by a
 signal and reports no verdict at all. The signal, output and platform cases
-were first listed for 2.0.0 and still apply in 2.1.0; we plan to address them
-in later 2.x releases. The regulatory export cases describe what that check
-covers by design.
+were first listed for 2.0.0 and still apply in 2.2.0; we plan to address them
+in later 2.x releases. The regulatory export and evidence package cases
+describe what those checks cover by design.
 
 ## Signals
 
@@ -143,3 +143,47 @@ whoever can change your copy of it can mark a revoked key active.
 `--expect-fingerprint` ties the signature to the key you expect; it does not
 vouch for the status the document gives. Fetch the document yourself, close
 to the time you run the check.
+
+## Evidence package checks
+
+These apply to `package verify`, added in 2.2.0. The report itself prints
+the first four whenever a package passes.
+
+**A pass does not show that every request was captured.** The package is
+Specora's own statement about the requests its proxy recorded. It is not
+reconciled against the provider's logs. A request that left no record, or
+that never went through the proxy, cannot be seen from the package.
+
+**Attempt numbers missing from a package cannot be checked.** Specora
+numbers attempts across the whole organization, and a package lists only one
+agent's. The check confirms that the numbers in the package increase, stay
+inside the stated window, and add up with the stated count of the others.
+That the others belong to other agents or providers is Specora's statement.
+
+**Ledger entries are checked one at a time.** Each copied entry must be
+consistent with its own hashes. The entries before it are not in the
+package, so the links between entries cannot be followed. Sealed payloads
+are not in the package either, so their hashes cannot be recomputed.
+
+**The package cannot say that it has been replaced.** A correction names
+the package it replaces. The replaced package still passes. Ask Specora
+whether a newer one exists.
+
+**The key's status is unknown.** A key file carries no status, so a key
+Specora has since retired or revoked still verifies.
+`--revocation-list` does not apply to this command. Ask Specora for the
+current key when you ask for its fingerprint.
+
+**Only format version 1 is checked.** A package in any other version is
+`FAILED` with `unsupported_version`. That alone does not mean anyone changed
+it.
+
+**Some unusual ZIP files are refused.** The command uses the same strict ZIP
+reader as `bundle verify`. A package that was unpacked and zipped again by
+another program may be refused as an archive (`archive_refused`) although its
+files are unchanged. Use the original file.
+
+**Text from the package is shown in ASCII.** Letters outside ASCII and
+control characters appear as `\u` escapes, so that text in a package cannot
+imitate the report or a different name. JSON output holds the same values,
+escaped by the usual JSON rules.
