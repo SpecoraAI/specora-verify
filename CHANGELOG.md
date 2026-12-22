@@ -11,6 +11,12 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [2.2.0] - RELEASE-DATE-TBD
 
+**Before you check a real evidence package:** you need the signer's public
+key, and you must get it separately from the package. Specora has not yet
+published where its production key will be found. Until it does, this release
+can check the bundled test packages, and any package whose public key you
+have obtained separately.
+
 ### Added
 
 - `specora-verify package verify` checks a Specora evidence package (format

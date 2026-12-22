@@ -6,6 +6,8 @@ You can check all of this on your own computer, with the package file and Specor
 
 ## 1. Get the key from Specora, not from the sender
 
+Specora has not yet published where its production key will be found, so for now you have to ask for it.
+
 Ask Specora directly for three things:
 
 - the public key that signs evidence packages, as a file;

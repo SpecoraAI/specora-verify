@@ -283,7 +283,9 @@ def test_duplicate_entry_fails_even_with_identical_bytes(gap_files, test_key) ->
 def test_backslash_name_is_not_a_package_name(gap_files, test_key) -> None:
     files = dict(gap_files)
     files["records\\proxy_attempts.jsonl"] = files.pop(PROXY)
-    assert_fails(check(files, test_key, TEST_KEY_ID), 1, "archive_refused")
+    data = make_zip(files)
+    assert b"records\\proxy_attempts.jsonl" in data  # on every platform
+    assert_fails(check(data, test_key, TEST_KEY_ID), 1, "archive_refused")
 
 
 def test_wrong_key_id_fails(gap_files, test_key) -> None:

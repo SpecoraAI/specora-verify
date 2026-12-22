@@ -72,6 +72,8 @@ def make_zip(
     with zipfile.ZipFile(buf, "w") as zf:
         for name, data in items:
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            # On Windows ZipInfo turns a backslash into a slash; keep the name as given.
+            info.filename = name
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             info.compress_type = compression

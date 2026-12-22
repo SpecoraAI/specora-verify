@@ -575,6 +575,12 @@ def build() -> dict[str, bytes]:
     }
 
 
+def committed_bytes(path: Path) -> bytes:
+    """A vector file's bytes; a text file may have CRLF in a Windows checkout."""
+    data = path.read_bytes()
+    return data if path.suffix == ".zip" else data.replace(b"\r\n", b"\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build the evidence package vectors.")
     parser.add_argument("--check", action="store_true", help="compare, write nothing")
@@ -583,7 +589,7 @@ def main() -> int:
     for name, data in build().items():
         path = OUT / name
         if args.check:
-            if not path.is_file() or path.read_bytes() != data:
+            if not path.is_file() or committed_bytes(path) != data:
                 differs.append(name)
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
