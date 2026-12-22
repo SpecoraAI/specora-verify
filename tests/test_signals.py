@@ -84,6 +84,7 @@ elif point == "entry_pause":
     import time
     release_now = _signals.release
     def pause_then_release():
+        open(os.environ["SIGNAL_MARK"], "w").close()
         time.sleep(0.3)  # as if the process were descheduled before writing out
         release_now()
     _signals.release = pause_then_release
@@ -537,12 +538,12 @@ def test_a_slow_reader_gets_the_whole_result_despite_a_signal(speed, fmt, tmp_pa
 
 @posix_only
 @pytest.mark.parametrize("fmt", ["json", "text"])
-def test_a_failed_result_keeps_its_exit_code_when_writing_is_delayed(fmt, tmp_path):
-    import time
-
+def test_a_failed_result_keeps_its_exit_code_when_writing_is_delayed(fmt, tmp_path, monkeypatch):
+    mark = tmp_path / "mark"
+    monkeypatch.setenv("SIGNAL_MARK", str(mark))
     run = _Run(tmp_path, "entry_pause", [*_fmt(fmt), *_VERIFY], members=_failed_members(),
                prefill=True, reader=(65536, 0.0))  # fmt: skip
-    time.sleep(0.2)
+    _wait_for(mark)  # the result is decided; a signal before that ends the run with ERROR
     run.signal("SIGTERM")
     code, output, _ = run.finish()
     assert code == 2

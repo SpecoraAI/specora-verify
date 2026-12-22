@@ -9,7 +9,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.2.0] - RELEASE-DATE-TBD
+## [2.2.0] - 2026-12-22
 
 **Before you check a real evidence package:** you need the signer's public
 key, and you must get it separately from the package. Specora has not yet
