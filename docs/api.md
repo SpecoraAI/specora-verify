@@ -53,6 +53,7 @@ Requires Python 3.11 or newer. Full installation matrix:
 | `specora_verify.weak_keys` | Refusal of small-order and malformed Ed25519 public keys |
 | `specora_verify.wire_spec` | Wire Spec v1.1 bundle check: agent identity and outer signature |
 | `specora_verify.regulatory_export` | Regulatory compliance export check: seal and Ed25519 attestation |
+| `specora_verify.evidence_package` | Evidence package check, format version 1 |
 | `specora_verify.fingerprint` | Key fingerprint and key-id derivation |
 | `specora_verify.revocation` | Offline revocation-list parsing and trust checks |
 | `specora_verify.key_source` | Caller-supplied key labelling and `--expect-fingerprint` |
@@ -216,6 +217,44 @@ checks that need no key and returns a `FAILED` result or `None`.
 `VERIFIED` proves the export is the record the key holder signed, not that
 any control is met. The format is in
 [regulatory-export-attestation.md](regulatory-export-attestation.md).
+
+### Evidence packages: `specora_verify.evidence_package`
+
+```python
+from pathlib import Path
+
+from specora_verify.evidence_package import verify_evidence_package
+
+result = verify_evidence_package(
+    "package.zip",
+    public_key=Path("specora-key.pem").read_bytes(),
+    key_id="the key id Specora gave you",
+)
+print(result.verdict, result.failure)
+if result.package is not None:
+    print(result.package.manifest["counts"], len(result.package.gaps))
+    print(result.package.limitations["items"])
+```
+
+`verify_evidence_package` runs the 13 steps of
+[evidence-package-v1.md](evidence-package-v1.md) section 9 on a path or on
+the package's bytes. `result.verdict` is `VERIFIED` or `FAILED`. On
+`FAILED`, `result.failure` has the `step`, `code` and `message` of the first
+step that failed, and `result.package` is `None`, because nothing in a
+package that fails has been verified. On `VERIFIED`, `result.package` holds
+the parsed manifest, records, limitations and signature envelope. Show the
+limitations to whoever relies on the result.
+
+`public_key` may be PEM, base64 or hex, or the raw 32 bytes. The function
+does not pin the key, so check its fingerprint yourself (the CLI does this
+with `--expect-fingerprint`). A key that cannot be used, or an empty
+`key_id`, raises `VerificationError`; a missing `crypto` extra raises
+`CryptoUnavailableError`; a file that cannot be read raises `OSError`.
+`max_uncompressed_bytes` sets the size limit (default 1 GiB).
+
+`VERIFIED` means the package is intact and was signed by the holder of the
+key given. It does not mean that every request was captured or that any
+control works. See the [reviewer guide](evidence-package-review.md).
 
 ## Key fingerprints — `specora_verify.fingerprint`
 
@@ -430,8 +469,8 @@ A valid signature under an unpinned key is not `VERIFIED`. In
 `certify verify`, `verify-log`, `verify-external-anchor`,
 `verify-external-anchor-chain`, `mirror verify-latest`,
 `mirror verify-anchors`, `registry verify`, `registry verify-chain`,
-`agent-identity verify` and `regulatory-export verify`, such a result is
-`VERIFIED_LIMITED` with
+`agent-identity verify`, `regulatory-export verify` and `package verify`,
+such a result is `VERIFIED_LIMITED` with
 `key_not_pinned`: exit `1`, and exit `2` with `--ci`. JSON output sets
 `verdict` and `limitations` accordingly (commands whose JSON has no
 `verdict` field gain one), and a `Verdict:` line is printed on stderr. A
@@ -602,6 +641,7 @@ What each command counts as an item, and which opt-in flags exist:
 | `read <provider>`, `run` | Records in the export. Only the `anthropic` reader verifies upstream per-record signatures with `--public-key`; for `cloudtrail`, `azure-cl`, `openai` and `langsmith`, `--public-key` is a usage error (exit `3`) and nothing is read. | A zero-record export is refused with `NO_EVIDENCE` and no output is written. | `--allow-empty` |
 | `verify` | One artifact. An evidence bundle (`metadata` plus `records`) with zero records is refused with `NO_EVIDENCE`. | | |
 | `regulatory-export verify` | One export. It must be attested, carry no `compliance_score`, `controls_satisfied`, `controls_partial` or `controls_gaps` field, match its seal, and its signature must verify. These checks need no key and run first. With `--public-keys-json`, the key whose `public_key_id` is the export's `attestation_key_id` is used: `revoked`, or an attestation time outside `not_before` and `not_after`, is `FAILED`; `retired` is `VERIFIED_LIMITED` with `key_retired`; a key not listed, or a status other than `active`, `retired` or `revoked`, is `ERROR` (`PUBLIC_KEYS_ERROR`). A key that cannot be used is `ERROR` (`KEY_LOAD_ERROR`). | A key is required (`--public-key-file` or `--public-keys-json`, not both): without one, exit `3`. Without `--expect-fingerprint`, a pass is `VERIFIED_LIMITED` with `key_not_pinned`. | |
+| `package verify` | One evidence package: the 13 steps of [evidence-package-v1.md](evidence-package-v1.md) section 9. The first step that fails gives `FAILED`, with `failure.step` and `failure.code` in JSON and none of the package's contents. Another format version is `FAILED` with `unsupported_version`. JSON gives the package's own limitations in `package.limitations`; the top-level `limitations` are the verdict's. | `--public-key` and `--key-id` are required: without them, exit `3`. Without `--expect-fingerprint`, a pass is `VERIFIED_LIMITED` with `key_not_pinned`. | |
 
 Every JSON input, in every command, is parsed strictly: an object that
 repeats a key is refused (`DUPLICATE_KEY`), and so are `NaN`, `Infinity`

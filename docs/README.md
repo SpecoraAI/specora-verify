@@ -17,6 +17,8 @@ normative for external integrators; everything outside this tree
 | [`vectors.md`](vectors.md) | Guide to the `vectors/` golden-vector tree: what each subdirectory contains, how to regenerate, how to add a new vector. | Informative. |
 | [`trust-model.md`](trust-model.md) | Short audit-doctrine framing: why an independent verifier is structurally required, and the four precedents (Big 4 / NRSRO / Web PKI / EU Notified Bodies). | Informative. |
 | [`regulatory-export-attestation.md`](regulatory-export-attestation.md) | How an auditor checks a regulatory compliance export: the seal, the signed attestation, key pinning, the verdicts, and what `VERIFIED` does and does not cover. | Informative. |
+| [`evidence-package-v1.md`](evidence-package-v1.md) | The evidence package format, version 1: the archive, its canonical JSON, the manifest, records and signature, and the 13-step check. Separate from the wire spec. | ✅ Normative for evidence packages. |
+| [`evidence-package-review.md`](evidence-package-review.md) | How a reviewer checks an evidence package: getting the key, reading the report, and what a pass does and does not show. | Informative. |
 | [`readers/`](readers/) | Per-provider reader guides (Anthropic first; more planned). Each reader doc maps a provider audit-log schema onto the wire spec. | Informative. |
 
 ## Audience

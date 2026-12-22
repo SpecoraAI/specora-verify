@@ -154,6 +154,13 @@ specora-verify regulatory-export verify export.json \
     --public-keys-json keys.json \
     --expect-fingerprint <sha256>
 
+# Check an evidence package: every file and record, the counts, and the signature,
+# with the key id and fingerprint Specora gave you separately
+specora-verify package verify package.zip \
+    --public-key specora-key.pem \
+    --key-id <key id> \
+    --expect-fingerprint <sha256>
+
 # Produce an archival verification receipt for an auditor
 specora-verify emit-receipt \
     --artifact artifact.json \
@@ -166,6 +173,14 @@ Without `--revocation-list`, the signing key's trust is unknown, so `verify`
 prints `WARN` and exits `1`, and `emit-receipt` writes a receipt whose
 `result` is `WARN` (verdict `VERIFIED_LIMITED`) and also exits `1`. Every
 receipt states its `verdict` and the `limitations` that apply.
+
+An evidence package accounts for the requests Specora's proxy recorded for one
+AI agent in one period, gaps included. `package verify` shows those gaps and
+the package's own list of limitations. A pass means the package is intact and
+was signed with the key you gave. It does not mean that every request was
+captured or that any control works. The
+[reviewer guide](docs/evidence-package-review.md) says how to get the key and
+what to check yourself.
 
 `bundle verify` checks that every file the manifest lists is in the archive
 with the listed hash and size, and that the archive holds no file the manifest
@@ -400,6 +415,8 @@ The [Evidence Source API](docs/openapi/evidence-source-v1.yaml) (OpenAPI 3.1) de
 - **Trust model:** [docs/trust-model.md](docs/trust-model.md)
 - **Golden vectors guide:** [docs/vectors.md](docs/vectors.md)
 - **Verifying a regulatory compliance export:** [docs/regulatory-export-attestation.md](docs/regulatory-export-attestation.md)
+- **Checking an evidence package (reviewer guide):** [docs/evidence-package-review.md](docs/evidence-package-review.md)
+- **Evidence package format, version 1:** [docs/evidence-package-v1.md](docs/evidence-package-v1.md)
 - **Reader reference:** [docs/readers/](docs/readers/)
 - **Known limitations:** [docs/known-limitations.md](docs/known-limitations.md)
 - **Evidence Source API (not served yet):** [docs/openapi/evidence-source-v1.yaml](docs/openapi/evidence-source-v1.yaml)

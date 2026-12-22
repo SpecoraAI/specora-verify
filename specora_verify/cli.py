@@ -45,6 +45,8 @@ Usage:
         [--s3-prefix URL] [--quorum N]
     specora-verify regulatory-export verify <file>
         (--public-key-file <key> | --public-keys-json <keys.json>) [--expect-fingerprint SHA256]
+    specora-verify package verify <file> --public-key <key> --key-id <id>
+        [--expect-fingerprint SHA256]
 
 Global Options:
     --ci                        CI mode: map WARN exit code to FAIL (exit 2)
@@ -1839,6 +1841,50 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # package command: check an evidence package. Offline only.
+    package_parser = subparsers.add_parser(
+        "package",
+        help="Evidence package operations",
+    )
+    package_sub = package_parser.add_subparsers(dest="package_command")
+    package_verify = package_sub.add_parser(
+        "verify",
+        help=(
+            "Check an evidence package (format version 1) against the issuer's public key: "
+            "files, hashes, records, counts, numbering and signature (offline)"
+        ),
+    )
+    package_verify.add_argument(
+        "file",
+        type=_path_value,
+        help="Evidence package .zip file",
+    )
+    package_verify.add_argument(
+        "--public-key",
+        type=_input_path,
+        required=True,
+        help=(
+            "The issuer's Ed25519 public key file (PEM, base64 or 64 hex characters), "
+            "obtained separately from the package"
+        ),
+    )
+    package_verify.add_argument(
+        "--key-id",
+        required=True,
+        metavar="ID",
+        help="The key id that was given to you with that public key",
+    )
+    package_verify.add_argument(
+        "--max-uncompressed-bytes",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Refuse an archive larger than N bytes, or whose entries declare more than "
+            "N bytes in total uncompressed (default 1073741824, which is 1 GiB)."
+        ),
+    )
+
     # Commands that verify with a caller-supplied key accept a fingerprint pin.
     for key_parser in (
         verify_parser,
@@ -1856,6 +1902,7 @@ def build_parser() -> argparse.ArgumentParser:
         read_openai,
         read_langsmith,
         run_parser,
+        package_verify,
     ):
         _add_expect_fingerprint(key_parser, "--public-key")
     _add_expect_fingerprint(aid_verify, "--issuer-key-hex, --issuer-key-file or --issuer-url")
@@ -2268,6 +2315,7 @@ _VERDICT_COMMANDS = frozenset(
         "stp certify vectors verify",
         "agent-identity verify",
         "regulatory-export verify",
+        "package verify",
     }
 )
 
@@ -3413,6 +3461,95 @@ def cmd_regulatory_export_verify(args: argparse.Namespace) -> int:
         _note_limitations(args, *result.limitations)
         return EXIT_WARN
     return EXIT_FAIL
+
+
+def cmd_package_verify(args: argparse.Namespace) -> int:
+    """Handle: specora-verify package verify <file> --public-key <key> --key-id <id>
+
+    A package that passes every step of docs/evidence-package-v1.md section 9
+    is VERIFIED (exit 0) under a key pinned with --expect-fingerprint, and
+    VERIFIED_LIMITED (key_not_pinned, exit 1) under a key that is not. A
+    package that fails a step is FAILED (exit 2). A missing or unreadable
+    file, or a key that cannot be used, is ERROR (exit 3), and a missing
+    crypto extra is NOT_VERIFIED (exit 3).
+    """
+    from specora_verify.errors import CryptoUnavailableError, VerificationError
+    from specora_verify.evidence_package import verify_evidence_package
+    from specora_verify.key_source import attach_key_source
+    from specora_verify.output import format_evidence_package_result
+    from specora_verify.signature import require_crypto
+    from specora_verify.validators.bundle import DEFAULT_MAX_UNCOMPRESSED_BYTES
+
+    def error(message: str, code: str) -> int:
+        print(
+            format_error(
+                f"{message}. Nothing was verified.",
+                output_format=args.format,
+                code=code,
+                verdict="ERROR",
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    if not args.key_id:
+        return error("--key-id is empty; give the key id that came with the key", "USAGE_ERROR")
+    limit = args.max_uncompressed_bytes
+    if limit is None:
+        limit = DEFAULT_MAX_UNCOMPRESSED_BYTES
+    elif limit < 1:
+        return error(
+            f"--max-uncompressed-bytes must be a positive number of bytes, got {limit}",
+            "USAGE_ERROR",
+        )
+    if not args.file.exists():
+        return error(f"File not found: {args.file}", "FILE_NOT_FOUND")
+    if not args.file.is_file():
+        return error(
+            f"{args.file} is not a regular file; package verify takes an evidence package "
+            ".zip file",
+            "USAGE_ERROR",
+        )
+
+    # A missing crypto extra is NOT_VERIFIED before any input is judged.
+    require_crypto()
+
+    key_data = _read_input_once(args, args.public_key, "--public-key")
+    if isinstance(key_data, int):
+        return key_data
+    if b"PRIVATE KEY" in key_data:
+        return error(
+            "The --public-key file holds a private key. Give this command the public key only",
+            "KEY_LOAD_ERROR",
+        )
+    key_source = _caller_key_source(args, key_data, "--public-key", pin_required=True)
+    if isinstance(key_source, int):
+        return key_source
+
+    try:
+        result = verify_evidence_package(
+            args.file,
+            public_key=key_data,
+            key_id=args.key_id,
+            max_uncompressed_bytes=limit,
+        )
+    except CryptoUnavailableError:
+        raise
+    except VerificationError as exc:
+        return error(f"The --public-key key cannot be used: {exc.message}", "KEY_LOAD_ERROR")
+    except OSError as exc:
+        return error(f"Cannot read {args.file}: {exc.strerror or exc}", "FILE_READ_ERROR")
+
+    print(
+        attach_key_source(
+            format_evidence_package_result(
+                result, output_format=args.format, file_path=str(args.file)
+            ),
+            key_source,
+            args.format,
+        )
+    )
+    return EXIT_PASS if result.valid else EXIT_FAIL
 
 
 def cmd_anchor_vectors_verify(args: argparse.Namespace) -> int:
@@ -6376,6 +6513,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif args.command == "regulatory-export":
         if args.regulatory_export_command == "verify":
             exit_code = cmd_regulatory_export_verify(args)
+        else:
+            exit_code = _incomplete_command(args, parser)
+    elif args.command == "package":
+        if args.package_command == "verify":
+            exit_code = cmd_package_verify(args)
         else:
             exit_code = _incomplete_command(args, parser)
     else:

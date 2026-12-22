@@ -19,6 +19,7 @@ from specora_verify.jsonload import DuplicateKeyError, loads_strict
 from specora_verify.validators.extract import ExtractionError, extract_scanned
 from specora_verify.validators.zipscan import EntryDigest, scan_archive
 from specora_verify.verdict import (
+    ERROR,
     FAILED,
     LIMIT_NOT_AUTHENTICATED,
     NO_EVIDENCE,
@@ -96,6 +97,9 @@ class BundleVerificationResult:
     # True when the verdict allowed extraction and it was attempted, so an
     # extraction_error is an operational error, not a refusal.
     extraction_attempted: bool = field(default=False, repr=False, compare=False)
+    # True when the file is an evidence package, which is another format with
+    # its own command. No bundle check applies to it, so the verdict is ERROR.
+    is_evidence_package: bool = False
 
     @property
     def no_evidence(self) -> bool:
@@ -104,6 +108,8 @@ class BundleVerificationResult:
 
     @property
     def verdict(self) -> str:
+        if self.is_evidence_package:
+            return ERROR
         if self.no_evidence:
             return NO_EVIDENCE
         if not self.valid:
@@ -288,6 +294,19 @@ def verify_bundle(
         return result
     names = scan.names
     digests = scan.digests
+
+    # An evidence package also holds a manifest.json, in another format.
+    # Imported here because that package reads archives with zipscan too.
+    from specora_verify.evidence_package.archive import evidence_package_schema
+
+    if evidence_package_schema(raw, scan) is not None:
+        result.valid = False
+        result.is_evidence_package = True
+        result.errors.append(
+            "This file is a Specora evidence package, not a proof bundle. Nothing was verified. "
+            "Check it with: specora-verify package verify <file> --public-key <key> --key-id <id>"
+        )
+        return result
 
     # Check for manifest.json
     if MANIFEST_NAME not in digests:

@@ -41,6 +41,7 @@ from specora_verify.verdict import NO_EVIDENCE, VERIFIED_LIMITED
 from specora_verify.verdict import describe as describe_verdict
 
 if TYPE_CHECKING:
+    from specora_verify.evidence_package import EvidencePackageResult
     from specora_verify.regulatory_export import RegulatoryExportVerificationResult
     from specora_verify.signature import KeyInfo, SignatureVerificationResult
     from specora_verify.validators.external_anchor import (
@@ -2081,6 +2082,39 @@ def format_regulatory_export_result(
         )
     lines.append(DIVIDER)
     return "\n".join(lines)
+
+
+def format_evidence_package_result(
+    result: EvidencePackageResult,
+    *,
+    output_format: str = "text",
+    file_path: str = "",
+) -> str:
+    """Format an evidence package verification result.
+
+    Args:
+        result: Result of ``verify_evidence_package``
+        output_format: "text" or "json"
+        file_path: Path to the package (for display)
+
+    Returns:
+        Formatted string output
+    """
+    if output_format == "json":
+        return json.dumps({**result.to_dict(), "file": file_path}, indent=2)
+
+    from specora_verify.evidence_package.report import text_lines
+
+    return "\n".join(
+        [
+            DIVIDER,
+            "SPECORA EVIDENCE PACKAGE VERIFICATION",
+            DIVIDER,
+            f"File:           {file_path}",
+            *text_lines(result),
+            DIVIDER,
+        ]
+    )
 
 
 # The command line states the run's final verdict at the end of every text
