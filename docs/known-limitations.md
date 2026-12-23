@@ -5,7 +5,7 @@ its exit code. This page lists the cases where it behaves in a way you might
 not expect. None of them can turn a failed check into a pass: in each case
 the verdict and exit code still come from the checks, or the run ends by a
 signal and reports no verdict at all. The signal, output and platform cases
-were first listed for 2.0.0 and still apply in 2.2.0; we plan to address them
+were first listed for 2.0.0 and still apply in 2.3.0; we plan to address them
 in later 2.x releases. The regulatory export and evidence package cases
 describe what those checks cover by design.
 
