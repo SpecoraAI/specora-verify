@@ -266,11 +266,13 @@ def limitations(*more: dict[str, Any]) -> dict[str, Any]:
 # Defined after the first packages were published, which stay as they are.
 POLICY_CHECK_LIMITATION = {
     "code": "policy_check_error_did_not_stop_request",
-    "text": "A record without the check `governance_policy_record` was not compared with the "
-    "organization's governance policies. That check never stops a request. If its result is "
-    "`error`, it failed or took too long, and whether the request met the policies is not known. "
-    "If its result is `violation_recorded` with `event_write` set to `not_confirmed`, the "
-    "violation was found, but the separate policy event may be missing.",
+    "text": "A record with the outcome `abandoned` carries no checks, so it does not show whether "
+    "the request was compared with the organization's governance policies. Any other "
+    "record without the check `governance_policy_record` was not compared with them. That "
+    "check never stops a request. If its result is `error`, it failed or took too long, "
+    "and whether the request met the policies is not known. If its result is "
+    "`violation_recorded` with `event_write` set to `not_confirmed`, the violation was "
+    "found, but the separate policy event may be missing.",
 }
 
 
