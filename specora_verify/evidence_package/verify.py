@@ -225,6 +225,7 @@ LIMITATION_CODES_V1 = frozenset(
         "self_reported_not_observed",
         "executions_without_context_not_matched",
         "no_control_assessment",
+        "policy_check_error_did_not_stop_request",
     }
 )
 

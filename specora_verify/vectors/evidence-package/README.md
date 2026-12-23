@@ -9,6 +9,7 @@ Synthetic packages for `specora-verify package verify`, format version 1. The or
 | `valid/normal.zip` | Three sealed requests and one self-reported execution. |
 | `valid/two-gaps.zip` | Seven requests with every outcome: three sealed, one denied, one provider error, and two gaps (one `seal_failed`, one `abandoned`). One attempt number in the window belongs to another agent. Two self-reported executions. It corrects an earlier package. |
 | `valid/zero.zip` | A signed statement that no request was received. |
+| `valid/policy-check.zip` | Three sealed requests: one without the check `governance_policy_record`, one where it has the result `error`, and one where it has `violation_recorded` with `event_write` set to `not_confirmed`. Its `limitations.json` has the item that explains them. |
 | `tampered/*.zip` | Ten packages that must fail. Each is `two-gaps.zip` with one change; `expected.json` says which, and the step and code of the failure. |
 | `keys/test-signing-key.pub.pem` | The public key that signed every package here. Key id `evidence-package-vector-test-key`. |
 | `keys/wrong-key.pub.pem` | A second key that signed nothing, for the wrong-key case. Key id `evidence-package-vector-wrong-key`. |

@@ -52,7 +52,7 @@ vectors/
 │   ├── public-key.pem             (the active key as PEM)
 │   └── README.md
 ├── evidence-package/
-│   ├── valid/                     (three packages that pass)
+│   ├── valid/                     (four packages that pass)
 │   ├── tampered/                  (ten packages that must fail)
 │   ├── keys/                      (public test keys: the signer's and a wrong one)
 │   ├── expected.json              (expected counts and failures)

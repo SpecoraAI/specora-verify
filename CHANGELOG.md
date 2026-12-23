@@ -9,6 +9,17 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Evidence package limitation code `policy_check_error_did_not_stop_request`:
+  `package verify` now lists it as a code that version 1 defines. It says how
+  to read the policy check in a request's record. The format version does not
+  change. Version 2.2.0 also accepts a package with this code, shows its text
+  in full and marks the code as one it does not know.
+- Vector `evidence-package/valid/policy-check.zip`: three sealed requests,
+  one without the policy check, one where it has the result `error`, and one
+  with a violation whose separate event is not confirmed.
+
 ## [2.2.0] - 2026-12-22
 
 **Before you check a real evidence package:** you need the signer's public

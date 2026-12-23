@@ -22,6 +22,23 @@
       "population_statement": "requests_received",
       "supersedes_package_id": null
     },
+    "policy-check": {
+      "proxy_attempts": {
+        "abandoned": 0,
+        "denied": 0,
+        "denied_by_reason": {},
+        "gaps": 0,
+        "gaps_by_reason": {},
+        "provider_error": 0,
+        "provider_error_by_reason": {},
+        "seal_failed": 0,
+        "sealed": 3,
+        "total": 3
+      },
+      "self_reported": 0,
+      "population_statement": "requests_received",
+      "supersedes_package_id": null
+    },
     "two-gaps": {
       "proxy_attempts": {
         "abandoned": 1,
