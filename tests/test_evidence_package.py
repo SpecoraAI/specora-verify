@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -29,7 +30,7 @@ import pytest
 from specora_verify.errors import VerificationError
 from specora_verify.evidence_package import verify_evidence_package
 from specora_verify.evidence_package.canonical import canonical_bytes
-from specora_verify.evidence_package.verify import VerifiedPackage
+from specora_verify.evidence_package.verify import LIMITATION_CODES_V1, VerifiedPackage
 from tests.evidence_package_build import (
     ALL_FILES,
     EXPECTED,
@@ -92,7 +93,7 @@ def gap_records(gap_files) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 def test_every_vector_is_covered() -> None:
     assert {p.stem for p in (VECTORS / "valid").glob("*.zip")} == set(EXPECTED["valid"])
     assert {p.stem for p in (VECTORS / "tampered").glob("*.zip")} == set(EXPECTED["tampered"])
-    assert len(EXPECTED["valid"]) == 3
+    assert len(EXPECTED["valid"]) == 4
     assert len(EXPECTED["tampered"]) >= 8
 
 
@@ -814,6 +815,32 @@ def test_unknown_limitation_code_is_shown_not_refused(gap_files, rebuilder) -> N
     result = resigned(rebuilder, gap_files, limitations_bytes=canonical_bytes(lim))
     assert isinstance(result, VerifiedPackage)
     assert result.unknown_limitation_codes == ["new_in_a_later_release"]
+
+
+def test_the_format_document_lists_every_limitation_code() -> None:
+    text = (Path(__file__).resolve().parents[1] / "docs" / "evidence-package-v1.md").read_text(
+        encoding="utf-8"
+    )
+    section = text.split("## 8. `limitations.json`")[1].split("\n## 9.")[0]
+    listed = re.findall(r"^\| `([a-z_]+)` \|", section, flags=re.MULTILINE)
+    assert sorted(listed) == sorted(LIMITATION_CODES_V1)
+
+
+def test_the_policy_check_vector_carries_every_limitation_code_and_case() -> None:
+    package = read_zip(VECTORS / "valid" / "policy-check.zip")
+    result = check(package, public_key(TEST_KEY_PATH), TEST_KEY_ID)
+    assert isinstance(result, VerifiedPackage)
+    assert {i["code"] for i in result.limitations["items"]} == LIMITATION_CODES_V1
+    assert result.unknown_limitation_codes == []
+    cases = [
+        [
+            (c["result"], c.get("event_write"))
+            for c in record["authorization"]["checks"]
+            if c["name"] == "governance_policy_record"
+        ]
+        for record in lines_of(package[PROXY])
+    ]
+    assert cases == [[], [("error", None)], [("violation_recorded", "not_confirmed")]]
 
 
 def test_zero_package_with_a_record_resigned_fails(rebuilder) -> None:

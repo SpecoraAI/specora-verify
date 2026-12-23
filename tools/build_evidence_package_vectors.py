@@ -205,7 +205,7 @@ def self_reported(ledger: Ledger, n: int, at: datetime, sealed: bool) -> dict[st
     }
 
 
-def limitations() -> dict[str, Any]:
+def limitations(*more: dict[str, Any]) -> dict[str, Any]:
     items: list[dict[str, Any]] = [
         {
             "code": "population_is_requests_received_by_proxy",
@@ -260,7 +260,18 @@ def limitations() -> dict[str, Any]:
             "correct.",
         },
     ]
-    return {"schema": "specora.evidence-package-limitations/v1", "items": items}
+    return {"schema": "specora.evidence-package-limitations/v1", "items": [*items, *more]}
+
+
+# Defined after the first packages were published, which stay as they are.
+POLICY_CHECK_LIMITATION = {
+    "code": "policy_check_error_did_not_stop_request",
+    "text": "A record without the check `governance_policy_record` was not compared with the "
+    "organization's governance policies. That check never stops a request. If its result is "
+    "`error`, it failed or took too long, and whether the request met the policies is not known. "
+    "If its result is `violation_recorded` with `event_write` set to `not_confirmed`, the "
+    "violation was found, but the separate policy event may be missing.",
+}
 
 
 def jsonl(records: list[dict[str, Any]]) -> bytes:
@@ -299,6 +310,7 @@ def package(
     supersedes: str | None = None,
     reason: str | None = None,
     edit: Callable[[dict[str, Any]], None] | None = None,
+    more_limitations: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, bytes]:
     """The five files of a signed package. ``edit`` changes the manifest before signing."""
     for records in (proxy, reported):
@@ -311,7 +323,7 @@ def package(
         return dict(Counter(r["outcome_reason"] for r in proxy if r["outcome"] in wanted))
 
     files = {
-        LIMITATIONS: canonical(limitations()),
+        LIMITATIONS: canonical(limitations(*more_limitations)),
         PROXY: jsonl(proxy),
         SELF: jsonl(reported),
     }
@@ -443,6 +455,26 @@ def zero() -> dict[str, bytes]:
     return package("zero", datetime(2026, 1, 14, 9, tzinfo=UTC), [], [], None)
 
 
+def policy_check() -> dict[str, bytes]:
+    """The three cases the policy check limitation describes, each on a sealed request."""
+    start = datetime(2026, 1, 15, 9, tzinfo=UTC)
+    ledger = Ledger()
+    results: list[dict[str, Any] | None] = [
+        None,
+        {"result": "error", "mode": "record_only", "reason": "evaluation_failed"},
+        {"result": "violation_recorded", "mode": "record_only", "event_write": "not_confirmed"},
+    ]
+    proxy = []
+    for seq, result in enumerate(results, start=201):
+        record = attempt(ledger, seq, start + timedelta(minutes=5 * (seq - 200)), "sealed")
+        if result is not None:
+            record["authorization"]["checks"].append({"name": "governance_policy_record", **result})
+        proxy.append(record)
+    return package(
+        "policy-check", start, proxy, [], (201, 203), more_limitations=(POLICY_CHECK_LIMITATION,)
+    )
+
+
 def _replace_once(data: bytes, old: bytes, new: bytes) -> bytes:
     if data.count(old) != 1:
         raise SystemExit(f"expected exactly one {old!r}")
@@ -558,7 +590,12 @@ def expected(valid: dict[str, dict[str, bytes]], fingerprint: str, wrong: str) -
 
 
 def build() -> dict[str, bytes]:
-    valid = {"normal": normal(), "two-gaps": two_gaps(), "zero": zero()}
+    valid = {
+        "normal": normal(),
+        "policy-check": policy_check(),
+        "two-gaps": two_gaps(),
+        "zero": zero(),
+    }
     pem, fingerprint = public_key(TEST_KEY_SEED)
     wrong_pem, wrong = public_key(WRONG_KEY_SEED)
     changed = tampered()

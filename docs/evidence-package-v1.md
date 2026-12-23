@@ -353,6 +353,7 @@ between entries.
 | `self_reported_not_observed` | | Self-reported executions were not observed by the issuer. |
 | `executions_without_context_not_matched` | | Older execution records without a declared agent cannot be matched to a scope and are not counted. |
 | `no_control_assessment` | | No control mapping, score or verdict. |
+| `policy_check_error_did_not_stop_request` | | How to read the check `governance_policy_record` in a record's `authorization`. A record without it was not compared with the organization's governance policies. The check never stops a request. Result `error`: whether the request met the policies is not known. Result `violation_recorded` with `event_write` set to `not_confirmed`: the violation was found, but the separate policy event may be missing. |
 
 A verifier MUST check that the file is canonical, has this schema and that every item has a string `code`. A
 verifier SHOULD show every item to its user.
@@ -427,6 +428,7 @@ Valid packages (MUST pass):
 | `valid/normal.zip` | Three sealed requests and one self-reported execution. |
 | `valid/two-gaps.zip` | Three sealed requests, one denial, one provider error, one `seal_failed` gap, one `abandoned` gap, an attempt of another agent in the window, two self-reported executions, and a correction naming a predecessor. |
 | `valid/zero.zip` | A signed statement that zero requests were received. |
+| `valid/policy-check.zip` | Three sealed requests: one without the check `governance_policy_record`, one with its result `error`, and one with `violation_recorded` and `event_write` set to `not_confirmed`. |
 
 Tampered packages (MUST fail; each is `two-gaps.zip` with one change):
 
