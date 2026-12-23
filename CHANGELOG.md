@@ -9,6 +9,11 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
+You still need the signer's public key to check a real evidence package. The
+note at the start of 2.2.0 applies to this release too.
+
 ### Added
 
 - Evidence package limitation code `policy_check_error_did_not_stop_request`:
