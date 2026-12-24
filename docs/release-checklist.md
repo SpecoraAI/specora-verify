@@ -57,17 +57,15 @@ python tools/qa/check_l1_distribution.py
 
 ### Post-publish verification a third party should be able to do
 
-- [ ] The job `check published files` in the tag run is green. It downloads the
-      release files and checks all five with `python -m specora_verify.release`.
+- [ ] Before you announce the release: the job `check published files` in the
+      tag run is green. It downloads the release files and checks all five with
+      `python -m specora_verify.release`.
       It shows that this repository's release workflow signed each file at
       this tag. It does not show that the code is free of faults: the tests
       and vectors above are for that.
       If the job is not green, the run opens an issue and assigns the person
-      who pushed the tag. Read the log of the job. `Could not check` means that
-      a download or the Sigstore service failed: run the job again, and close
-      the issue once it is green. `Verified:  NO` is about a file that is
-      already public: follow [release-rollback.md](release-rollback.md), and
-      keep the cause out of the public issue.
+      who pushed the tag. Go to
+      [When the tag run is not green](#when-the-tag-run-is-not-green).
 - [ ] `pip download specora-verify --no-deps` succeeds and the wheel installs.
 - [ ] `sigstore verify identity` (or `cosign verify-blob`) succeeds against the
       published `.sigstore.json` bundle for each binary, using the GitHub Actions
@@ -76,6 +74,43 @@ python tools/qa/check_l1_distribution.py
       match the tagged source (no supply-chain drift).
 - [ ] `specora-verify vectors verify`, run from the installed artifact, prints
       `Status: PASS` and ends with `Verdict: VERIFIED`.
+
+### When the tag run is not green
+
+First find out whether a file is bad. Open the job `check published files`:
+
+- **It has no steps.** It was skipped or cancelled, so no file was checked. A
+  job before it did not finish, often because no macOS runner was free. This
+  says nothing about the files.
+- **The log says `Could not check`.** A download or the Sigstore service failed.
+  This says nothing about the files either.
+- **The log says `Verified:  NO`.** Do not run anything again. The file is
+  already public: follow [release-rollback.md](release-rollback.md), and keep
+  the cause out of the public issue.
+- **The log ends with fewer than `5 files checked`.** A file is missing from the
+  GitHub release. Look at the job that builds it.
+
+Unless a file is bad, the next step is **Re-run failed jobs** on the tag run
+(`gh run rerun RUN_ID --failed`). It runs the jobs that failed or were cancelled
+and every job that depends on them. Jobs that were green do not run again. Do
+not run the check job alone: a binary that was never built would still be
+missing.
+
+**This button can publish.** Look at the job `release` and its step
+`Publish to PyPI` before you press it:
+
+| Job `release` | What is public now | What **Re-run failed jobs** does |
+|---|---|---|
+| Green | PyPI and the GitHub release | Publishes nothing on PyPI, because `release` does not run again. A binary that was missing is built, signed and added to the GitHub release. Then the files are checked. |
+| Skipped, or stopped before `Publish to PyPI` | Nothing on PyPI | **Publishes the release.** Once `test` and `security` are green, `release` uploads to PyPI and creates the GitHub release. Nobody is asked again. Press it only if you want the release out now. |
+| Red, with `Publish to PyPI` green | The version on PyPI. The wheel and the source archive may be missing from the GitHub release | Do not press it. The job would build the two files again, and they would differ from the published ones. PyPI refuses a second file of the same name, so the job stops there. Publish the next patch version instead ([release-rollback.md](release-rollback.md), step 3). |
+| Red in `Publish to PyPI` itself | Look at `pypi.org/project/specora-verify` | If any file of this version is there, use the row above. If none is there, use the row "Skipped, or stopped before". |
+
+Do not use **Re-run all jobs** once a release is public. PyPI refuses the upload,
+but the macOS and Windows jobs would replace their published binaries with new
+builds.
+
+Close the issue once `check published files` is green.
 
 ## L2 — Claim-accuracy (docs must match availability)
 

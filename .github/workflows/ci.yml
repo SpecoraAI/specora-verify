@@ -343,7 +343,9 @@ jobs:
 
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-            The next steps are in `docs/release-checklist.md`, under "Post-publish verification". Please do not discuss a cause here.
+            If that job has no steps, no file was checked: a job before it did not finish, for example because no runner was free. This alone does not mean that a file is bad.
+
+            Before you run a job again, read "When the tag run is not green" in `docs/release-checklist.md`, because a second run can publish. Please do not discuss a cause here.
         run: |
           number=$(gh issue list --state open --limit 200 --json number,title \
             --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
