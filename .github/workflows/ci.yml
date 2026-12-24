@@ -8,6 +8,8 @@
 #   3. `release` — runs on tag push (v*). Builds sdist + wheel + standalone
 #      binaries, signs them with Sigstore (keyless, via GitHub OIDC),
 #      publishes to PyPI via trusted publishing, publishes a GitHub Release.
+#   4. `published-files`: runs last on tag push. Downloads the files of the
+#      GitHub Release and checks each one the way a reader would.
 #
 # A separate CodeQL workflow (.github/workflows/codeql.yml) runs deeper SAST
 # on a schedule and on PRs.
@@ -278,3 +280,38 @@ jobs:
           files: |
             specora-verify-windows-x86_64.exe
             specora-verify-windows-x86_64.exe.sigstore.json
+
+  # ---------------------------------------------------------------------------
+  # 4. After the release: download what was published and check every file with
+  # `python -m specora_verify.release`. The files are public by now, so a
+  # failure withdraws nothing: it turns the run red. What to do then is in
+  # docs/release-checklist.md. This job cannot sign or publish.
+  # ---------------------------------------------------------------------------
+  published-files:
+    name: check published files
+    needs: [release, binary-macos, binary-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[sigstore]"
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --dir published
+      - name: Check every file
+        # wheel, sdist and three standalone binaries
+        run: |
+          failed=0
+          count=0
+          for file in published/*; do
+            case "$file" in *.sigstore.json) continue ;; esac
+            count=$((count + 1))
+            python -m specora_verify.release "${GITHUB_REF_NAME#v}" --artifact "$file" || failed=1
+          done
+          echo "$count files checked"
+          [ "$count" -eq 5 ] && [ "$failed" -eq 0 ]

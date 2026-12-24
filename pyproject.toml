@@ -57,7 +57,7 @@ fetchers = [
     "defusedxml>=0.7.1",
 ]
 sigstore = [
-    "sigstore>=3.0.0",
+    "sigstore>=4.0.0",
 ]
 all = [
     "cryptography>=41.0.0",
@@ -65,7 +65,7 @@ all = [
     "httpx>=0.27.0",
     "dnspython>=2.4.0",
     "defusedxml>=0.7.1",
-    "sigstore>=3.0.0",
+    "sigstore>=4.0.0",
 ]
 dev = [
     "pytest>=7.0.0",
@@ -84,7 +84,7 @@ dev = [
     "dnspython>=2.4.0",
     "defusedxml>=0.7.1",
     "types-defusedxml>=0.7.0",
-    "sigstore>=3.0.0",
+    "sigstore>=4.0.0",
 ]
 
 [project.scripts]

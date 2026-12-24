@@ -9,6 +9,26 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `python -m specora_verify.release [version] --artifact FILE` checks a
+  downloaded release file against its published Sigstore bundle, which it reads
+  from beside the file or fetches from the GitHub release. `--artifact` is now
+  required, and a `checksums.txt` is no longer used. Exit code 2 means that the
+  check could not run. The JSON output has `artifact`, `sha256` and
+  `bundle_source` in place of `checksum_valid` and `signature_valid`.
+- The `sigstore`, `all` and `dev` extras need `sigstore` 4.0 or newer, which
+  reads the bundles that this project publishes.
+- The release workflow ends with a job that checks every published file with
+  this command.
+- The installation guide describes the command and uses the published name of
+  the bundles, `<file name>.sigstore.json`.
+
+### Removed
+
+- From `specora_verify.release`: `fetch_release_checksums`,
+  `verify_file_checksum` and `verify_current_installation`.
+
 ## [2.3.0] - 2026-12-24
 
 You still need the signer's public key to check a real evidence package. The

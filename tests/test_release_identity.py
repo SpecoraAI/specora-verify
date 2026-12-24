@@ -62,3 +62,14 @@ def test_pinned_workflow_triggers_on_the_expected_tag_scheme() -> None:
         "pinned workflow does not appear to trigger on v* tags — identity "
         "pattern and workflow trigger have diverged"
     )
+
+
+def test_the_release_run_checks_the_published_files() -> None:
+    """The last job of a tag run uses the check a reader would use, and it can
+    neither sign nor publish."""
+    workflow_text = (REPO_ROOT / release.SIGSTORE_WORKFLOW_PATH).read_text(encoding="utf-8")
+    job = workflow_text.split("\n  published-files:\n", 1)[1]
+    assert "needs: [release, binary-macos, binary-windows]" in job
+    assert "python -m specora_verify.release" in job
+    assert "contents: read" in job
+    assert "write" not in job
