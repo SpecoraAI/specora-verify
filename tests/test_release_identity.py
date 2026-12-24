@@ -68,8 +68,17 @@ def test_the_release_run_checks_the_published_files() -> None:
     """The last job of a tag run uses the check a reader would use, and it can
     neither sign nor publish."""
     workflow_text = (REPO_ROOT / release.SIGSTORE_WORKFLOW_PATH).read_text(encoding="utf-8")
-    job = workflow_text.split("\n  published-files:\n", 1)[1]
+    job, issue_job = workflow_text.split("\n  published-files:\n", 1)[1].split(
+        "\n  published-files-issue:\n", 1
+    )
     assert "needs: [release, binary-macos, binary-windows]" in job
     assert "python -m specora_verify.release" in job
     assert "contents: read" in job
-    assert "write" not in job
+    assert ": write" not in job
+    assert "secrets." not in job + issue_job
+
+    # A check that does not end green reaches a person. That job can write
+    # issues and nothing else.
+    assert "needs.published-files.result != 'success'" in issue_job
+    assert issue_job.count(": write") == 1
+    assert "issues: write" in issue_job

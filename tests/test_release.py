@@ -12,6 +12,10 @@ import hashlib
 import http.client
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -20,6 +24,7 @@ import pytest
 
 from specora_verify import release
 
+ROOT = Path(__file__).resolve().parents[1]
 VERSION = "2.3.0"
 WHEEL = "specora_verify-2.3.0-py3-none-any.whl"
 WHEEL_SHA256 = "cc7c9e2088768071e4953440d5f82c489f456f479eabade5f0a1531b8e322a3f"
@@ -104,8 +109,6 @@ def test_an_old_sigstore_package_means_could_not_check(monkeypatch: pytest.Monke
 def test_no_sigstore_package_means_could_not_check(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import sys
-
     monkeypatch.setitem(sys.modules, "sigstore.models", None)
     artifact = tmp_path / WHEEL
     artifact.write_bytes(b"wheel")
@@ -263,6 +266,40 @@ def test_a_version_that_is_none_is_exit_3(
 ) -> None:
     assert release.main([version, "--artifact", str(artifact)]) == 3
     assert requests["urls"] == []
+
+
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    return subprocess.run(
+        [sys.executable, "-m", "specora_verify.release", *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_command_exits_1_for_a_changed_file(artifact: Path) -> None:
+    """The real command, with the real bundle beside a file that is not the wheel."""
+    pytest.importorskip("sigstore")
+    shutil.copy(BUNDLE, artifact.with_name(BUNDLE.name))
+    run = _run(VERSION, "--artifact", str(artifact), "--offline")
+    assert run.returncode == 1, run.stderr
+    assert run.stdout.endswith("Verified:  NO\n")
+
+
+def test_the_command_exits_2_when_it_cannot_check(artifact: Path) -> None:
+    run = _run(VERSION, "--artifact", str(artifact), "--offline")
+    assert (run.returncode, run.stdout) == (2, "")
+    assert run.stderr.startswith("Could not check: ")
+
+
+@pytest.mark.parametrize("args", [(), (VERSION,), (VERSION, "--offline"), ("--format", "json")])
+def test_the_command_exits_3_when_no_file_is_named(args: tuple[str, ...]) -> None:
+    run = _run(*args)
+    assert (run.returncode, run.stdout) == (3, "")
+    assert "--artifact" in run.stderr
 
 
 def test_help_is_exit_0() -> None:

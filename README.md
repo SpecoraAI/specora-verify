@@ -87,7 +87,7 @@ chmod +x specora-verify-linux-x86_64
 ./specora-verify-linux-x86_64 --version
 ```
 
-macOS (`darwin-arm64`, `darwin-x86_64`) and Windows (`windows-x86_64.exe`) builds are available from the same release page.
+Builds for macOS on Apple Silicon (`darwin-arm64`) and for Windows (`windows-x86_64.exe`) are on the same release page. On a Mac with an Intel processor, install with `pip` or Homebrew instead.
 
 ### From source
 

@@ -99,10 +99,13 @@ chmod +x specora-verify-linux-x86_64
 ./specora-verify-linux-x86_64 --version
 ```
 
-### macOS (Apple Silicon and Intel)
+### macOS (Apple Silicon)
 
-Replace `linux-x86_64` with `darwin-arm64` or `darwin-x86_64`. The
-verification step is identical.
+Replace `linux-x86_64` with `darwin-arm64`. The verification step is
+identical.
+
+There is no standalone binary for Macs with an Intel processor. Install with
+`pip` or Homebrew there, as shown above.
 
 ### Windows (x86_64)
 
@@ -119,33 +122,41 @@ does not phone home — once installed, it runs purely on local input.
 
 ## Check a downloaded release file
 
-With Python on the machine, `specora-verify` can check any file of a release
-(wheel, source archive or standalone binary) against its Sigstore bundle:
+Before you rely on a downloaded file, you may want to know that it is the one
+this project published. If you have Python, one command checks any file of a
+release (wheel, source archive or standalone binary):
 
 ```bash
 pip install "specora-verify[sigstore]"
 python -m specora_verify.release 2.3.0 --artifact specora-verify-linux-x86_64
 ```
 
-This needs a `specora-verify` later than 2.3.0; the file you check can be from
-any release. The number is the release the file came from. Keep the published file name.
-The bundle is read from beside the file, or fetched from the GitHub release if
-it is not there. The file passes only if it was signed by the release workflow
-of this repository, at the tag of that version.
+Replace `2.3.0` with the release your file came from, and keep the file name
+as published. You need a `specora-verify` later than 2.3.0 to run the command,
+but the file can be from any release.
+
+**What it checks.** Each file is published with a Sigstore bundle, a small file
+that holds its signature. The command confirms that this repository's release
+workflow signed your file at the tag of that version. It reads the bundle from
+beside the file, or fetches it from the GitHub release.
+
+**What it does not check.** A pass shows where the file came from and that it
+has not changed since. It does not show that the code is free of faults.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Verified |
 | 1 | Not verified. Do not use the file |
 | 2 | Could not check: no network, or no `sigstore` package 4.0 or newer |
-| 3 | Invalid arguments |
+| 3 | Invalid arguments, for example no file named |
 
-`--offline` makes no network request. It needs `<file name>.sigstore.json`
-beside the file, and it uses the Sigstore trust root already on the machine.
+With `--offline` the command makes no network request. It then needs
+`<file name>.sigstore.json` beside the file, and it uses the Sigstore trust
+root that is already on the machine.
 
-Use a copy of `specora-verify` that you already trust. A changed copy could
-report anything about itself, so for a first install check the file with
-`cosign` as shown above.
+Run the command from a copy of `specora-verify` that you already trust, because
+a changed copy could report anything about itself. For a first install, check
+the file with `cosign` as shown above.
 
 ## Install from source
 

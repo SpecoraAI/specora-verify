@@ -59,9 +59,15 @@ python tools/qa/check_l1_distribution.py
 
 - [ ] The job `check published files` in the tag run is green. It downloads the
       release files and checks all five with `python -m specora_verify.release`.
-      If it is red, read its log. `Could not check` means that a download or the
-      Sigstore service failed: run the job again. `Verified:  NO` is about a
-      file that is already public: go to [release-rollback.md](release-rollback.md).
+      It shows that this repository's release workflow signed each file at
+      this tag. It does not show that the code is free of faults: the tests
+      and vectors above are for that.
+      If the job is not green, the run opens an issue and assigns the person
+      who pushed the tag. Read the log of the job. `Could not check` means that
+      a download or the Sigstore service failed: run the job again, and close
+      the issue once it is green. `Verified:  NO` is about a file that is
+      already public: follow [release-rollback.md](release-rollback.md), and
+      keep the cause out of the public issue.
 - [ ] `pip download specora-verify --no-deps` succeeds and the wheel installs.
 - [ ] `sigstore verify identity` (or `cosign verify-blob`) succeeds against the
       published `.sigstore.json` bundle for each binary, using the GitHub Actions
