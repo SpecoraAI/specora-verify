@@ -60,6 +60,12 @@ if point == "load":
 
 from specora_verify import _signals, cli
 from specora_verify.validators import bundle, extract
+if "HOLD_MARK" in os.environ:
+    hold = _signals.hold
+    def hold_and_mark():
+        hold()
+        open(os.environ["HOLD_MARK"], "w").close()  # a first signal is held from now on
+    _signals.hold = hold_and_mark
 if point == "entry_parse":
     build_parser = cli.build_parser
     def build_and_signal():
@@ -451,10 +457,12 @@ class _Run:
             stderr = err_write
         else:
             stderr = subprocess.PIPE
+        self.hold_mark = tmp_path / "hold-mark"
         self.proc = subprocess.Popen(
             [sys.executable, "-I", str(script), str(REPO), point, "SIGTERM", *words],
             stdout=self.write_end,
             stderr=stderr,
+            env={**os.environ, "HOLD_MARK": str(self.hold_mark)},
         )
         self.err_read = err_read
         if err_full:
@@ -527,7 +535,8 @@ def test_a_slow_reader_gets_the_whole_result_despite_a_signal(speed, fmt, tmp_pa
     else:  # the pipe is full when the small result is written
         point, prefill, reader = "entry_plain", True, (100, 1.0)
     run = _Run(tmp_path, point, [*_fmt(fmt), *_VERIFY], prefill=prefill, reader=reader)
-    time.sleep(1.5)
+    _wait_for(run.hold_mark)  # a signal before the result is decided ends the run with ERROR
+    time.sleep(0.3)
     assert run.proc.poll() is None, "the signal must arrive while the result is written"
     run.signal("SIGTERM")
     code, output, err = run.finish(timeout=120)
@@ -562,7 +571,8 @@ def test_with_no_reader_one_signal_waits_and_a_second_ends_the_run(name, fmt, si
     else:
         point, prefill = ("entry_bigjson" if fmt == "json" else "entry_bigtext"), False
     run = _Run(tmp_path, point, [*_fmt(fmt), *_VERIFY], prefill=prefill)
-    time.sleep(1.0)
+    _wait_for(run.hold_mark)  # a signal before the result is decided ends the run with ERROR
+    time.sleep(0.3)
     run.signal(name)
     time.sleep(1.5)
     assert run.proc.poll() is None, "one signal is held while the result waits for a reader"
@@ -669,7 +679,10 @@ def test_a_command_without_a_verdict_is_not_cut_once_output_has_started(tmp_path
     data = tmp_path / "big.json"
     data.write_text(json.dumps({f"k{i:07d}": "v" * 20 for i in range(80_000)}))
     run = _Run(tmp_path, "entry_plain", ["canonicalize", "DATA"], reader=(4096, 0.005), data=data)
-    time.sleep(1.0)
+    end = time.monotonic() + 20
+    while not run.got:  # a signal before the first output ends the run with ERROR
+        assert time.monotonic() < end, "the run never wrote any output"
+        time.sleep(0.01)
     assert run.proc.poll() is None
     run.signal("SIGTERM")
     code, output, err = run.finish()
@@ -850,27 +863,32 @@ def test_a_command_that_wrote_its_result_does_not_report_interrupted(case, tmp_p
             words += ["--out", str(out)]
         if case == "read-out-json":
             words = ["--format", "json", *words]
+    script = tmp_path / "signal_run.py"
+    script.write_text(_SCRIPT)
+    mark = tmp_path / "hold-mark"
     err_read, err_write = os.pipe()
     _fill(err_write)
     proc = subprocess.Popen(
-        [sys.executable, "-I", "-m", "specora_verify", *words],
+        [sys.executable, "-I", str(script), str(REPO), "entry_plain", "SIGTERM", *words],
         cwd=tmp_path,
         stdout=subprocess.PIPE,
         stderr=err_write,
+        env={**os.environ, "HOLD_MARK": str(mark)},
     )
     os.close(err_write)
     err = bytearray()
 
     def late_reader():
-        time.sleep(2.0)
         while data := os.read(err_read, 65536):
             err.extend(data)
 
     thread = threading.Thread(target=late_reader, daemon=True)
-    thread.start()
-    time.sleep(1.0)
+    _wait_for(mark)  # a signal before the result is written ends the run with ERROR
+    time.sleep(0.3)
     assert proc.poll() is None, "the run should be waiting on its stderr"
     proc.send_signal(signal.SIGTERM)
+    time.sleep(0.3)
+    thread.start()  # only now is stderr read
     try:
         stdout, _ = proc.communicate(timeout=30)
     finally:
