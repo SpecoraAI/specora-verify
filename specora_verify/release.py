@@ -1,28 +1,34 @@
-"""Release verification module.
+"""Check a downloaded specora-verify release file.
 
-Verifies cryptographic signatures on specora-verify releases.
+    python -m specora_verify.release [version] --artifact FILE
 
-Every distributed specora-verify release must be cryptographically signed
-         and accompanied by a published checksum manifest.
+Every file of a release is signed in the release workflow with Sigstore, and
+its bundle is published beside it as ``<file name>.sigstore.json``. The check
+verifies the file against that bundle.
 
-Security Model:
-- Sigstore keyless signing with GitHub Actions OIDC
-- Identity pinning: issuer + repository + workflow + ref
-- Checksums fetched from GitHub releases
-- Signature verification against pinned identity
+Security model:
+- The signing certificate must come from GitHub Actions and name this
+  repository, its release workflow and the tag of the stated version.
+- The bundle is read from beside the file, or fetched from the GitHub release.
+  Where it comes from does not matter for trust: the pinned identity decides.
+- Without a file there is nothing to check, so there is no result.
 
-Exit Codes:
-- 0: Verification successful
-- 1: Verification failed (invalid signature, checksum mismatch)
-- 2: Network/availability error
-- 3: Invalid arguments
+Exit codes:
+- 0: verified
+- 1: not verified
+- 2: could not check (network, or no sigstore package 4.0 or newer)
+- 3: invalid arguments
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import re
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,7 +48,6 @@ GITHUB_REPO = "specora-verify"
 
 # GitHub release base URL
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download"
-GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tags"
 
 # Sigstore verification settings - strict identity pinning
 SIGSTORE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
@@ -68,310 +73,231 @@ SIGSTORE_EXPECTED_REPOSITORY = f"{GITHUB_OWNER}/{GITHUB_REPO}"
 # =============================================================================
 
 EXIT_SUCCESS = 0
-EXIT_VERIFICATION_FAILED = 1
-EXIT_NETWORK_ERROR = 2
+EXIT_NOT_VERIFIED = 1
+EXIT_COULD_NOT_CHECK = 2
 EXIT_INVALID_ARGS = 3
+
+BUNDLE_SUFFIX = ".sigstore.json"
+
+# A published bundle is about 11 KB.
+MAX_BUNDLE_BYTES = 1024 * 1024
+
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.\-]*", re.ASCII)
+
+
+class CouldNotCheckError(Exception):
+    """The check could not run, so nothing is known about the file."""
 
 
 @dataclass
 class ReleaseVerificationResult:
-    """Result of release verification."""
+    """Result of checking one release file."""
 
     version: str
+    artifact: str
+    sha256: str
     verified: bool
-    checksum_valid: bool
-    signature_valid: bool
+    bundle_source: str | None
     sigstore_log_index: int | None
     error: str | None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": self.version,
+            "artifact": self.artifact,
+            "sha256": self.sha256,
             "verified": self.verified,
-            "checksum_valid": self.checksum_valid,
-            "signature_valid": self.signature_valid,
+            "bundle_source": self.bundle_source,
             "sigstore_log_index": self.sigstore_log_index,
             "error": self.error,
         }
 
 
-def fetch_release_checksums(version: str) -> dict[str, str]:
-    """Fetch checksums.txt from GitHub release.
+def bundle_url(version: str, file_name: str) -> str:
+    """Where the release publishes the bundle of ``file_name``."""
+    name = urllib.parse.quote(file_name + BUNDLE_SUFFIX, safe="")
+    return f"{GITHUB_RELEASES_URL}/v{version}/{name}"
 
-    Args:
-        version: Release version (e.g., "1.0.0")
 
-    Returns:
-        Dictionary mapping filename to SHA256 hash
-
-    Raises:
-        ValueError: If checksums cannot be fetched
-    """
-    tag = f"v{version}"
-    url = f"{GITHUB_RELEASES_URL}/{tag}/checksums.txt"
-
+def _fetch_bundle(url: str) -> str | None:
+    """Fetch a published bundle. ``None`` means the release has no such file."""
     try:
-        # url is built from the GITHUB_RELEASES_URL https constant plus a
-        # version tag, never from user input; the scheme is always https.
+        # url starts with the GITHUB_RELEASES_URL https constant; the version
+        # is matched against _VERSION and the file name is percent-encoded.
         with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 # nosec B310
-            content = response.read().decode("utf-8")
+            data: bytes = response.read(MAX_BUNDLE_BYTES + 1)
     except urllib.error.HTTPError as e:
-        raise ValueError(f"Failed to fetch checksums for {version}: HTTP {e.code}")
-    except urllib.error.URLError as e:
-        raise ValueError(f"Failed to connect to GitHub: {e.reason}")
-
-    checksums = {}
-    for line in content.strip().split("\n"):
-        if line.strip():
-            parts = line.split()
-            if len(parts) >= 2:
-                checksum, filename = parts[0], parts[-1]
-                checksums[filename] = checksum
-
-    return checksums
-
-
-def verify_file_checksum(file_path: Path, expected_hash: str) -> bool:
-    """Verify SHA256 checksum of a file.
-
-    Args:
-        file_path: Path to file
-        expected_hash: Expected SHA256 hex hash
-
-    Returns:
-        True if checksum matches
-    """
-    sha256 = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            sha256.update(chunk)
-
-    actual_hash = sha256.hexdigest()
-    return actual_hash.lower() == expected_hash.lower()
+        if e.code == 404:
+            return None
+        raise CouldNotCheckError(f"GitHub answered HTTP {e.code} for {url}") from e
+    except (OSError, http.client.HTTPException) as e:  # URLError is an OSError
+        raise CouldNotCheckError(f"Could not fetch {url}: {e}") from e
+    if len(data) > MAX_BUNDLE_BYTES:
+        raise CouldNotCheckError(f"The answer for {url} is too large to be a bundle")
+    return data.decode("utf-8", errors="replace")
 
 
 def verify_sigstore_signature(
-    file_path: Path,
+    content: bytes,
+    bundle_text: str,
     version: str,
+    offline: bool = False,
 ) -> tuple[bool, int | None, str | None]:
-    """Verify Sigstore signature of a file with strict identity pinning.
-
-    Security model:
-    - Verifies certificate was issued by GitHub Actions OIDC
-    - Verifies certificate identity matches expected workflow + tag
-    - Verifies repository matches expected repository
-    - Verifies signature is valid for the file content
+    """Verify ``content`` against a Sigstore bundle with the pinned identity.
 
     Args:
-        file_path: Path to the file to verify
-        version: Release version (for identity verification)
+        content: The bytes of the release file
+        bundle_text: The bundle as JSON text
+        version: Release version the file must belong to
+        offline: Use the Sigstore trust root that is stored locally
 
     Returns:
         Tuple of (verified, log_index, error_message)
+
+    Raises:
+        CouldNotCheckError: sigstore 4 is not installed, or its trust root could not
+            be loaded
     """
+    # Older releases cannot read the timestamps in the published bundles and
+    # would refuse a good file.
+    needed = 'The sigstore package 4.0 or newer is needed: pip install "specora-verify[sigstore]"'
     try:
-        # Check if sigstore is available
-        import importlib.util
-
-        if importlib.util.find_spec("sigstore") is None:
-            return False, None, "sigstore library not installed (pip install sigstore)"
-
-        from sigstore.verify import Verifier
-        from sigstore.verify.policy import Identity
-
-        # Build expected identity with strict pinning
-        # Format: https://github.com/OWNER/REPO/.github/workflows/FILE@refs/tags/TAG
-        cert_identity = SIGSTORE_CERT_IDENTITY_PATTERN.format(version=version)
-
-        # Create verifier (production Sigstore instance)
-        verifier = Verifier.production()
-
-        # Load signature bundle
-        sig_bundle_path = file_path.with_suffix(file_path.suffix + ".sigstore.json")
-        if not sig_bundle_path.exists():
-            return False, None, f"Signature bundle not found: {sig_bundle_path}"
-
+        from sigstore import __version__ as sigstore_version
         from sigstore.models import Bundle
+        from sigstore.verify import Verifier
+        from sigstore.verify.policy import AllOf, GitHubWorkflowRepository, Identity
+    except ImportError as e:
+        raise CouldNotCheckError(needed) from e
+    if int(sigstore_version.split(".")[0]) < 4:
+        raise CouldNotCheckError(f"{needed} (found {sigstore_version})")
 
-        bundle = Bundle.from_json(sig_bundle_path.read_text(encoding="utf-8"))
-
-        # Read file content
-        content = file_path.read_bytes()
-
-        # Create identity policy with strict pinning
-        # This ensures:
-        # 1. Certificate was issued by GitHub Actions OIDC (issuer check)
-        # 2. Certificate subject matches our workflow + tag (identity check)
-        identity = Identity(
-            identity=cert_identity,
-            issuer=SIGSTORE_OIDC_ISSUER,
-        )
-
-        # Verify the signature against the pinned identity (sigstore >= 3.0
-        # API). verify_artifact raises sigstore.errors.VerificationError on
-        # any failure — signature, certificate chain, or identity-policy
-        # mismatch — which the outer try/except maps to (False, None, error).
-        verifier.verify_artifact(
-            input_=content,
-            bundle=bundle,
-            policy=identity,
-        )
-
-        # Additional validation: check certificate extensions for repository
-        # This is defense-in-depth against workflow name collisions
-        cert = bundle.signing_certificate
-        if cert is not None:
-            # Extract repository from certificate extensions if available
-            try:
-                from cryptography.x509.oid import ObjectIdentifier
-
-                # GitHub Actions OIDC includes repository in certificate
-                # OID 1.3.6.1.4.1.57264.1.5 = repository
-                repo_oid = ObjectIdentifier("1.3.6.1.4.1.57264.1.5")
-                for ext in cert.extensions:
-                    if ext.oid == repo_oid:
-                        repo_value = ext.value.value.decode("utf-8")
-                        if repo_value != SIGSTORE_EXPECTED_REPOSITORY:
-                            return (
-                                False,
-                                None,
-                                (
-                                    f"Repository mismatch: "
-                                    f"expected {SIGSTORE_EXPECTED_REPOSITORY}, "
-                                    f"got {repo_value}"
-                                ),
-                            )
-            except Exception:
-                # If we can't extract repository, rely on identity check above
-                pass
-
-        # Extract log index from bundle if available
-        log_index = None
-        if bundle._inner.verification_material.tlog_entries:
-            log_index = bundle._inner.verification_material.tlog_entries[0].log_index
-
-        return True, log_index, None
-
-    except ImportError:
-        return False, None, "sigstore library not available"
+    try:
+        verifier = Verifier.production(offline=offline)
     except Exception as e:
-        return False, None, str(e)
+        raise CouldNotCheckError(f"Could not load the Sigstore trust root: {e}") from e
+
+    try:
+        bundle = Bundle.from_json(bundle_text)
+
+        # The certificate must be issued to GitHub Actions (issuer), for our
+        # release workflow at the tag of this version (identity), in our
+        # repository. verify_artifact raises on any failure: signature,
+        # certificate chain, transparency log or policy.
+        policy = AllOf(
+            [
+                Identity(
+                    identity=SIGSTORE_CERT_IDENTITY_PATTERN.format(version=version),
+                    issuer=SIGSTORE_OIDC_ISSUER,
+                ),
+                GitHubWorkflowRepository(SIGSTORE_EXPECTED_REPOSITORY),
+            ]
+        )
+        verifier.verify_artifact(input_=content, bundle=bundle, policy=policy)
+        entries = bundle._inner.verification_material.tlog_entries
+        return True, int(entries[0].log_index) if entries else None, None
+    except Exception as e:
+        return False, None, str(e) or type(e).__name__
 
 
 def verify_release(
     version: str,
-    artifact_path: Path | None = None,
+    artifact_path: Path,
+    offline: bool = False,
 ) -> ReleaseVerificationResult:
-    """Verify a specora-verify release.
+    """Check one downloaded release file.
 
     Args:
-        version: Version to verify (e.g., "1.0.0")
-        artifact_path: Optional path to local artifact to verify
+        version: Version the file must belong to (e.g., "1.0.0")
+        artifact_path: The downloaded file, under its published name
+        offline: Make no network request; the bundle must be beside the file
 
     Returns:
         ReleaseVerificationResult
+
+    Raises:
+        ValueError: ``version`` is not a version number
+        CouldNotCheckError: The check could not run
     """
+    if not _VERSION.fullmatch(version):
+        raise ValueError(f"Invalid version format: {version}")
+
+    beside = artifact_path.with_name(artifact_path.name + BUNDLE_SUFFIX)
+    try:
+        content = artifact_path.read_bytes()
+        bundle_text = (
+            beside.read_text(encoding="utf-8", errors="replace") if beside.exists() else None
+        )
+    except OSError as e:
+        raise CouldNotCheckError(f"Could not read the file or its bundle: {e}") from e
+
     result = ReleaseVerificationResult(
         version=version,
+        artifact=artifact_path.name,
+        sha256=hashlib.sha256(content).hexdigest(),
         verified=False,
-        checksum_valid=False,
-        signature_valid=False,
+        bundle_source=None,
         sigstore_log_index=None,
         error=None,
     )
 
-    # Fetch checksums from GitHub
-    try:
-        checksums = fetch_release_checksums(version)
-    except ValueError as e:
-        result.error = str(e)
-        return result
-
-    # If artifact path provided, verify it
-    if artifact_path and artifact_path.exists():
-        filename = artifact_path.name
-        if filename in checksums:
-            result.checksum_valid = verify_file_checksum(artifact_path, checksums[filename])
-
-            if result.checksum_valid:
-                sig_valid, log_index, sig_error = verify_sigstore_signature(artifact_path, version)
-                result.signature_valid = sig_valid
-                result.sigstore_log_index = log_index
-                if sig_error and not sig_valid:
-                    result.error = sig_error
-
-                result.verified = result.checksum_valid and result.signature_valid
-        else:
-            result.error = f"Artifact {filename} not found in checksums"
+    if bundle_text is not None:
+        result.bundle_source = str(beside)
+    elif offline:
+        raise CouldNotCheckError(f"Offline, and the bundle is not beside the file: {beside}")
     else:
-        # Just verify checksums are fetchable
-        result.verified = len(checksums) > 0
-        result.checksum_valid = True
-        result.signature_valid = True  # Assume valid if checksums exist
+        url = bundle_url(version, artifact_path.name)
+        bundle_text = _fetch_bundle(url)
+        if bundle_text is None:
+            result.error = (
+                f"Release {version} publishes no bundle for a file named "
+                f"{artifact_path.name}. Keep the published file name."
+            )
+            return result
+        result.bundle_source = url
 
+    result.verified, result.sigstore_log_index, result.error = verify_sigstore_signature(
+        content, bundle_text, version, offline=offline
+    )
     return result
 
 
-def verify_current_installation() -> ReleaseVerificationResult:
-    """Verify the currently installed specora-verify version.
-
-    Returns:
-        ReleaseVerificationResult for current version
-    """
-    return verify_release(__version__)
-
-
 def format_verification_result(result: ReleaseVerificationResult) -> str:
-    """Format verification result for CLI output.
-
-    Args:
-        result: Verification result
-
-    Returns:
-        Formatted string
-    """
+    """Format a result for the terminal."""
     lines = [
-        f"specora-verify v{result.version} Verification",
-        "=" * 50,
-        f"Verified:        {'YES' if result.verified else 'NO'}",
-        f"Checksum Valid:  {'YES' if result.checksum_valid else 'NO'}",
-        f"Signature Valid: {'YES' if result.signature_valid else 'NO'}",
+        f"File:      {result.artifact}",
+        f"SHA-256:   {result.sha256}",
+        f"Release:   {result.version}",
+        f"Bundle:    {result.bundle_source or 'none'}",
     ]
-
     if result.sigstore_log_index is not None:
-        lines.append(f"Sigstore Index:  {result.sigstore_log_index}")
         lines.append(
-            f"Transparency:    https://search.sigstore.dev/?logIndex={result.sigstore_log_index}"
+            f"Log entry: https://search.sigstore.dev/?logIndex={result.sigstore_log_index}"
         )
-
     if result.error:
-        lines.append(f"\nError: {result.error}")
-
+        lines.append(f"Error:     {result.error}")
+    lines.append(f"Verified:  {'YES' if result.verified else 'NO'}")
     return "\n".join(lines)
 
 
+def _print(text: str, *, error: bool = False) -> None:
+    # File names and library messages can hold any character; the terminal's
+    # encoding may not.
+    safe = text.encode("ascii", errors="backslashreplace").decode("ascii")
+    print(safe, file=sys.stderr if error else sys.stdout)
+
+
 def main(args: list[str] | None = None) -> int:
-    """CLI entry point for release verification.
-
-    Args:
-        args: Command line arguments (defaults to sys.argv[1:])
-
-    Returns:
-        Exit code:
-        - 0: Verification successful
-        - 1: Verification failed
-        - 2: Network/availability error
-        - 3: Invalid arguments
-    """
+    """Entry point of ``python -m specora_verify.release``."""
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Verify specora-verify release signatures",
+        prog="python -m specora_verify.release",
+        description="Check a downloaded specora-verify release file against its Sigstore bundle",
         epilog=(
             "Exit codes:\n"
-            "  0  Verification successful\n"
-            "  1  Verification failed (invalid signature or checksum)\n"
-            "  2  Network or availability error\n"
+            "  0  Verified\n"
+            "  1  Not verified\n"
+            "  2  Could not check (network, or no sigstore package 4.0 or newer)\n"
             "  3  Invalid arguments\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -380,12 +306,13 @@ def main(args: list[str] | None = None) -> int:
         "version",
         nargs="?",
         default=__version__,
-        help="Version to verify (default: current version)",
+        help="Version the file must belong to (default: the installed version)",
     )
     parser.add_argument(
         "--artifact",
         type=Path,
-        help="Path to local artifact to verify",
+        required=True,
+        help="Downloaded release file, under its published name",
     )
     parser.add_argument(
         "--format",
@@ -396,42 +323,32 @@ def main(args: list[str] | None = None) -> int:
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Offline mode (requires local checksums and signature bundle)",
+        help="Make no network request; needs <file name>.sigstore.json beside the file",
     )
 
     try:
         parsed = parser.parse_args(args)
-    except SystemExit:
-        return EXIT_INVALID_ARGS
+    except SystemExit as e:
+        return EXIT_SUCCESS if e.code == 0 else EXIT_INVALID_ARGS
 
-    # Validate version format
-    if not parsed.version or not parsed.version[0].isdigit():
-        print(f"Error: Invalid version format: {parsed.version}", file=sys.stderr)
+    if not parsed.artifact.is_file():
+        _print(f"Error: No such file: {parsed.artifact}", error=True)
         return EXIT_INVALID_ARGS
 
     try:
-        result = verify_release(
-            version=parsed.version,
-            artifact_path=parsed.artifact,
-        )
-    except urllib.error.URLError as e:
-        print(f"Network error: {e}", file=sys.stderr)
-        return EXIT_NETWORK_ERROR
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return EXIT_NETWORK_ERROR
+        result = verify_release(parsed.version, parsed.artifact, offline=parsed.offline)
+    except ValueError as e:
+        _print(f"Error: {e}", error=True)
+        return EXIT_INVALID_ARGS
+    except CouldNotCheckError as e:
+        _print(f"Could not check: {e}", error=True)
+        return EXIT_COULD_NOT_CHECK
 
     if parsed.format == "json":
         print(json.dumps(result.to_dict(), indent=2))
     else:
-        print(format_verification_result(result))
-
-    if result.verified:
-        return EXIT_SUCCESS
-    elif result.error and ("network" in result.error.lower() or "connect" in result.error.lower()):
-        return EXIT_NETWORK_ERROR
-    else:
-        return EXIT_VERIFICATION_FAILED
+        _print(format_verification_result(result))
+    return EXIT_SUCCESS if result.verified else EXIT_NOT_VERIFIED
 
 
 if __name__ == "__main__":

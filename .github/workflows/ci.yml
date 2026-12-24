@@ -8,6 +8,9 @@
 #   3. `release` — runs on tag push (v*). Builds sdist + wheel + standalone
 #      binaries, signs them with Sigstore (keyless, via GitHub OIDC),
 #      publishes to PyPI via trusted publishing, publishes a GitHub Release.
+#   4. `published-files`: runs last on tag push. Downloads the files of the
+#      GitHub Release and checks each one the way a reader would. If that
+#      does not end green, `published-files-issue` opens an issue.
 #
 # A separate CodeQL workflow (.github/workflows/codeql.yml) runs deeper SAST
 # on a schedule and on PRs.
@@ -278,3 +281,77 @@ jobs:
           files: |
             specora-verify-windows-x86_64.exe
             specora-verify-windows-x86_64.exe.sigstore.json
+
+  # ---------------------------------------------------------------------------
+  # 4. After the release: download what was published and check every file with
+  # `python -m specora_verify.release`. The files are public by now, so a
+  # failure withdraws nothing: it turns the run red, and the job after this one
+  # opens an issue. What to do then is in docs/release-checklist.md. This job
+  # cannot sign, publish or write anything.
+  # ---------------------------------------------------------------------------
+  published-files:
+    name: check published files
+    needs: [release, binary-macos, binary-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[sigstore]"
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --dir published
+      - name: Check every file
+        # wheel, sdist and three standalone binaries
+        run: |
+          failed=0
+          count=0
+          for file in published/*; do
+            case "$file" in *.sigstore.json) continue ;; esac
+            count=$((count + 1))
+            python -m specora_verify.release "${GITHUB_REF_NAME#v}" --artifact "$file" || failed=1
+          done
+          echo "$count files checked"
+          [ "$count" -eq 5 ] && [ "$failed" -eq 0 ]
+
+  # A red tag run is easy to miss, so an issue tells the maintainers. It also
+  # opens when the check did not run, for example because a binary job failed.
+  # The issue is public: it names the run and no cause. It uses the token of the
+  # run, which can write issues here and nothing else.
+  published-files-issue:
+    name: open an issue if the check is not green
+    needs: [release, published-files]
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v')
+      && needs.release.result != 'skipped'
+      && needs.published-files.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Release ${{ github.ref_name }}: the check of the published files is not green"
+          BODY: |
+            The job `check published files` did not end green for ${{ github.ref_name }}.
+
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            The next steps are in `docs/release-checklist.md`, under "Post-publish verification". Please do not discuss a cause here.
+        run: |
+          number=$(gh issue list --state open --limit 200 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$BODY"
+            exit 0
+          fi
+          url=$(gh issue create --title "$TITLE" --body "$BODY")
+          echo "$url"
+          # The person who pushed the tag gets a notice of their own.
+          gh issue edit "$url" --add-assignee "$GITHUB_ACTOR" || echo "not assigned"

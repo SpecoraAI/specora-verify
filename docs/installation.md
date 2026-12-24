@@ -87,35 +87,76 @@ required.
 
 ```bash
 curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64
-curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64.sigstore
+curl -LO https://github.com/SpecoraAI/specora-verify/releases/latest/download/specora-verify-linux-x86_64.sigstore.json
 
 cosign verify-blob \
     --certificate-identity-regexp "^https://github.com/SpecoraAI/specora-verify/" \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-    --bundle specora-verify-linux-x86_64.sigstore \
+    --bundle specora-verify-linux-x86_64.sigstore.json \
     specora-verify-linux-x86_64
 
 chmod +x specora-verify-linux-x86_64
 ./specora-verify-linux-x86_64 --version
 ```
 
-### macOS (Apple Silicon and Intel)
+### macOS (Apple Silicon)
 
-Replace `linux-x86_64` with `darwin-arm64` or `darwin-x86_64`. The
-verification step is identical.
+Replace `linux-x86_64` with `darwin-arm64`. The verification step is
+identical.
+
+There is no standalone binary for Macs with an Intel processor. Install with
+`pip` or Homebrew there, as shown above.
 
 ### Windows (x86_64)
 
 Download `specora-verify-windows-x86_64.exe` and the matching
-`.sigstore` file from the release page. Verify with `cosign` (works
+`.sigstore.json` file from the release page. Verify with `cosign` (works
 in PowerShell), then run the executable directly.
 
 ### Air-gapped install
 
 Standalone binaries are the supported path for air-gapped environments.
-Download the binary and `.sigstore` file on a connected machine,
+Download the binary and `.sigstore.json` file on a connected machine,
 verify, then transfer both to the target host. The verifier itself
 does not phone home — once installed, it runs purely on local input.
+
+## Check a downloaded release file
+
+Before you rely on a downloaded file, you may want to know that it is the one
+this project published. If you have Python, one command checks any file of a
+release (wheel, source archive or standalone binary):
+
+```bash
+pip install "specora-verify[sigstore]"
+python -m specora_verify.release 2.3.0 --artifact specora-verify-linux-x86_64
+```
+
+Replace `2.3.0` with the release your file came from, and keep the file name
+as published. You need a `specora-verify` later than 2.3.0 to run the command,
+but the file can be from any release.
+
+**What it checks.** Each file is published with a Sigstore bundle, a small file
+that holds its signature. The command confirms that this repository's release
+workflow signed your file at the tag of that version. It reads the bundle from
+beside the file, or fetches it from the GitHub release.
+
+**What it does not check.** A pass shows where the file came from and that it
+has not changed since. It does not show that the code is free of faults.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Verified |
+| 1 | Not verified. Do not use the file |
+| 2 | Could not check: no network, or no `sigstore` package 4.0 or newer |
+| 3 | Invalid arguments, for example no file named |
+
+With `--offline` the command makes no network request. It then needs
+`<file name>.sigstore.json` beside the file, and it uses the Sigstore trust
+root that is already on the machine.
+
+Run the command from a copy of `specora-verify` that you already trust, because
+a changed copy could report anything about itself. For a first install, check
+the file with `cosign` as shown above.
 
 ## Install from source
 
@@ -246,7 +287,7 @@ dict ordering and string-formatting differences can break canonical
 JSON byte-equality.
 
 **Standalone binary fails Sigstore verification.** Confirm you fetched
-the matching `.sigstore` bundle (not from an older release), and that
+the matching `.sigstore.json` bundle (not from an older release), and that
 your local clock is correct — Sigstore certificates have short
 validity windows. Do not run an unverified binary.
 

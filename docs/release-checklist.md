@@ -51,15 +51,26 @@ python tools/qa/check_l1_distribution.py
 |---|---|---|
 | **PyPI package** `specora-verify` | `pip install specora-verify` | **Live.** The release job publishes each `v*` tag through trusted publishing. Which versions are live is listed at `pypi.org/project/specora-verify`, not in this file. |
 | **GitHub repo public** `SpecoraAI/specora-verify` | source review, signed commits, issues | **Live.** Repository is public (`gh repo view` reports `PUBLIC`). |
-| **GitHub release + Sigstore bundles** | signed sdist/wheel + standalone binaries; `cosign verify-blob` / `sigstore verify` before running | Release job uploads artifacts + `.sigstore` bundles. Operator verifies per L1 post-publish checklist below. |
+| **GitHub release + Sigstore bundles** | signed sdist/wheel + standalone binaries; `cosign verify-blob` / `sigstore verify` before running | Release job uploads artifacts + `.sigstore.json` bundles. Operator verifies per L1 post-publish checklist below. |
 | **Homebrew tap** `SpecoraAI/homebrew-tap` | `brew install specora-verify` | **Live.** Tap repository carries the `specora-verify` formula. |
 | **Wire-spec mirror** `spec.specora.ai` | the canonical spec URL cited throughout the docs | **Live.** `spec.specora.ai/v1.0` serves the rendered wire spec (mirror of `docs/wire-spec-v1.0.md`). |
 
 ### Post-publish verification a third party should be able to do
 
+- [ ] The job `check published files` in the tag run is green. It downloads the
+      release files and checks all five with `python -m specora_verify.release`.
+      It shows that this repository's release workflow signed each file at
+      this tag. It does not show that the code is free of faults: the tests
+      and vectors above are for that.
+      If the job is not green, the run opens an issue and assigns the person
+      who pushed the tag. Read the log of the job. `Could not check` means that
+      a download or the Sigstore service failed: run the job again, and close
+      the issue once it is green. `Verified:  NO` is about a file that is
+      already public: follow [release-rollback.md](release-rollback.md), and
+      keep the cause out of the public issue.
 - [ ] `pip download specora-verify --no-deps` succeeds and the wheel installs.
 - [ ] `sigstore verify identity` (or `cosign verify-blob`) succeeds against the
-      published `.sigstore` bundle for each binary, using the GitHub Actions
+      published `.sigstore.json` bundle for each binary, using the GitHub Actions
       OIDC identity — **before** executing the binary.
 - [ ] The installed package's `canonical.py` / `signature.py` / `hash.py`
       match the tagged source (no supply-chain drift).
