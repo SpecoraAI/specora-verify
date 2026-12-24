@@ -73,7 +73,7 @@ dev = [
     "hypothesis>=6.0.0",
     "jsonschema>=4.0.0",
     # Exact pin: CI runs `ruff format --check .`, whose output changes between releases.
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "mypy>=1.0.0",
     "build>=1.0.0",
     "pip-audit>=2.7.0",
