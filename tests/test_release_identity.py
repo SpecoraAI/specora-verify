@@ -82,3 +82,19 @@ def test_the_release_run_checks_the_published_files() -> None:
     assert "needs.published-files.result != 'success'" in issue_job
     assert issue_job.count(": write") == 1
     assert "issues: write" in issue_job
+
+
+def test_a_second_run_cannot_upload_a_released_version_again() -> None:
+    """docs/release-checklist.md says what "Re-run failed jobs" does. It rests on
+    this: one job uploads to PyPI, before anything else of it is public, and an
+    upload of a version that exists fails instead of being passed over."""
+    workflow_text = (REPO_ROOT / release.SIGSTORE_WORKFLOW_PATH).read_text(encoding="utf-8")
+    assert workflow_text.count("uses: pypa/gh-action-pypi-publish@") == 1
+    job = workflow_text.split("\n  release:\n", 1)[1].split("\n  binary-macos:\n", 1)[0]
+    assert "skip-existing: false" in job
+    assert "needs: [test, security]" in job
+    assert job.index("name: Publish to PyPI") < job.index("name: Create GitHub Release")
+
+    checklist = (REPO_ROOT / "docs" / "release-checklist.md").read_text(encoding="utf-8")
+    assert "\n### When the tag run is not green\n" in checklist
+    assert '"When the tag run is not green"' in workflow_text
