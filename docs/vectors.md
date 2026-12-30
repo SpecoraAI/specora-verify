@@ -116,6 +116,8 @@ option confirms that the committed files are the ones it builds. The tests
 in `tests/test_evidence_package.py` and the example
 `examples/verify-evidence-package.sh` check them; see their
 [README](../specora_verify/vectors/evidence-package/README.md).
+The packages in `evidence-package/odd-packages/` are for the rules on
+archives, keys and signatures; `tests/test_odd_packages.py` checks them.
 
 ## 4. Vector canonicality (source-of-truth policy)
 

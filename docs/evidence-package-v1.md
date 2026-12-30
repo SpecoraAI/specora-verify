@@ -37,9 +37,28 @@ A package is a ZIP archive. The archive container is not covered by any hash: a 
 contains, not the archive bytes. The issuer writes entries uncompressed with fixed timestamps, so the same files
 give the same archive bytes, but a verifier MUST NOT rely on that.
 
-ZIP allows structures that different programs read differently. A verifier MAY refuse an archive that uses any
-(data before or after the entries, archive comments, encryption, a compression method other than stored and
-deflate) and SHOULD limit how much it decompresses.
+ZIP allows structures that different programs read differently, so two readers could see different files in one
+archive. A verifier MUST refuse an archive when any of these holds:
+
+- Bytes stand before the first entry, between entries, or after the end record, or the archive holds a file that
+  the central directory does not list. The number of entries in the end record differs from the central directory.
+- The archive or an entry has a comment.
+- The local header of an entry and its record in the central directory differ in name, flags, compression method,
+  checksum or size. An entry with a data descriptor MAY have zero for checksum and sizes in its local header; the
+  descriptor then has the values of the central directory.
+- The checksum or the size of an entry does not fit its data, or bytes follow the end of a deflate stream.
+- An entry is encrypted, or uses a compression method other than stored and deflate.
+- An entry is marked as something other than a regular file, for example as a symbolic link or a device. Only an
+  entry for a directory, whose name ends in a slash, fails as an unknown entry instead.
+- An extra field gives an entry a second name.
+- An entry name is absolute, holds a backslash, or has a `..` part.
+
+A verifier MUST accept the entries in any order, stored or deflated, with or without data descriptors, and with
+a ZIP64 end record to which the end record points with its marker values (65535 or 4294967295). It SHOULD limit
+how much it decompresses. It MAY refuse other unusual structures, for example a central directory in another
+order than the entries, a data descriptor without its signature, a ZIP64 end record that no marker value points
+to, or two names that differ only in upper and lower case. Archives written by the issuer have none of the
+structures named here as refused.
 
 The archive MUST contain exactly these five entries, each once, with these exact names (forward slash, no
 leading slash, no directory entries):
@@ -54,6 +73,21 @@ leading slash, no directory entries):
 
 Any other entry, a missing entry, or a duplicate name MUST fail verification. The name `control_trace.json` is
 reserved; in version 1 its presence MUST fail verification.
+
+**Failure codes of step 1.** A verifier that reports codes SHOULD use these, so that results can be compared. When
+several fit, it SHOULD use the one that stands first. When a name occurs more than once and the archive is also
+refused for its structure, either of the first two codes is right.
+
+| Code | Meaning |
+|---|---|
+| `duplicate_entry` | One name occurs more than once. |
+| `archive_refused` | The archive is not a ZIP file, or is refused for its structure by the rules above. |
+| `unsupported_version` | `manifest.json` is canonical JSON and names another version of this format (section 13). |
+| `reserved_entry` | `control_trace.json` is present. |
+| `unknown_entry` | A name that is not in the table of entries, an entry for a directory included. |
+| `missing_entry` | A name of the table of entries is missing. |
+
+An archive over a size limit of the verifier gives `archive_refused` or a code of the verifier's own.
 
 ## 3. Canonical JSON
 
@@ -122,6 +156,11 @@ Ed25519 is deterministic: the same input and key always give the same signature.
 **Keys.** A package never contains a public key. The verifier obtains the issuer's Ed25519 public key and its
 key id through a separate channel it trusts. `key_id` in the package only says which key the issuer used; it
 never makes a key trustworthy. A verifier MUST fail when `key_id` does not equal the id of the key it was given.
+
+A verifier MUST refuse a public key that is not the canonical encoding of a point on the curve (RFC 8032 section
+5.1.3), and one that is a point of small order (8 times the point is the neutral element). For such a point there
+are signatures that anyone can make, so a valid signature would not show who signed. This is a refusal of the key
+and not a failed package: nothing was verified. The key of the issuer is never such a key.
 
 **Corrections.** A package is never changed after signing. A correction is a new package with its own
 `package_id` whose `supersedes_package_id` names the package it replaces and whose `supersede_reason` says why.
@@ -272,9 +311,9 @@ Outcomes:
 - `provider_error`: the request was sent and the provider call failed.
 - `seal_failed`: a **gap**. The request may have reached the provider, but no sealed record exists for it.
   `outcome_reason` says why.
-- `abandoned`: a **gap**. No outcome was ever recorded, and the attempt was older than
-  `gap_rule.abandoned_after_seconds` when the package was built. Whether the request reached the provider is
-  unknown.
+- `abandoned`: a **gap**. No outcome had been recorded when the package was built, and the attempt was then
+  older than `gap_rule.abandoned_after_seconds`. An outcome can still be recorded later, so a later package for
+  the same period can show one. Whether the request reached the provider is unknown.
 
 ### 7.2 Self-reported record (`records/self_reported.jsonl`)
 
@@ -368,7 +407,8 @@ step and fail on the first violation. Any parse error is a failure. Passing mean
    `algorithm` as given there, and `supersedes_package_id` and `supersede_reason` both set or both `null`.
 3. **Key.** `signature.key_id` equals the given key id.
 4. **Signature.** The base64 decodes to 64 bytes and verifies under the given key over the signature input of
-   section 5.
+   section 5. A signature whose number S is not below the group order MUST fail (RFC 8032 section 5.1.7). The
+   code for a signature that does not verify is `signature_invalid`.
 5. **Manifest binding.** `SHA256(bytes of manifest.json)` equals `signature.manifest_sha256`.
 6. **Manifest document.** `manifest.json` is canonical JSON with exactly the keys of section 6, `schema` as
    given, `control_trace` is `null`, `signing.key_id` and `signing.algorithm` equal the signature's,
@@ -450,6 +490,23 @@ against the test key under any other id, MUST fail.
 
 `expected.json` lists, for each valid package, the counts a verifier should report, and for each tampered package
 the step at which `specora-verify` stops. Another verifier may stop at a different step, but it must fail.
+
+The folder `odd-packages/` holds packages for the rules of section 2 and for the key and signature rules of
+section 5 and step 4. They are made from `valid/normal.zip`. Five of the 48 are not files there, because
+Python's `zipfile` cannot read every file in them, and what is stored there should be open to a check of its
+content; `tests/make_odd_packages.py` makes them from others of the set. `odd-packages/expected.json` gives for
+each one what is odd about it, the public key and key id to use, and the `result` a verifier MUST reach. It
+SHOULD also report the same `step` and `code`:
+
+- `verified`: a good package in an unusual form.
+- `failed`: the package fails. `step` and `code` say where and why.
+- `key_refused`: the verifier refuses the public key.
+
+`sha256` is the hash of the package. Where `made_from` is given, the package is that other one with the bytes in
+`changes` replaced: at `offset`, counted in bytes from 0, `old` becomes `new` (both hexadecimal).
+
+`specora_verify_exit_code` is the exit code of `specora-verify package verify` when it is given the package, the key
+and the key id and nothing else. It is 1 for a good package, because the tool was not told which key to expect.
 
 ## 12. What verification proves
 
