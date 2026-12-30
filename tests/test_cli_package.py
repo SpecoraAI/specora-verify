@@ -156,6 +156,7 @@ def test_report_states_scope_counts_gaps_and_correction(capsys) -> None:
         "Requests the Specora proxy received: 7",
         "Self-reported executions: 2",
         "Gaps: 2",
+        "no outcome had been recorded when the package was built (abandoned)",
         'reason "seal_not_recorded"',
         'reason "abandoned"',
         EXPECTED["valid"]["two-gaps"]["supersedes_package_id"],
