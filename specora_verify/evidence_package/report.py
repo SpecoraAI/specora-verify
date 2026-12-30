@@ -102,7 +102,8 @@ def _gap_lines(package: VerifiedPackage) -> list[str]:
     lines = [
         f"Gaps: {len(gaps)}",
         "  A gap is a request that may have reached the provider but has no sealed record: the "
-        "seal failed (seal_failed), or no outcome was ever recorded (abandoned).",
+        "seal failed (seal_failed), or no outcome had been recorded when the package was built "
+        "(abandoned).",
     ]
     for reason, n in sorted(counts["gaps_by_reason"].items()):
         lines.append(f"  reason {quoted(reason, 80)}: {n}")

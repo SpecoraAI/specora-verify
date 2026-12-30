@@ -28,7 +28,9 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   package, the packages that Specora writes and the results of `package verify`
   do not change.
 - The format also says that a later package for the same period can show an
-  outcome for a request that an earlier one lists as `abandoned`.
+  outcome for a request that an earlier one lists as `abandoned`. The text
+  report of `package verify` explains such a gap in the same way: no outcome had
+  been recorded when the package was built.
 - `python -m specora_verify.release [version] --artifact FILE` checks a
   downloaded release file against its published Sigstore bundle, which it reads
   from beside the file or fetches from the GitHub release. A pass shows that
