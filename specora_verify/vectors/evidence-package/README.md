@@ -13,6 +13,7 @@ Synthetic packages for `specora-verify package verify`, format version 1. The or
 | `tampered/*.zip` | Ten packages that must fail. Each is `two-gaps.zip` with one change; `expected.json` says which, and the step and code of the failure. |
 | `keys/test-signing-key.pub.pem` | The public key that signed every package here. Key id `evidence-package-vector-test-key`. |
 | `keys/wrong-key.pub.pem` | A second key that signed nothing, for the wrong-key case. Key id `evidence-package-vector-wrong-key`. |
+| `odd-packages/` | Packages and keys for the rules on archives, keys and signatures: good packages in an unusual form, and others that must be refused. They have their own `expected.json`; see [their README](odd-packages/README.md). |
 | `expected.json` | Expected counts for the valid packages, expected failures for the others, and both key fingerprints. |
 
 The two `resigned-*` packages carry a valid signature from the test key over a false statement. They fail because the counts or the attempt numbering do not match the records, which a check of the signature alone would miss.
@@ -26,4 +27,4 @@ specora-verify package verify valid/two-gaps.zip \
 
 This prints `VERIFIED` (exit 0). Without `--expect-fingerprint` it prints `VERIFIED_LIMITED` with `key_not_pinned` (exit 1).
 
-The packages are built by `tools/build_evidence_package_vectors.py`, which does not use the checker's code. Run it with `--check` to confirm that the committed files are the ones it builds. The format is in `docs/evidence-package-v1.md`.
+The packages in `valid/` and `tampered/` are built by `tools/build_evidence_package_vectors.py`, which does not use the checker's code. Run it with `--check` to confirm that the committed files are the ones it builds. The format is in `docs/evidence-package-v1.md`.

@@ -9,8 +9,26 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Vectors `evidence-package/odd-packages/`: 48 packages. A few are good evidence
+  packages in an unusual form; the others have an archive, key or signature that
+  a verifier must refuse. `expected.json` holds the hash, result, step and code
+  of each, and the tests run `package verify` on all of them. Five are
+  not stored, because Python's `zipfile` cannot read every file in them, and
+  what is stored should be open to a check of its content:
+  `tests/make_odd_packages.py` makes them.
+
 ### Changed
 
+- The evidence package format, version 1, now requires what it left to the
+  verifier: it says which archives and keys a verifier must refuse, and which
+  forms of a good archive it must accept. It lists the failure codes of step 1.
+  If you wrote a checker of your own, run it on `odd-packages/`. The format of a
+  package, the packages that Specora writes and the results of `package verify`
+  do not change.
+- The format also says that a later package for the same period can show an
+  outcome for a request that an earlier one lists as `abandoned`.
 - `python -m specora_verify.release [version] --artifact FILE` checks a
   downloaded release file against its published Sigstore bundle, which it reads
   from beside the file or fetches from the GitHub release. A pass shows that
