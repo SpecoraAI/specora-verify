@@ -47,7 +47,7 @@ INPUTS = {
 
 # SHA-256 of the canonical bundle of each older fixture, read with
 # strict=False and key_id "k-base".
-BUNDLES: dict[str, str] = json.loads((FIXTURES / "bundle-sha256.json").read_text())
+BUNDLES: dict[str, str] = json.loads((FIXTURES / "bundle-sha256.json").read_text(encoding="utf-8"))
 PROVIDER_OF = {
     "anthropic": "anthropic",
     "azure_cl": "azure-cl",
@@ -58,13 +58,17 @@ PROVIDER_OF = {
 
 
 def _load(provider: str) -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads((DOCUMENTED / INPUTS[provider][0]).read_text())
+    loaded: dict[str, Any] = json.loads(
+        (DOCUMENTED / INPUTS[provider][0]).read_text(encoding="utf-8")
+    )
     return loaded
 
 
 def _read(provider: str, value: Any, tmp_path: Path, *, strict: bool = True) -> ReadResult:
     path = tmp_path / "input.json"
-    path.write_text(value if isinstance(value, str) else json.dumps(value))
+    # As given on every system: UTF-8, and line ends are not translated.
+    text = value if isinstance(value, str) else json.dumps(value)
+    path.write_text(text, encoding="utf-8", newline="")
     return get_reader(provider).read(path, key_id="k", strict=strict)
 
 
@@ -97,9 +101,9 @@ def test_every_record_is_mapped_or_counted(provider: str, strict: bool) -> None:
 def test_every_record_of_an_older_input_is_mapped_or_counted(name: str) -> None:
     path = FIXTURES / name
     if name.endswith(".jsonl"):
-        records = sum(1 for line in path.read_text().splitlines() if line.strip())
+        records = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
     else:
-        document = json.loads(path.read_text())
+        document = json.loads(path.read_text(encoding="utf-8"))
         records = len(next(v for v in document.values() if isinstance(v, list)))
     result = get_reader(PROVIDER_OF[name.split("/")[0]]).read(path, key_id="k", strict=False)
     assert result.record_count + total(result.not_mapped) == records
@@ -139,7 +143,7 @@ def test_anthropic_activity_forms(form: str, tmp_path: Path) -> None:
 
 
 def test_anthropic_decision_records_and_activities_in_one_file(tmp_path: Path) -> None:
-    signed = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text().strip()
+    signed = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text(encoding="utf-8").strip()
     record_id = json.loads(signed.splitlines()[0])["record_id"]
     activity = {**_load("anthropic")["data"][0], "id": record_id}
     result = _read("anthropic", json.dumps(activity) + "\n" + signed, tmp_path)
@@ -197,7 +201,9 @@ def test_cloudtrail_counts_each_kind_of_event() -> None:
 
 @pytest.mark.parametrize("version", ["1.08", "1.09", "1.10", "1.11"])
 def test_cloudtrail_reads_later_minor_versions(version: str, tmp_path: Path) -> None:
-    export = json.loads((FIXTURES / "cloudtrail" / "minimal-valid.json").read_text())
+    export = json.loads(
+        (FIXTURES / "cloudtrail" / "minimal-valid.json").read_text(encoding="utf-8")
+    )
     for event in export["Records"]:
         event["eventVersion"] = version
     result = _read("cloudtrail", export, tmp_path)
@@ -205,7 +211,9 @@ def test_cloudtrail_reads_later_minor_versions(version: str, tmp_path: Path) -> 
 
 
 def test_cloudtrail_events_without_an_id_or_request_id_are_named(tmp_path: Path) -> None:
-    export = json.loads((FIXTURES / "cloudtrail" / "minimal-valid.json").read_text())
+    export = json.loads(
+        (FIXTURES / "cloudtrail" / "minimal-valid.json").read_text(encoding="utf-8")
+    )
     event = export["Records"][0]
     event["eventID"] = None
     event["responseElements"].pop("requestId", None)
@@ -230,7 +238,7 @@ def test_a_counted_record_does_not_displace_a_mapped_one(
     provider: str, prefix: str, tmp_path: Path
 ) -> None:
     name, key, counted_id, mapped_id = OLDER[provider]
-    text = (FIXTURES / name).read_text()
+    text = (FIXTURES / name).read_text(encoding="utf-8")
     counted = _load(provider)[INPUTS[provider][1]][0]
     if key:
         export = json.loads(text)
@@ -273,10 +281,13 @@ def test_an_odd_value_costs_one_record_and_not_the_read(
     if form == "documented":
         export, key = _load(provider), INPUTS[provider][1]
     elif provider == "azure-cl":
-        export, key = json.loads((FIXTURES / "azure_cl/minimal-valid.json").read_text()), "entries"
+        export, key = (
+            json.loads((FIXTURES / "azure_cl/minimal-valid.json").read_text(encoding="utf-8")),
+            "entries",
+        )
     else:
         name, key, _, _ = OLDER[provider]
-        text = (FIXTURES / name).read_text()
+        text = (FIXTURES / name).read_text(encoding="utf-8")
         export = (
             json.loads(text) if key else {"r": [json.loads(line) for line in text.splitlines()]}
         )
@@ -327,7 +338,7 @@ def test_a_broken_array_over_several_lines_is_a_schema_error(provider: str, tmp_
 def test_azure_older_form_gives_the_same_bundle_with_other_fields(
     extra: dict[str, Any], tmp_path: Path
 ) -> None:
-    export = json.loads((FIXTURES / "azure_cl" / "minimal-valid.json").read_text())
+    export = json.loads((FIXTURES / "azure_cl" / "minimal-valid.json").read_text(encoding="utf-8"))
     before = _read("azure-cl", export, tmp_path)
     for entry in export["entries"]:
         entry["receipt"].update(extra)
@@ -387,7 +398,7 @@ def test_anthropic_refused_request_has_a_decision(tmp_path: Path) -> None:
 @pytest.mark.parametrize("form", ["array", "array-lines", "first-pretty"])
 def test_anthropic_json_documents_of_decision_records(form: str, tmp_path: Path) -> None:
     path = FIXTURES / "anthropic" / "minimal-valid.jsonl"
-    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     value = {
         "array": json.dumps(records),
         "array-lines": json.dumps(records, indent=1),
@@ -425,7 +436,7 @@ def test_a_separator_next_to_a_record_does_no_harm(
 ) -> None:
     """A JSON text sequence (RFC 7464) has U+001E before each record."""
     name, key, _, _ = OLDER[provider]
-    text = (FIXTURES / name).read_text()
+    text = (FIXTURES / name).read_text(encoding="utf-8")
     lines = [json.dumps(r) for r in json.loads(text)[key]] if key else text.splitlines()
     expected = _read(provider, "\n".join(lines), tmp_path)
     value = {
@@ -438,15 +449,34 @@ def test_a_separator_next_to_a_record_does_no_harm(
     assert result.not_mapped == expected.not_mapped
 
 
+@pytest.mark.parametrize("provider", sorted(OLDER))
+def test_an_input_with_windows_line_ends_gives_the_same_bundle(
+    provider: str, tmp_path: Path
+) -> None:
+    name, key, _, _ = OLDER[provider]
+    text = (FIXTURES / name).read_text(encoding="utf-8")
+    forms = [text if not key else json.dumps(json.loads(text), indent=2)]
+    if key and provider in ("openai", "langsmith"):
+        forms.append("".join(f"{json.dumps(record)}\n" for record in json.loads(text)[key]))
+    for form in forms:
+        expected = _read(provider, form, tmp_path)
+        result = _read(provider, form.replace("\n", "\r\n"), tmp_path)
+        assert (tmp_path / "input.json").read_bytes().count(b"\r\n") == form.count("\n") > 1
+        assert result.bundle_payload == expected.bundle_payload
+        assert result.not_mapped == expected.not_mapped
+
+
 def test_a_broken_line_with_a_separator_in_a_string_is_one_record(tmp_path: Path) -> None:
-    good = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text()
+    good = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text(encoding="utf-8")
     result = _read("anthropic", good + '{"note": "a\u2028b", \n', tmp_path, strict=False)
     assert (result.record_count, total(result.not_mapped)) == (2, 1)
 
 
 @pytest.mark.parametrize("name", ["records", "data"])
 def test_anthropic_records_inside_an_object_are_read(name: str, tmp_path: Path) -> None:
-    one, two = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text().splitlines()
+    one, two = (
+        (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text(encoding="utf-8").splitlines()
+    )
     value = f'{{"{name}":[\n{one}\n,\n{two}\n]}}\n'
     result = _read("anthropic", value, tmp_path, strict=False)
     assert result.record_count == 2
@@ -461,10 +491,12 @@ def test_a_record_that_names_no_model_is_mapped_with_a_warning(
     provider: str, stated: str | None, tmp_path: Path
 ) -> None:
     if provider == "anthropic":
-        text = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text()
+        text = (FIXTURES / "anthropic" / "minimal-valid.jsonl").read_text(encoding="utf-8")
         value: Any = json.dumps({**json.loads(text.splitlines()[0]), "model": stated})
     else:
-        value = json.loads((FIXTURES / "azure_cl" / "minimal-valid.json").read_text())
+        value = json.loads(
+            (FIXTURES / "azure_cl" / "minimal-valid.json").read_text(encoding="utf-8")
+        )
         value["entries"][0]["contents"]["record"]["model"] = stated
     result = _read(provider, value, tmp_path)
     assert result.bundle_payload["records"][0]["model"]["name"] == stated
@@ -472,7 +504,7 @@ def test_a_record_that_names_no_model_is_mapped_with_a_warning(
 
 
 def test_langsmith_model_with_the_name_of_the_stand_in_is_not_named(tmp_path: Path) -> None:
-    export = json.loads((FIXTURES / "langsmith" / "minimal-valid.json").read_text())
+    export = json.loads((FIXTURES / "langsmith" / "minimal-valid.json").read_text(encoding="utf-8"))
     for run in export["runs"]:
         run["model_name"] = f"langsmith-{run['run_type']}"
     assert _read("langsmith", export, tmp_path).warnings == ()
@@ -482,7 +514,7 @@ def test_langsmith_run_needs_no_start_time_and_a_stand_in_is_named(tmp_path: Pat
     page = _load("langsmith")
     del page["runs"][0]["start_time"]
     assert total(_read("langsmith", page, tmp_path).not_mapped) == len(page["runs"])
-    export = json.loads((FIXTURES / "langsmith" / "minimal-valid.json").read_text())
+    export = json.loads((FIXTURES / "langsmith" / "minimal-valid.json").read_text(encoding="utf-8"))
     for name in ("model_name", "extra", "serialized"):
         export["runs"][0].pop(name, None)
     result = _read("langsmith", export, tmp_path)
@@ -616,14 +648,14 @@ def test_cli_summary_and_run_metadata_carry_the_counts(
 
     pytest.importorskip("cryptography")
     key = tmp_path / "key.hex"
-    key.write_text("11" * 32)
+    key.write_text("11" * 32, encoding="utf-8")
     bundle = tmp_path / "bundle"
     code = _run(
         ["run", "--provider", "azure-cl", "--input", source, "--key-id", "k"]
         + ["--private-key", str(key), "--out", str(bundle)]
     )
     assert code == EXIT_PASS
-    metadata = json.loads((bundle / "metadata.json").read_text())
+    metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["not_mapped"] == summary["not_mapped"]
 
 
@@ -643,7 +675,7 @@ def test_upstream_names_are_escaped_in_text() -> None:
 @pytest.mark.parametrize("stated", [None, "None"])
 def test_azure_warns_when_a_record_id_is_null(stated: str | None, tmp_path: Path) -> None:
     """A null id becomes the text "None" in the bundle; an id that is that text is stated."""
-    export = json.loads((FIXTURES / "azure_cl" / "minimal-valid.json").read_text())
+    export = json.loads((FIXTURES / "azure_cl" / "minimal-valid.json").read_text(encoding="utf-8"))
     export["entries"] = export["entries"][:1]
     export["entries"][0]["contents"]["record"]["record_id"] = stated
     result = _read("azure-cl", export, tmp_path)
