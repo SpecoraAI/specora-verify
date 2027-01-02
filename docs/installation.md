@@ -128,11 +128,11 @@ release (wheel, source archive or standalone binary):
 
 ```bash
 pip install "specora-verify[sigstore]"
-python -m specora_verify.release 2.3.0 --artifact specora-verify-linux-x86_64
+python -m specora_verify.release 3.0.0 --artifact specora-verify-linux-x86_64
 ```
 
-Replace `2.3.0` with the release your file came from, and keep the file name
-as published. You need a `specora-verify` later than 2.3.0 to run the command,
+Replace `3.0.0` with the release your file came from, and keep the file name
+as published. You need `specora-verify` 3.0.0 or later to run the command,
 but the file can be from any release.
 
 **What it checks.** Each file is published with a Sigstore bundle, a small file
@@ -258,9 +258,9 @@ brew upgrade specora-verify                  # Homebrew
 ```
 
 For standalone binaries, replace the file. The
-[versioning policy](versioning-policy.md) governs what changes are
-allowed in patch, minor, and major releases — in short, any release
-within a `1.x.y` line is byte-compatible with Wire Spec v1.0.
+[versioning rules](api.md#versioning) say which changes need a major release.
+If you upgrade from 2.x, read
+[what can differ in 3.0](migration-3.0.md) first.
 
 ## Uninstall
 

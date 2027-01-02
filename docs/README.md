@@ -13,6 +13,7 @@ normative for external integrators; everything outside this tree
 | [`schemas/`](schemas/) | Machine-readable JSON Schema documents referenced from the wire spec. Each `*-v1.0.json` file is the normative schema for a single canonical payload type. | ✅ Normative. |
 | [`versioning-policy.md`](versioning-policy.md) | Standalone versioning policy for the wire spec and its schemas. Referenced from §6 of the wire spec. | ✅ Normative. |
 | [`maintainer-checklist.md`](maintainer-checklist.md) | What maintainers check before merging a change and before a release. | Informative. |
+| [`migration-3.0.md`](migration-3.0.md) | What can differ when you upgrade from 2.x to 3.0: exit codes, bundles and output of `read` and `run`. | Informative. |
 | [`quickstart.md`](quickstart.md) | "How to produce and verify an evidence bundle in 5 minutes" using the Anthropic reader. Runnable end-to-end. | Informative. |
 | [`vectors.md`](vectors.md) | Guide to the `vectors/` golden-vector tree: what each subdirectory contains, how to regenerate, how to add a new vector. | Informative. |
 | [`trust-model.md`](trust-model.md) | Short audit-doctrine framing: why an independent verifier is structurally required, and the four precedents (Big 4 / NRSRO / Web PKI / EU Notified Bodies). | Informative. |
