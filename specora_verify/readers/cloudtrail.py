@@ -1,21 +1,13 @@
-"""AWS CloudTrail Lake reader (with Bedrock Automated Reasoning Checks).
+"""AWS CloudTrail reader for Amazon Bedrock events.
 
-Ingests a CloudTrail JSON export — the standard
-``{"Records": [<event>, ...]}`` archive shape produced by CloudTrail's
-S3 delivery, by CloudTrail Lake query exports, and by
-``aws cloudtrail lookup-events`` — and maps each Bedrock inference
-event onto the Specora wire-spec evidence-bundle shape.
+Reads a CloudTrail JSON file ({"Records": [<event>, ...]}). An event that carries
+the result of a Bedrock reasoning check is mapped onto the Specora wire-spec
+evidence-bundle shape. Ordinary model calls are counted with the reason in
+``ReadResult.not_mapped``: CloudTrail records that a call was made, not whether it
+was approved.
 
-The reader is Bedrock-first: it filters on
-``eventSource == "bedrock.amazonaws.com"`` and extracts the Bedrock
-Automated Reasoning Checks (AR Checks) proof payload when present.
-This is the load-bearing competitive positioning against AWS's own
-verifiable-explainability story — Specora ships AR-Checks coverage in
-its first public reader rather than letting AWS own the format.
-
-The reader never talks to AWS directly — it only reads a file the
-customer has already exported with their AWS credentials. This
-preserves the offline-verifier posture of ``specora-verify``.
+The reader never talks to the provider: it reads a file the customer has already
+exported. It has been tested with synthetic records only.
 
 Upstream integrity model. CloudTrail has no per-event signatures; the
 integrity mechanism is log-file validation, in which CloudTrail
@@ -33,10 +25,10 @@ Pre-processing the export with ``aws cloudtrail validate-logs`` before
 handing it to the reader is out of scope and documented in
 ``docs/readers/cloudtrail.md``.
 
-Upstream schema reference: AWS CloudTrail Event Reference, event
-version ``1.08`` and ``1.09`` (the current public versions as of
-2026-Q1). Bedrock AR Checks fields live under
-``responseElements.automatedReasoningResult``.
+Event versions ``1.08`` to ``1.11``. The result of a reasoning check is read from
+``responseElements.automatedReasoningResult``. AWS's page on logging Bedrock calls
+does not describe that element; ``docs/readers/cloudtrail.md`` says which events
+it does describe.
 
 Schema mapping (upstream → Specora wire spec):
 
@@ -59,18 +51,34 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
-from specora_verify.errors import ReaderIOError, ReaderSchemaError
+from specora_verify.errors import ReaderSchemaError
 from specora_verify.hash import sha256_hex
 from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
+from specora_verify.readers.not_mapped import (
+    REASON_DUPLICATE,
+    REASON_FIELDS_NOT_IN_RECORD,
+    REASON_FOLLOW_UP_EVENT,
+    REASON_OTHER_SOURCE,
+    NotMappedCounter,
+    RecordOutcome,
+    read_input,
+    stand_in_warning,
+    value_errors_named,
+)
 
-_SUPPORTED_VERSIONS: tuple[str, ...] = ("1.08", "1.09")
+# AWS raises the minor version when it adds fields and the major version when it
+# changes the structure. The versions listed here are read alike.
+_SUPPORTED_VERSIONS: tuple[str, ...] = ("1.08", "1.09", "1.10", "1.11")
+# Stated for an input that holds no mapped event and no version of its own.
+_DEFAULT_VERSION = "1.09"
 _BEDROCK_SOURCE = "bedrock.amazonaws.com"
+# The second Bedrock endpoint logs its calls under a source of its own.
+_BEDROCK_SOURCES: frozenset[str] = frozenset({_BEDROCK_SOURCE, "bedrock-mantle.amazonaws.com"})
 _AR_EVENT_NAMES: frozenset[str] = frozenset(
     {
         "InvokeModelWithAutomatedReasoning",
@@ -132,26 +140,19 @@ def _split_model_id(model_id: str) -> tuple[str, str]:
     return model_id, ""
 
 
-@dataclass
-class _RecordOutcome:
-    mapped: dict[str, Any] | None
-    warning: str | None
-    skipped: bool = False
-
-
 @reader(_PROVIDER)
 class CloudTrailReader:
     """AWS CloudTrail Lake (Bedrock AR Checks) reader."""
 
     provider_name: str = _PROVIDER
     provider_description: str = (
-        "AWS CloudTrail Lake reader with Bedrock Automated Reasoning Checks "
-        "support. Ingests a CloudTrail JSON export ({'Records': [...]}) and "
-        "produces a Specora wire-spec evidence bundle. Offline, no network calls."
+        "AWS CloudTrail reader for Amazon Bedrock events. Ingests a CloudTrail "
+        "JSON export ({'Records': [...]}) and produces a Specora wire-spec "
+        "evidence bundle. Offline, no network calls."
     )
     supported_schema_versions: tuple[str, ...] = _SUPPORTED_VERSIONS
-    # Validated against real CloudTrail Lake exports.
-    preview: bool = False
+    # Tested with synthetic records, not with an export taken from the provider.
+    preview: bool = True
 
     def read(
         self,
@@ -178,9 +179,10 @@ class CloudTrailReader:
             schema_version: Optional override for the expected CloudTrail
                 ``eventVersion``. If None, each record's declared
                 ``eventVersion`` is used.
-            strict: If True, the first malformed or non-AR event fails
-                the read. If False, malformed records are dropped with
-                warnings and non-AR Bedrock events are silently skipped.
+            strict: If True, the first malformed event fails the read. If
+                False, a malformed event is left out with a warning. In both
+                modes an event this reader does not map is counted in
+                ``ReadResult.not_mapped``.
 
         Returns:
             ReadResult with a canonical wire-spec bundle payload.
@@ -202,12 +204,7 @@ class CloudTrailReader:
                 "See docs/readers/cloudtrail.md §1."
             )
         input_path = Path(input_path)
-        if not input_path.exists():
-            raise ReaderIOError(str(input_path), "file not found")
-        try:
-            raw = input_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise ReaderIOError(str(input_path), f"read failed: {exc}") from exc
+        raw = read_input(input_path)
 
         try:
             envelope = loads_strict(raw) if raw.strip() else {"Records": []}
@@ -226,9 +223,9 @@ class CloudTrailReader:
 
         mapped_records: list[dict[str, Any]] = []
         warnings: list[str] = []
-        seen_ids: set[str] = set()
+        counter = NotMappedCounter()
+        seen_ids: set[Any] = set()
         observed_schema_version: str | None = None
-        skipped_non_ar = 0
 
         for index, event in enumerate(records_in):
             outcome = self._map_event(
@@ -238,11 +235,9 @@ class CloudTrailReader:
                 seen_ids=seen_ids,
                 forced_schema_version=schema_version,
             )
+            counter.add_outcome(outcome)
             if outcome.warning is not None:
                 warnings.append(outcome.warning)
-            if outcome.skipped:
-                skipped_non_ar += 1
-                continue
             if outcome.mapped is not None:
                 mapped_records.append(outcome.mapped)
                 if observed_schema_version is None:
@@ -250,17 +245,11 @@ class CloudTrailReader:
                 else:
                     outcome.mapped.pop("_schema_version", None)
 
-        if skipped_non_ar and not strict:
-            warnings.append(
-                f"skipped {skipped_non_ar} non-AR Bedrock event(s) (filter: "
-                f"eventSource=={_BEDROCK_SOURCE!r} and AR event name allowlist)"
-            )
+        warnings.extend(counter.warnings())
         if public_key_notice is not None:
             warnings.append(public_key_notice)
 
-        effective_schema_version = observed_schema_version or (
-            schema_version or _SUPPORTED_VERSIONS[-1]
-        )
+        effective_schema_version = observed_schema_version or (schema_version or _DEFAULT_VERSION)
 
         bundle_payload = self._build_bundle_payload(
             records=mapped_records,
@@ -275,6 +264,7 @@ class CloudTrailReader:
             bundle_payload=bundle_payload,
             upstream_key_id=None,
             warnings=tuple(warnings),
+            not_mapped=counter.result(),
         )
 
     # ------------------------------------------------------------------
@@ -287,50 +277,96 @@ class CloudTrailReader:
         *,
         index: int,
         strict: bool,
-        seen_ids: set[str],
+        seen_ids: set[Any],
         forced_schema_version: str | None,
-    ) -> _RecordOutcome:
+    ) -> RecordOutcome:
         location = f"record[{index}]"
         if not isinstance(event, dict):
             if strict:
                 raise ReaderSchemaError(_PROVIDER, f"{location} is not a JSON object")
-            return _RecordOutcome(mapped=None, warning=f"{location}: not a JSON object")
+            return RecordOutcome(mapped=None, warning=f"{location}: not a JSON object")
 
         event_source = event.get("eventSource")
-        if event_source != _BEDROCK_SOURCE:
-            # Silently skip non-Bedrock events — they are not in scope
-            # for this reader, not an error. In strict mode the caller
-            # usually pre-filters; we still skip here rather than fail.
-            return _RecordOutcome(mapped=None, warning=None, skipped=True)
+        if not isinstance(event_source, str) or event_source not in _BEDROCK_SOURCES:
+            # A trail holds events of every AWS service. They are counted,
+            # not an error.
+            return RecordOutcome(mapped=None, reason=REASON_OTHER_SOURCE, kind=event_source)
 
         event_name = event.get("eventName")
-        if event_name not in _AR_EVENT_NAMES:
-            # Non-AR Bedrock invocation — skip with a warning counter,
-            # not an error: only Automated Reasoning events are mapped.
-            return _RecordOutcome(mapped=None, warning=None, skipped=True)
+        if (
+            event_source != _BEDROCK_SOURCE
+            or not isinstance(event_name, str)
+            or event_name not in _AR_EVENT_NAMES
+        ):
+            return self._count_bedrock_event(event, location=location, seen_ids=seen_ids)
 
         event_version = forced_schema_version or event.get("eventVersion")
         if event_version not in _SUPPORTED_VERSIONS:
             msg = f"unsupported eventVersion {event_version!r} (supported: {_SUPPORTED_VERSIONS})"
             if strict:
                 raise ReaderSchemaError(_PROVIDER, msg)
-            return _RecordOutcome(mapped=None, warning=f"{location}: {msg}")
+            return RecordOutcome(mapped=None, warning=f"{location}: {msg}")
 
         try:
-            mapped = self._map_ar_event(event, event_version=event_version)
+            with value_errors_named(_PROVIDER):
+                mapped = self._map_ar_event(event, event_version=event_version)
         except ReaderSchemaError as exc:
             if strict:
                 raise
-            return _RecordOutcome(mapped=None, warning=f"{location}: {exc.detail}")
+            return RecordOutcome(mapped=None, warning=f"{location}: {exc.detail}")
 
         record_id = mapped["id"]
         if record_id in seen_ids:
-            return _RecordOutcome(
+            return RecordOutcome(
                 mapped=None,
                 warning=(f"{location}: duplicate eventID {record_id!r} (first occurrence wins)"),
+                reason=REASON_DUPLICATE,
             )
         seen_ids.add(record_id)
-        return _RecordOutcome(mapped=mapped, warning=None)
+        request_id = mapped["upstream_request_id"]
+        warning = stand_in_warning(
+            location,
+            ("eventID", event["eventID"], record_id),
+            ("requestId", request_id, request_id),
+        )
+        return RecordOutcome(mapped=mapped, warning=warning)
+
+    @staticmethod
+    def _count_bedrock_event(
+        event: dict[str, Any], *, location: str, seen_ids: set[Any]
+    ) -> RecordOutcome:
+        """Count a Bedrock event that states no result of a reasoning check.
+
+        CloudTrail records that a call was made, not whether it was approved.
+        A guardrail action is the provider's own value and is not read as an
+        approval or a rejection.
+        """
+        event_id = event.get("eventID")
+        if isinstance(event_id, str):
+            # A pair is never equal to an id, so a counted event never stands in
+            # the way of one that can be mapped.
+            if ("counted", event_id) in seen_ids:
+                return RecordOutcome(
+                    mapped=None,
+                    warning=f"{location}: duplicate eventID {event_id!r} (first occurrence wins)",
+                    reason=REASON_DUPLICATE,
+                )
+            seen_ids.add(("counted", event_id))
+        name = event.get("eventName")
+        kind = name if isinstance(name, str) else None
+        if event.get("eventType") == "AwsServiceEvent":
+            # Token counts of a finished stream: the call has its own event.
+            return RecordOutcome(mapped=None, reason=REASON_FOLLOW_UP_EVENT, kind=kind)
+        params = event.get("requestParameters")
+        names_model = isinstance(params, dict) and any(
+            isinstance(params.get(key), str) and params[key] for key in ("modelId", "model")
+        )
+        return RecordOutcome(
+            mapped=None,
+            reason=REASON_FIELDS_NOT_IN_RECORD,
+            kind=kind,
+            missing=("decision",) if names_model else ("model", "decision"),
+        )
 
     def _map_ar_event(self, event: dict[str, Any], *, event_version: str) -> dict[str, Any]:
         for required in (

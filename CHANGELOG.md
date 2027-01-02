@@ -11,6 +11,34 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The readers read records in the form each provider documents: Anthropic
+  Activity Feed entries and pages, CloudTrail events of both Bedrock endpoints,
+  Azure ledger entries with the receipt response of the service, OpenAI
+  organization audit log pages, and LangSmith runs. A record that states no
+  decision, model or context hash does not become a bundle record. It is counted,
+  and the missing fields are named.
+- `ReadResult.not_mapped` lists every record that is not in the bundle, grouped
+  by reason. The JSON summary of `read` and `run` and the `metadata.json` of
+  `run` carry the same list. Bundle records plus counts equal the records of the
+  input.
+- `azure-cl` accepts a receipt with `cert` in place of `nodeCerts`, and
+  `contents` as a string. It checks that a receipt names the transaction of its
+  entry. An entry with `contents.record` and `nodeCerts` is read as before.
+- `cloudtrail` accepts `eventVersion` 1.10 and 1.11.
+- `anthropic`, `openai`, `langsmith` and `azure-cl` warn when a page says that
+  more records follow.
+- `anthropic` also reads a JSON document over several lines, a JSON array of
+  records, and signed decision records in the `data` list of a page.
+- A value of an unexpected type or size in a record is reported as an error of
+  that record. With `--non-strict` the read goes on with the next one. A file
+  that is not UTF-8 text is reported as an I/O error.
+- `langsmith` warns when a run names no model and the bundle record states
+  `langsmith-<run_type>` in its place. `anthropic` and `azure-cl` warn when the
+  model or the id of a record is `null` or empty. `cloudtrail` warns when an event
+  has no request id or an `eventID` of `null`.
+- Each reader guide has a table of what a bundle record states when a field is
+  absent or `null`. A test compares the table with the reader.
+
 - Vectors `evidence-package/odd-packages/`: 48 packages. A few are good evidence
   packages in an unusual form; the others have an archive, key or signature that
   a verifier must refuse. `expected.json` holds the hash, result, step and code
@@ -20,6 +48,16 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   `tests/make_odd_packages.py` makes them.
 
 ### Changed
+
+- Every reader is marked `[preview]`, and `read` prints the warning for each.
+  All of them have been tested with synthetic records, not with an export taken
+  from the provider. README and the reader guides say which forms were tested.
+- `cloudtrail` counts the events it does not map in strict mode too.
+- When an export holds records and none can be mapped, `read` and `run` still
+  write nothing and exit 2, and the message gives the counts and reasons.
+- An input whose records were all mapped before gives the same bundle, byte for
+  byte. With `--non-strict`, a file can now give more or other bundle records than
+  before, because records that were left out are read.
 
 - The evidence package format, version 1, now requires what it left to the
   verifier: it says which archives and keys a verifier must refuse, and which

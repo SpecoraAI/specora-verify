@@ -1,4 +1,4 @@
-"""Tests for the LangSmith Fleet reader.
+"""Tests for the LangSmith reader.
 
 Covers five categories:
 registry, minimal roundtrip, hypothesis determinism, realistic-complex,
@@ -233,7 +233,8 @@ def test_malformed_non_strict_recovers(langsmith_malformed: Path) -> None:
     reader = get_reader("langsmith")
     result = reader.read(input_path=langsmith_malformed, key_id="k", strict=False)
     assert result.record_count == 3
-    assert len(result.warnings) == 2
+    assert len(result.warnings) == 3
+    assert "'langsmith-tool' in its place" in result.warnings[2]
     assert any("content_hash" in w or "not a JSON object" in w for w in result.warnings)
 
 

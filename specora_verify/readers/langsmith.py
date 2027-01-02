@@ -1,54 +1,22 @@
-"""LangSmith Fleet audit-trace reader.
+"""LangSmith run reader.
 
-Ingests a JSON export of LangSmith Fleet traces — the enterprise
-observability and tracing platform for LangChain applications — and maps
-each trace onto the Specora wire-spec evidence-bundle shape.
+Reads two forms of run:
 
-The reader never talks to LangSmith directly — it only reads a file the
-customer has already exported with their own LangSmith credentials. This
-preserves the offline-verifier posture of ``specora-verify``.
+* Runs as the run API returns them, the form in LangSmith's documentation. They
+  state no evaluation outcome and no content hash, so they are counted in
+  ``ReadResult.not_mapped``.
+* Runs with an evaluation outcome and a content hash. They are mapped onto the
+  Specora wire-spec evidence-bundle shape. Feedback entries, token usage and cost
+  are copied when present.
 
-Status — design-accurate, pending live-data validation.
-===========================================================
-As of 2026-04-18, the LangSmith Fleet trace
-export shape is based on what LangSmith has publicly documented in their
-API reference, Python SDK, and enterprise documentation. The trace
-export format implemented here is **design-accurate** against the
-published LangSmith API (``GET /runs``, ``POST /runs/query``, and the
-SDK ``client.list_runs()`` / ``client.read_run()`` methods).
+The reader never talks to the provider: it reads a file the customer has already
+exported. It has been tested with synthetic records only.
 
-When LangSmith revises the export shape (or when Specora receives
-sign-off to run against a real Fleet export), the reader's
-``_REQUIRED_RUN_FIELDS``, ``_RUN_TYPE_ALLOWLIST``, and the outcome
-mapping in ``_map_outcome`` are the three points that will need to be
-reconciled with production shape. Same reconciliation precedent as the other readers
-session 3 (OpenAI reader).
+See ``docs/readers/langsmith.md``.
 
-First-class field decision: feedback scores / human annotations.
-================================================================
-The strategic question every reader answers is: *what did the upstream
-provider actually evaluate?* For LangSmith Fleet, the differentiator
-is **feedback scores and human annotations** — the evaluation layer
-that sits on top of raw trace data. Operators and reviewers attach
-typed feedback (correctness, helpfulness, toxicity, custom keys) to
-runs, and LangSmith Fleet's compliance export surfaces these as
-first-class evidence. The reader lifts this into:
-
-    * the standard ``decision.outcome`` wire-spec enum, derived from
-      the ``evaluation.outcome`` field in the trace export
-    * the standard ``decision.policy_refs`` list (LangSmith Fleet
-      ``evaluation.rule_ids`` — guardrail or evaluation rule refs)
-    * a record-level ``upstream_feedback`` list that preserves the
-      raw LangSmith feedback entries (key, score, comment, source)
-      verbatim so auditors can walk the human evaluation independently
-    * ``upstream_token_usage`` preserving token counts when present
-    * ``upstream_cost`` preserving cost data when present
-
-Upstream integrity model. LangSmith Fleet does NOT emit per-trace
-cryptographic signatures today. Integrity is anchored at the transport
-layer (TLS to ``api.smith.langchain.com``) and by the Fleet tenant's
-audit log. The reader therefore sets ``upstream_signature`` on each
-mapped record to the canonical "absent-per-record" descriptor:
+Upstream integrity model. A run carries no signature of its own. The reader sets
+``upstream_signature`` on each mapped record to the "absent-per-record"
+descriptor:
 
     {
         "absent_per_record": true,
@@ -80,16 +48,26 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
-from specora_verify.errors import ReaderIOError, ReaderSchemaError
+from specora_verify.errors import ReaderSchemaError
 from specora_verify.hash import sha256_hex
 from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
+from specora_verify.readers.not_mapped import (
+    REASON_DUPLICATE,
+    REASON_FIELDS_NOT_IN_RECORD,
+    NotMappedCounter,
+    RecordOutcome,
+    is_iso_time,
+    json_lines,
+    read_input,
+    stand_in_warning,
+    value_errors_named,
+)
 
 _PROVIDER = "langsmith"
 _SUPPORTED_VERSIONS: tuple[str, ...] = ("langsmith-fleet-v1",)
@@ -110,16 +88,23 @@ _RUN_TYPE_ALLOWLIST = frozenset(
 _MODEL_NAME_DATE_RE = re.compile(r"^(?P<name>.+?)-(?P<version>\d{4}(?:-?\d{2}){1,2}(?:-.*)?)$")
 
 
-@dataclass
-class _RunOutcome:
-    mapped: dict[str, Any] | None
-    warning: str | None
+def _stated_model(run: dict[str, Any]) -> str:
+    """The model a run names, in its own field or nested in ``extra`` or ``serialized``."""
+    stated = run.get("model_name", "")
+    extra = run.get("extra")
+    if not stated and isinstance(extra, dict):
+        invocation_params = extra.get("invocation_params")
+        if isinstance(invocation_params, dict):
+            stated = invocation_params.get("model_name", "") or invocation_params.get("model", "")
+    if not stated and isinstance(run.get("serialized"), dict):
+        stated = run["serialized"].get("kwargs", {}).get("model_name", "")
+    return str(stated) if stated else ""
 
 
 def _map_outcome(raw: Any) -> str:
     """Collapse LangSmith evaluation outcomes into the wire-spec enum.
 
-    LangSmith Fleet evaluation rules produce verdicts like ``pass``,
+    LangSmith evaluation rules produce verdicts like ``pass``,
     ``fail``, ``needs_review``, etc. Map them to the canonical set.
     """
     if not isinstance(raw, str):
@@ -143,6 +128,33 @@ def _map_outcome(raw: Any) -> str:
         f"could not map LangSmith evaluation outcome {raw!r} to wire-spec enum "
         f"(expected one of {sorted(_VALID_WIRE_DECISIONS)} or a known alias)",
     )
+
+
+def _is_api_run(run: dict[str, Any]) -> bool:
+    """True for a run as the run API returns it.
+
+    Such a run holds inputs, outputs, times and feedback statistics. It holds no
+    evaluation outcome and no content hash. A feedback score is a measurement
+    and is not read as an approval or a rejection.
+    """
+    return not any(name in run for name in ("evaluation", "content_hash")) and all(
+        name in run for name in ("id", "run_type")
+    )
+
+
+def _check_api_run(run: dict[str, Any]) -> None:
+    for name in ("id", "run_type"):
+        if not isinstance(run[name], str) or not run[name]:
+            raise ReaderSchemaError(_PROVIDER, f"run {name} must be a non-empty string")
+    if "start_time" in run and not is_iso_time(run["start_time"], zone_required=False):
+        raise ReaderSchemaError(_PROVIDER, "run start_time must be an ISO 8601 date and time")
+
+
+def _api_run_names_model(run: dict[str, Any]) -> bool:
+    extra = run.get("extra")
+    metadata = extra.get("metadata") if isinstance(extra, dict) else None
+    name = metadata.get("ls_model_name") if isinstance(metadata, dict) else None
+    return isinstance(name, str) and bool(name)
 
 
 def _split_model_name(model_name: str) -> tuple[str, str]:
@@ -184,21 +196,19 @@ def _normalize_timestamp(value: Any) -> str:
 
 @reader(_PROVIDER)
 class LangSmithReader:
-    """LangSmith Fleet audit-trace export reader."""
+    """Reader for LangSmith runs."""
 
     provider_name: str = _PROVIDER
     provider_description: str = (
-        "LangSmith Fleet audit-trace export reader. Ingests enterprise "
-        "trace exports ({'runs': [...]} envelope, bare JSON array, or JSONL) "
+        "LangSmith run reader. Ingests "
+        "runs ({'runs': [...]} envelope, bare JSON array, or JSONL) "
         "and produces a Specora wire-spec evidence bundle. Feedback scores "
-        "and human annotations ride as first-class evidence under "
+        "and human annotations are copied into "
         "records[].upstream_feedback. Offline, no network calls. "
-        "Design-accurate against the LangSmith API reference pending "
-        "live-data validation."
+        "Tested with synthetic records."
     )
     supported_schema_versions: tuple[str, ...] = _SUPPORTED_VERSIONS
-    # Preview: schema-accurate against synthetic fixtures, not yet validated
-    # against a real LangSmith Fleet export.
+    # Tested with synthetic records, not with an export taken from the provider.
     preview: bool = True
 
     def read(
@@ -211,18 +221,17 @@ class LangSmithReader:
         schema_version: str | None = None,
         strict: bool = True,
     ) -> ReadResult:
-        """Ingest a LangSmith Fleet trace export.
+        """Ingest LangSmith runs.
 
         Args:
             input_path: Path to the export file. Accepts:
-                - ``{"runs": [...]}`` envelope (Fleet batch export)
+                - ``{"runs": [...]}`` envelope
                 - Bare JSON array of run objects
                 - JSON Lines (one run per line)
                 - A single run object with ``id`` and ``run_type``
             key_id: Specora signing key ID to associate with the bundle.
             public_key_path: Accepted for interface symmetry with other
-                readers but ignored — LangSmith Fleet does not emit
-                per-trace signatures.
+                readers but ignored: a run carries no signature of its own.
             schema_version: Optional override. If set, must be in
                 ``supported_schema_versions``.
             strict: If True, the first malformed run fails the read.
@@ -239,19 +248,13 @@ class LangSmithReader:
         if public_key_path is not None:
             public_key_notice = (
                 f"--public-key {public_key_path!s} was provided but is ignored: "
-                "LangSmith Fleet does not emit per-trace signatures. "
-                "Integrity is anchored at the TLS transport layer and by the "
-                "Fleet tenant's audit log. The Specora outer signature tier "
-                "is what the verifier checks. See docs/readers/langsmith.md §1."
+                "a LangSmith run carries no signature of its own. "
+                "The Specora signature of the bundle is what the verifier checks. "
+                "See 'Integrity model' in docs/readers/langsmith.md."
             )
 
         input_path = Path(input_path)
-        if not input_path.exists():
-            raise ReaderIOError(str(input_path), "file not found")
-        try:
-            raw = input_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise ReaderIOError(str(input_path), f"read failed: {exc}") from exc
+        raw = read_input(input_path)
 
         effective_schema_version = schema_version or _SUPPORTED_VERSIONS[-1]
         if effective_schema_version not in _SUPPORTED_VERSIONS:
@@ -261,19 +264,21 @@ class LangSmithReader:
                 f"(supported: {_SUPPORTED_VERSIONS})",
             )
 
-        runs_in = self._extract_runs(raw, strict=strict)
-
         mapped_records: list[dict[str, Any]] = []
         warnings: list[str] = []
-        seen_ids: set[str] = set()
+        runs_in = self._extract_runs(raw, strict=strict, warnings=warnings)
+        counter = NotMappedCounter()
+        seen_ids: set[Any] = set()
 
         for index, run in enumerate(runs_in):
             outcome = self._map_run(run, index=index, strict=strict, seen_ids=seen_ids)
+            counter.add_outcome(outcome)
             if outcome.warning is not None:
                 warnings.append(outcome.warning)
             if outcome.mapped is not None:
                 mapped_records.append(outcome.mapped)
 
+        warnings.extend(counter.warnings())
         if public_key_notice is not None:
             warnings.append(public_key_notice)
 
@@ -290,13 +295,14 @@ class LangSmithReader:
             bundle_payload=bundle_payload,
             upstream_key_id=None,
             warnings=tuple(warnings),
+            not_mapped=counter.result(),
         )
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
 
-    def _extract_runs(self, raw: str, *, strict: bool) -> list[dict[str, Any]]:
+    def _extract_runs(self, raw: str, *, strict: bool, warnings: list[str]) -> list[dict[str, Any]]:
         stripped = raw.strip()
         if not stripped:
             return []
@@ -311,18 +317,15 @@ class LangSmithReader:
                     parsed = loads_strict(stripped)
                 except json.JSONDecodeError:
                     return self._parse_jsonl(raw, strict=strict)
-                return self._extract_from_parsed(parsed)
-            if first_nonspace == "[":
-                parsed = loads_strict(stripped)
-                return self._extract_from_parsed(parsed)
+                return self._extract_from_parsed(parsed, warnings)
         try:
             parsed = loads_strict(stripped)
         except json.JSONDecodeError as exc:
             raise ReaderSchemaError(_PROVIDER, f"input is not valid JSON: {exc.msg}") from exc
-        return self._extract_from_parsed(parsed)
+        return self._extract_from_parsed(parsed, warnings)
 
     @staticmethod
-    def _extract_from_parsed(parsed: Any) -> list[dict[str, Any]]:
+    def _extract_from_parsed(parsed: Any, warnings: list[str]) -> list[dict[str, Any]]:
         if isinstance(parsed, list):
             return parsed
         if isinstance(parsed, dict):
@@ -330,6 +333,12 @@ class LangSmithReader:
                 runs = parsed["runs"]
                 if not isinstance(runs, list):
                     raise ReaderSchemaError(_PROVIDER, "'runs' must be a JSON array")
+                cursors = parsed.get("cursors")
+                if isinstance(cursors, dict) and cursors.get("next"):
+                    warnings.append(
+                        "the response names a next page, so the provider holds further "
+                        "runs that this page does not contain"
+                    )
                 return runs
             if "data" in parsed:
                 data = parsed["data"]
@@ -341,7 +350,7 @@ class LangSmithReader:
                 return [parsed]
         raise ReaderSchemaError(
             _PROVIDER,
-            "input must be a LangSmith Fleet export envelope "
+            "input must be a LangSmith run envelope "
             "({'runs': [...]}), a bare JSON array of runs, "
             "a JSONL file, or a single run object with 'id' "
             "and 'run_type' fields",
@@ -349,18 +358,16 @@ class LangSmithReader:
 
     def _parse_jsonl(self, raw: str, *, strict: bool) -> list[dict[str, Any]]:
         runs: list[dict[str, Any]] = []
-        for lineno, line in enumerate(raw.splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                runs.append(loads_strict(line))
-            except json.JSONDecodeError as exc:
+        for lineno, value in json_lines(raw):
+            if not isinstance(value, json.JSONDecodeError):
+                runs.append(value)
+            else:
                 if strict:
                     raise ReaderSchemaError(
                         _PROVIDER,
-                        f"invalid JSON in JSONL line: {exc.msg}",
+                        f"invalid JSON in JSONL line: {value.msg}",
                         line=lineno,
-                    ) from exc
+                    ) from value
                 runs.append({"__malformed__": True, "__lineno__": lineno})
         return runs
 
@@ -370,35 +377,57 @@ class LangSmithReader:
         *,
         index: int,
         strict: bool,
-        seen_ids: set[str],
-    ) -> _RunOutcome:
+        seen_ids: set[Any],
+    ) -> RecordOutcome:
         location = f"run[{index}]"
         if isinstance(run, dict) and run.get("__malformed__") is True:
             lineno = run.get("__lineno__", index)
-            return _RunOutcome(
+            return RecordOutcome(
                 mapped=None,
                 warning=f"{location}: malformed JSONL at line {lineno}",
             )
         if not isinstance(run, dict):
             if strict:
                 raise ReaderSchemaError(_PROVIDER, f"{location} is not a JSON object")
-            return _RunOutcome(mapped=None, warning=f"{location}: not a JSON object")
+            return RecordOutcome(mapped=None, warning=f"{location}: not a JSON object")
 
+        mapped: dict[str, Any] | None = None
         try:
-            mapped = self._map_run_strict(run)
+            with value_errors_named(_PROVIDER):
+                if _is_api_run(run):
+                    _check_api_run(run)
+                else:
+                    mapped = self._map_run_strict(run)
         except ReaderSchemaError as exc:
             if strict:
                 raise
-            return _RunOutcome(mapped=None, warning=f"{location}: {exc.detail}")
+            return RecordOutcome(mapped=None, warning=f"{location}: {exc.detail}")
 
-        record_id = mapped["id"]
-        if record_id in seen_ids:
-            return _RunOutcome(
+        record_id = mapped["id"] if mapped is not None else run["id"]
+        # A pair is never equal to an id, so a counted record never stands in the
+        # way of one that can be mapped.
+        seen_key = record_id if mapped is not None else ("counted", record_id)
+        if seen_key in seen_ids:
+            return RecordOutcome(
                 mapped=None,
                 warning=(f"{location}: duplicate run id {record_id!r} (first occurrence wins)"),
+                reason=REASON_DUPLICATE,
             )
-        seen_ids.add(record_id)
-        return _RunOutcome(mapped=mapped, warning=None)
+        seen_ids.add(seen_key)
+        if mapped is None:
+            missing = ("decision", "context.hash")
+            return RecordOutcome(
+                mapped=None,
+                reason=REASON_FIELDS_NOT_IN_RECORD,
+                kind=run["run_type"],
+                missing=missing if _api_run_names_model(run) else ("model", *missing),
+            )
+        return RecordOutcome(
+            mapped=mapped,
+            warning=stand_in_warning(
+                location, ("model", _stated_model(run), mapped["model"]["name"])
+            ),
+        )
 
     def _map_run_strict(self, run: dict[str, Any]) -> dict[str, Any]:
         for field_name in _REQUIRED_RUN_FIELDS:
@@ -442,26 +471,7 @@ class LangSmithReader:
                 f"run_type must be one of {sorted(_RUN_TYPE_ALLOWLIST)} (got {run_type!r})",
             )
 
-        # Model identification: explicit field or nested in extra.
-        model_name_raw = run.get("model_name", "")
-        if not model_name_raw:
-            extra = run.get("extra")
-            if isinstance(extra, dict):
-                invocation_params = extra.get("invocation_params")
-                if isinstance(invocation_params, dict):
-                    model_name_raw = invocation_params.get("model_name", "")
-                    if not model_name_raw:
-                        model_name_raw = invocation_params.get("model", "")
-        if not model_name_raw:
-            model_name_raw = (
-                run.get("serialized", {}).get("kwargs", {}).get("model_name", "")
-                if isinstance(run.get("serialized"), dict)
-                else ""
-            )
-        if not isinstance(model_name_raw, str):
-            model_name_raw = str(model_name_raw) if model_name_raw else ""
-
-        model_name, model_version = _split_model_name(model_name_raw)
+        model_name, model_version = _split_model_name(_stated_model(run))
         # Allow explicit model_version override.
         explicit_version = run.get("model_version")
         if isinstance(explicit_version, str) and explicit_version:

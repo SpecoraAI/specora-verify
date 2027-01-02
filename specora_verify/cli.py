@@ -1452,13 +1452,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     read_anthropic = read_sub.add_parser(
         "anthropic",
-        help="Read an Anthropic Claude Enterprise Compliance API JSONL export",
+        help="[preview] Read an Anthropic Compliance API export (JSON Lines, or an "
+        "Activity Feed page)",
     )
     read_anthropic.add_argument(
         "--input",
         required=True,
         type=_path_value,
-        help="Path to the Anthropic Compliance API JSONL export",
+        help="Path to the export: signed decision records as JSON Lines, or Activity "
+        "Feed entries as JSON Lines or as the response page ({'data': [...]})",
     )
     read_anthropic.add_argument(
         "--key-id",
@@ -1493,7 +1495,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     read_azure_cl = read_sub.add_parser(
         "azure-cl",
-        help="Read an Azure Confidential Ledger entries-with-receipts export",
+        help="[preview] Read Azure Confidential Ledger entries with their receipts",
     )
     read_azure_cl.add_argument(
         "--input",
@@ -1535,7 +1537,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     read_cloudtrail = read_sub.add_parser(
         "cloudtrail",
-        help="Read an AWS CloudTrail JSON export (Bedrock AR Checks)",
+        help="[preview] Read an AWS CloudTrail JSON export (Bedrock events)",
     )
     read_cloudtrail.add_argument(
         "--input",
@@ -1567,8 +1569,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--non-strict",
         action="store_true",
         help=(
-            "Drop malformed records with warnings instead of failing. Non-AR "
-            "Bedrock invocations and non-Bedrock events are always silently skipped."
+            "Leave out malformed events with warnings instead of failing. Events "
+            "this reader does not map are counted by reason with and without this flag."
         ),
     )
     read_cloudtrail.add_argument(
@@ -1580,16 +1582,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     read_openai = read_sub.add_parser(
         "openai",
-        help="[preview] Read an OpenAI Compliance Platform audit-log export "
-        "(schema-accurate against synthetic fixtures; not yet validated "
-        "against live exports)",
+        help="[preview] Read OpenAI decision events or an organization audit log page",
     )
     read_openai.add_argument(
         "--input",
         required=True,
         type=_path_value,
         help=(
-            "Path to an OpenAI Compliance Platform export "
+            "Path to a file of decision events or audit log entries "
             "({'object': 'list', 'data': [...]}, a bare JSON array, "
             "or JSONL)"
         ),
@@ -1603,11 +1603,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--public-key",
         type=_input_path,
         default=None,
-        help=(
-            "Refused (exit 3): OpenAI Compliance Platform does not emit "
-            "per-event signatures; integrity is anchored at the TLS transport "
-            "layer and by the enterprise admin console's tamper-evident audit log."
-        ),
+        help=("Refused (exit 3): an OpenAI event carries no signature of its own."),
     )
     read_openai.add_argument(
         "--schema-version",
@@ -1630,17 +1626,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     read_langsmith = read_sub.add_parser(
         "langsmith",
-        help="[preview] Read a LangSmith Fleet audit-trace export "
-        "(schema-accurate against synthetic fixtures; not yet validated "
-        "against live exports)",
+        help="[preview] Read LangSmith runs",
     )
     read_langsmith.add_argument(
         "--input",
         required=True,
         type=_path_value,
-        help=(
-            "Path to a LangSmith Fleet trace export ({'runs': [...]}, a bare JSON array, or JSONL)"
-        ),
+        help=("Path to a file with LangSmith runs ({'runs': [...]}, a bare JSON array, or JSONL)"),
     )
     read_langsmith.add_argument(
         "--key-id",
@@ -1651,11 +1643,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--public-key",
         type=_input_path,
         default=None,
-        help=(
-            "Refused (exit 3): LangSmith Fleet does not emit per-trace "
-            "signatures; integrity is anchored at the TLS transport layer and by "
-            "the Fleet tenant's audit log."
-        ),
+        help=("Refused (exit 3): a LangSmith run carries no signature of its own."),
     )
     read_langsmith.add_argument(
         "--schema-version",
@@ -2688,10 +2676,11 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
     from specora_verify.canonical import canonical_json_str
     from specora_verify.errors import ReaderError
     from specora_verify.readers import PREVIEW_WARNING, get_reader, is_preview_reader
+    from specora_verify.readers.not_mapped import empty_result_message
+    from specora_verify.readers.not_mapped import total as not_mapped_total
 
-    # Preview readers are schema-accurate against synthetic fixtures only. Warn
-    # before producing a bundle so a user does not mistake a preview reader's
-    # output for one validated against a real upstream export.
+    # A preview reader was tested with synthetic records only. Say so before
+    # producing a bundle, so that nobody takes its output for more than that.
     if is_preview_reader(provider):
         print(
             f"warning: '{provider}' reader is [preview] — {PREVIEW_WARNING}",
@@ -2748,7 +2737,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
 
         print(
             format_error(
-                f"'{provider}' export contains zero records; no bundle was written. "
+                f"{empty_result_message(provider, result.not_mapped)}; no bundle was written. "
                 "Pass --allow-empty to emit an empty bundle anyway.",
                 output_format=args.format,
                 code="EMPTY_INPUT",
@@ -2793,6 +2782,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
             "upstream_key_id": result.upstream_key_id,
             "upstream_signatures": sig_status,
             "warnings": list(result.warnings),
+            "not_mapped": [group.to_dict() for group in result.not_mapped],
             "out": str(args.out) if args.out else None,
         }
         if key_source is not None and sig_status == UPSTREAM_SIG_VERIFIED:
@@ -2801,6 +2791,7 @@ def _dispatch_read(args: argparse.Namespace, provider: str) -> int:
     else:
         print(
             f"read {provider}: {result.record_count} records, "
+            f"{not_mapped_total(result.not_mapped)} not mapped, "
             f"schema {result.schema_version}, "
             f"{len(result.warnings)} warnings",
             file=sys.stderr,
@@ -2869,6 +2860,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     """
     from specora_verify.errors import ReaderError
     from specora_verify.orchestration import EmptyInputError, OrchestrationError, run_pipeline
+    from specora_verify.readers.not_mapped import total as not_mapped_total
     from specora_verify.verdict import NO_EVIDENCE
 
     unused_key = _unused_reader_key_error(args, args.provider)
@@ -2946,6 +2938,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "record_count": result.record_count,
             "payload_sha256": result.payload_sha256,
             "warnings": list(result.warnings),
+            "not_mapped": [group.to_dict() for group in result.not_mapped],
             "bundle_dir": str(result.bundle_dir),
             "payload": str(result.payload_path),
             "signature": str(result.signature_path),
@@ -2957,7 +2950,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(json.dumps(summary))
     else:
         print(
-            f"run {result.provider}: {result.record_count} records -> {result.bundle_dir}",
+            f"run {result.provider}: {result.record_count} records, "
+            f"{not_mapped_total(result.not_mapped)} not mapped -> {result.bundle_dir}",
             file=sys.stderr,
         )
         print(f"  payload:    {result.payload_path}", file=sys.stderr)

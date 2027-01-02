@@ -1,59 +1,22 @@
-"""OpenAI Compliance Platform reader.
+"""OpenAI audit log reader.
 
-Ingests a JSON export from the OpenAI Compliance Platform audit-log
-surface (one event per authorized AI action evaluated against the
-customer's compliance policies) and maps each event onto the Specora
-wire-spec evidence-bundle shape.
+Reads two forms of record:
 
-The reader never talks to OpenAI directly — it only reads a file the
-customer has already exported with their own OpenAI enterprise
-credentials. This preserves the offline-verifier posture of
-``specora-verify``.
+* Organization audit log entries, the form in OpenAI's API reference. They state
+  no model, no decision and no content hash, so they are counted in
+  ``ReadResult.not_mapped``.
+* Decision events with a model, an outcome and a content hash. They are mapped
+  onto the Specora wire-spec evidence-bundle shape. A ``moderation`` block is
+  copied as it is into ``upstream_moderation``.
 
-Status — design-accurate, pending live-data validation.
-===========================================================
-As of 2026-04-15, the OpenAI Compliance
-Platform audit-event shape is only available through the enterprise
-admin console and a private preview API that is not yet in the public
-OpenAI API Reference. The event shape implemented here is
-**design-accurate** against what OpenAI has publicly described (at
-DevDay 2025 and in the Enterprise Trust Portal docs) and matches the
-standard OpenAI list-response envelope ``{"object": "list", "data":
-[...], "has_more": bool}`` used across the rest of the public API.
+The reader never talks to the provider: it reads a file the customer has already
+exported. It has been tested with synthetic records only.
 
-When OpenAI publishes the canonical schema (or when Specora receives
-sign-off to run against a real enterprise export), the reader's
-``_REQUIRED_EVENT_FIELDS``, ``_EVENT_TYPE_PREFIX``, and the outcome
-mapping in ``_map_outcome`` are the three points that will need to
-be reconciled with production shape. The rest of the reader is
-structural: envelope parsing, timestamp normalization, duplicate
-detection, bundle assembly.
+See ``docs/readers/openai-compliance.md``.
 
-First-class field decision: "authorized action" = ``decision.outcome``.
-===================================================================
-The strategic question every reader answers is: *what did the upstream
-provider actually authorize?* For OpenAI Compliance Platform, the
-equivalent of CloudTrail's Bedrock Automated Reasoning Checks result
-and Azure Confidential Ledger's TEE quote is the
-**moderation / policy-check outcome** that the compliance engine
-produced for each inference call. The reader lifts this into three
-places:
-
-    * the standard ``decision.outcome`` wire-spec enum
-      (``approved`` | ``rejected`` | ``deferred`` | ``escalated``)
-    * the standard ``decision.policy_refs`` list (OpenAI
-      ``policy_ids``)
-    * a record-level ``upstream_moderation`` dict that preserves the
-      raw OpenAI moderation block (``flagged``, ``categories``,
-      ``category_scores``, and any OpenAI-native fields) verbatim so
-      auditors can walk OpenAI's own evaluation independently.
-
-Upstream integrity model. OpenAI Compliance Platform does NOT emit
-per-event signatures today. Integrity is anchored at the transport
-layer (TLS to ``api.openai.com``) and by the enterprise admin console's
-tamper-evident audit log. The reader therefore sets
-``upstream_signature`` on each mapped record to the canonical
-"absent-per-record" descriptor:
+Upstream integrity model. An event carries no signature of its own. The reader sets
+``upstream_signature`` on each mapped record to the "absent-per-record"
+descriptor:
 
     {
         "absent_per_record": true,
@@ -88,16 +51,24 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from specora_verify.canonical import canonical_json_bytes
-from specora_verify.errors import ReaderIOError, ReaderSchemaError
+from specora_verify.errors import ReaderSchemaError
 from specora_verify.hash import sha256_hex
 from specora_verify.jsonload import loads_strict
 from specora_verify.readers import ReadResult, reader
+from specora_verify.readers.not_mapped import (
+    REASON_DUPLICATE,
+    REASON_FIELDS_NOT_IN_RECORD,
+    NotMappedCounter,
+    RecordOutcome,
+    json_lines,
+    read_input,
+    value_errors_named,
+)
 
 _PROVIDER = "openai"
 _SUPPORTED_VERSIONS: tuple[str, ...] = ("openai-compliance-v1-preview",)
@@ -115,19 +86,13 @@ _REQUIRED_EVENT_FIELDS: tuple[str, ...] = (
 _MODEL_ID_DATE_RE = re.compile(r"^(?P<name>.+?)-(?P<version>\d{4}-\d{2}(?:-\d{2})?)$")
 
 
-@dataclass
-class _EventOutcome:
-    mapped: dict[str, Any] | None
-    warning: str | None
-
-
 def _map_outcome(raw: Any) -> str:
     """Collapse OpenAI compliance outcomes into the wire-spec enum.
 
     OpenAI's moderation surface uses terms like ``allowed`` /
     ``blocked`` / ``flagged`` / ``needs_review`` across the public
     Moderations API and the enterprise compliance admin console; the
-    preview Compliance Platform export reuses the same vocabulary.
+    decision event this reader maps uses the same words.
     """
     if not isinstance(raw, str):
         raise ReaderSchemaError(
@@ -150,6 +115,25 @@ def _map_outcome(raw: Any) -> str:
         f"could not map OpenAI decision outcome {raw!r} to wire-spec enum "
         f"(expected one of {sorted(_VALID_WIRE_DECISIONS)} or a known alias)",
     )
+
+
+def _is_audit_log(event: dict[str, Any]) -> bool:
+    """True for an entry of the organization audit log.
+
+    Such an entry says who changed what in the organization and when. It holds
+    no model, no decision and no context hash.
+    """
+    return not any(name in event for name in ("model", "decision", "content_hash")) and all(
+        name in event for name in ("id", "type", "effective_at")
+    )
+
+
+def _check_audit_log(event: dict[str, Any]) -> None:
+    for name in ("id", "type"):
+        if not isinstance(event[name], str) or not event[name]:
+            raise ReaderSchemaError(_PROVIDER, f"audit log {name} must be a non-empty string")
+    if type(event["effective_at"]) is not int:
+        raise ReaderSchemaError(_PROVIDER, "audit log effective_at must be unix seconds")
 
 
 def _split_model_id(model_id: str) -> tuple[str, str]:
@@ -193,21 +177,19 @@ def _normalize_timestamp(value: Any) -> str:
 
 @reader(_PROVIDER)
 class OpenAIComplianceReader:
-    """OpenAI Compliance Platform audit-log export reader."""
+    """Reader for OpenAI decision events and organization audit log entries."""
 
     provider_name: str = _PROVIDER
     provider_description: str = (
-        "OpenAI Compliance Platform audit-log export reader. Ingests the "
-        "enterprise compliance export ({'object': 'list', 'data': [...]} "
+        "OpenAI audit log reader. Ingests decision events and organization "
+        "audit log entries ({'object': 'list', 'data': [...]} "
         "envelope or JSONL) and produces a Specora wire-spec evidence "
-        "bundle. Moderation/policy-check outcomes ride as first-class "
-        "evidence under records[].upstream_moderation. Offline, no "
-        "network calls. Design-accurate against the preview schema "
-        "pending live-data validation."
+        "bundle. A moderation block is copied into "
+        "records[].upstream_moderation. Offline, no "
+        "network calls. Tested with synthetic records."
     )
     supported_schema_versions: tuple[str, ...] = _SUPPORTED_VERSIONS
-    # Preview: schema-accurate against synthetic fixtures, not yet validated
-    # against a real OpenAI Compliance Platform export.
+    # Tested with synthetic records, not with an export taken from the provider.
     preview: bool = True
 
     def read(
@@ -220,7 +202,7 @@ class OpenAIComplianceReader:
         schema_version: str | None = None,
         strict: bool = True,
     ) -> ReadResult:
-        """Ingest an OpenAI Compliance Platform export.
+        """Ingest a file of OpenAI decision events or audit log entries.
 
         Args:
             input_path: Path to the export file. Accepts either the
@@ -230,8 +212,8 @@ class OpenAIComplianceReader:
                 per line. A bare top-level JSON array is also accepted.
             key_id: Specora signing key ID to associate with the bundle.
             public_key_path: Accepted for interface symmetry with other
-                readers but ignored — OpenAI Compliance Platform does
-                not emit per-event signatures. When provided, a loud
+                readers but ignored: an event carries no signature of
+                its own. When provided, a loud
                 warning is surfaced in ``ReadResult.warnings`` matching
                 the CloudTrail / Azure-CL pattern.
             schema_version: Optional override. If set, must be in
@@ -250,20 +232,13 @@ class OpenAIComplianceReader:
         if public_key_path is not None:
             public_key_notice = (
                 f"--public-key {public_key_path!s} was provided but is ignored: "
-                "OpenAI Compliance Platform does not emit per-event signatures. "
-                "Integrity is anchored at the TLS transport layer and by the "
-                "enterprise admin console's tamper-evident audit log. The "
-                "Specora outer signature tier is what the verifier checks. "
-                "See docs/readers/openai-compliance.md §1."
+                "an OpenAI event carries no signature of its own. "
+                "The Specora signature of the bundle is what the verifier checks. "
+                "See 'Integrity model' in docs/readers/openai-compliance.md."
             )
 
         input_path = Path(input_path)
-        if not input_path.exists():
-            raise ReaderIOError(str(input_path), "file not found")
-        try:
-            raw = input_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise ReaderIOError(str(input_path), f"read failed: {exc}") from exc
+        raw = read_input(input_path)
 
         effective_schema_version = schema_version or _SUPPORTED_VERSIONS[-1]
         if effective_schema_version not in _SUPPORTED_VERSIONS:
@@ -273,19 +248,21 @@ class OpenAIComplianceReader:
                 f"(supported: {_SUPPORTED_VERSIONS})",
             )
 
-        events_in = self._extract_events(raw, strict=strict)
-
         mapped_records: list[dict[str, Any]] = []
         warnings: list[str] = []
-        seen_ids: set[str] = set()
+        events_in = self._extract_events(raw, strict=strict, warnings=warnings)
+        counter = NotMappedCounter()
+        seen_ids: set[Any] = set()
 
         for index, event in enumerate(events_in):
             outcome = self._map_event(event, index=index, strict=strict, seen_ids=seen_ids)
+            counter.add_outcome(outcome)
             if outcome.warning is not None:
                 warnings.append(outcome.warning)
             if outcome.mapped is not None:
                 mapped_records.append(outcome.mapped)
 
+        warnings.extend(counter.warnings())
         if public_key_notice is not None:
             warnings.append(public_key_notice)
 
@@ -302,13 +279,16 @@ class OpenAIComplianceReader:
             bundle_payload=bundle_payload,
             upstream_key_id=None,
             warnings=tuple(warnings),
+            not_mapped=counter.result(),
         )
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
 
-    def _extract_events(self, raw: str, *, strict: bool) -> list[dict[str, Any]]:
+    def _extract_events(
+        self, raw: str, *, strict: bool, warnings: list[str]
+    ) -> list[dict[str, Any]]:
         stripped = raw.strip()
         if not stripped:
             return []
@@ -328,18 +308,15 @@ class OpenAIComplianceReader:
                     parsed = loads_strict(stripped)
                 except json.JSONDecodeError:
                     return self._parse_jsonl(raw, strict=strict)
-                return self._extract_from_parsed(parsed)
-            if first_nonspace == "[":
-                parsed = loads_strict(stripped)
-                return self._extract_from_parsed(parsed)
+                return self._extract_from_parsed(parsed, warnings)
         try:
             parsed = loads_strict(stripped)
         except json.JSONDecodeError as exc:
             raise ReaderSchemaError(_PROVIDER, f"input is not valid JSON: {exc.msg}") from exc
-        return self._extract_from_parsed(parsed)
+        return self._extract_from_parsed(parsed, warnings)
 
     @staticmethod
-    def _extract_from_parsed(parsed: Any) -> list[dict[str, Any]]:
+    def _extract_from_parsed(parsed: Any, warnings: list[str]) -> list[dict[str, Any]]:
         if isinstance(parsed, list):
             return parsed
         if isinstance(parsed, dict):
@@ -347,6 +324,11 @@ class OpenAIComplianceReader:
                 data = parsed["data"]
                 if not isinstance(data, list):
                     raise ReaderSchemaError(_PROVIDER, "'data' must be a JSON array")
+                if parsed.get("has_more") is True:
+                    warnings.append(
+                        "has_more is true, so the provider holds further entries that "
+                        "this page does not contain"
+                    )
                 return data
             if "events" in parsed:
                 events = parsed["events"]
@@ -366,18 +348,16 @@ class OpenAIComplianceReader:
 
     def _parse_jsonl(self, raw: str, *, strict: bool) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
-        for lineno, line in enumerate(raw.splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                events.append(loads_strict(line))
-            except json.JSONDecodeError as exc:
+        for lineno, value in json_lines(raw):
+            if not isinstance(value, json.JSONDecodeError):
+                events.append(value)
+            else:
                 if strict:
                     raise ReaderSchemaError(
                         _PROVIDER,
-                        f"invalid JSON in JSONL line: {exc.msg}",
+                        f"invalid JSON in JSONL line: {value.msg}",
                         line=lineno,
-                    ) from exc
+                    ) from value
                 # Non-strict: surface malformed lines as sentinels that
                 # _map_event will turn into warnings.
                 events.append({"__malformed__": True, "__lineno__": lineno})
@@ -389,35 +369,51 @@ class OpenAIComplianceReader:
         *,
         index: int,
         strict: bool,
-        seen_ids: set[str],
-    ) -> _EventOutcome:
+        seen_ids: set[Any],
+    ) -> RecordOutcome:
         location = f"event[{index}]"
         if isinstance(event, dict) and event.get("__malformed__") is True:
             lineno = event.get("__lineno__", index)
-            return _EventOutcome(
+            return RecordOutcome(
                 mapped=None,
                 warning=f"{location}: malformed JSONL at line {lineno}",
             )
         if not isinstance(event, dict):
             if strict:
                 raise ReaderSchemaError(_PROVIDER, f"{location} is not a JSON object")
-            return _EventOutcome(mapped=None, warning=f"{location}: not a JSON object")
+            return RecordOutcome(mapped=None, warning=f"{location}: not a JSON object")
 
+        mapped: dict[str, Any] | None = None
         try:
-            mapped = self._map_event_strict(event)
+            with value_errors_named(_PROVIDER):
+                if _is_audit_log(event):
+                    _check_audit_log(event)
+                else:
+                    mapped = self._map_event_strict(event)
         except ReaderSchemaError as exc:
             if strict:
                 raise
-            return _EventOutcome(mapped=None, warning=f"{location}: {exc.detail}")
+            return RecordOutcome(mapped=None, warning=f"{location}: {exc.detail}")
 
-        record_id = mapped["id"]
-        if record_id in seen_ids:
-            return _EventOutcome(
+        record_id = mapped["id"] if mapped is not None else event["id"]
+        # A pair is never equal to an id, so a counted record never stands in the
+        # way of one that can be mapped.
+        seen_key = record_id if mapped is not None else ("counted", record_id)
+        if seen_key in seen_ids:
+            return RecordOutcome(
                 mapped=None,
                 warning=(f"{location}: duplicate event id {record_id!r} (first occurrence wins)"),
+                reason=REASON_DUPLICATE,
             )
-        seen_ids.add(record_id)
-        return _EventOutcome(mapped=mapped, warning=None)
+        seen_ids.add(seen_key)
+        if mapped is None:
+            return RecordOutcome(
+                mapped=None,
+                reason=REASON_FIELDS_NOT_IN_RECORD,
+                kind=event["type"],
+                missing=("model", "decision", "context.hash"),
+            )
+        return RecordOutcome(mapped=mapped, warning=None)
 
     def _map_event_strict(self, event: dict[str, Any]) -> dict[str, Any]:
         for field_name in _REQUIRED_EVENT_FIELDS:

@@ -44,9 +44,9 @@ The full reader suite is five providers — all shipped:
 | Anthropic Compliance API | **shipped** | 2026-H1 |
 | Azure Confidential Ledger | **shipped** | 2026-H1 |
 | OpenAI Compliance Platform | **shipped** | 2026-H1 |
-| LangSmith Fleet export | **shipped** | 2026-H1 |
+| LangSmith runs | **shipped** | 2026-H1 |
 
-All five readers are shipped as of 2026-04-18. Each reader has a library module, a CLI provider, schema-mapping docs under [docs/readers/](docs/readers/), integration tests against fixture exports, and an example script under [examples/](examples/). The step-by-step [quickstart](docs/quickstart.md) walks through the Anthropic reader only.
+All five readers are shipped as of 2026-04-18. Each is marked `[preview]`: it has been tested with synthetic records, not with an export taken from the provider. [docs/readers/](docs/readers/README.md) lists which forms each one was tested with. Each reader has a library module, a CLI provider, schema-mapping docs under [docs/readers/](docs/readers/), integration tests against synthetic fixtures, and an example script under [examples/](examples/). The step-by-step [quickstart](docs/quickstart.md) walks through the Anthropic reader only.
 
 ### Wire spec maintenance
 

@@ -501,7 +501,7 @@ sid = detect_spec_id(payload)  # may return None if unknown
 ## Provider readers — `specora_verify.readers`
 
 Readers ingest provider audit-log exports and emit canonical Specora
-bundle payloads — the producer half of the trust-bootstrap loop.
+bundle payloads.
 
 ```python
 from specora_verify.readers import get_reader, available_readers
@@ -511,7 +511,9 @@ print(available_readers())
 
 reader = get_reader("anthropic")
 result = reader.read(input_path="export.jsonl", key_id="spk-abcd1234")
-print(result.payload)  # canonical bundle dict
+print(result.bundle_payload)  # canonical bundle dict
+for group in result.not_mapped:  # records that are not in the bundle, by reason
+    print(group.reason, group.count, group.missing, group.kinds)
 print(result.warnings)  # non-fatal advisory messages
 ```
 
@@ -521,12 +523,15 @@ reader is documented at [`docs/readers/README.md`](readers/README.md).
 
 The `ReadResult` dataclass exposes:
 
-- `payload: dict` — canonical bundle payload (already in
-  Wire Spec v1.0 shape).
-- `warnings: list[str]` — non-fatal mapping issues; the CLI surfaces
-  these on stderr.
-- `metadata: dict` — provider-specific bookkeeping (record count,
-  source schema version).
+- `bundle_payload: dict`: the canonical bundle payload (already in Wire Spec
+  v1.0 shape).
+- `record_count: int`: number of records in the bundle.
+- `not_mapped: tuple[NotMapped, ...]`: the records of the input that are not in
+  the bundle, grouped by reason. `record_count` plus their counts is the number
+  of records in the input. See
+  [What a reader does not map](readers/README.md#what-a-reader-does-not-map).
+- `warnings: tuple[str, ...]`: what the CLI prints on stderr.
+- `provider`, `schema_version`, `upstream_key_id`: what was read.
 
 ## Errors and exit codes — `specora_verify.errors`
 

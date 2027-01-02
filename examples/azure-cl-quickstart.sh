@@ -13,9 +13,9 @@
 # This script uses the committed test fixture at
 # tests/fixtures/azure_cl/minimal-valid.json so it has no external
 # dependencies — no network, no Azure credentials, no SGX/TDX hardware,
-# no API calls. The same command against a real Azure Confidential
-# Ledger export (per-transaction entry + receipt aggregated into a
-# {"entries": [...]} envelope) would work identically.
+# no API calls.
+# The fixture is synthetic. Which forms of a provider's own export are
+# mapped, and which are counted, is in docs/readers/README.md.
 
 set -euo pipefail
 

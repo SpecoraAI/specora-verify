@@ -1,45 +1,52 @@
-# OpenAI Compliance Platform Reader `[preview]`
+# OpenAI audit log reader `[preview]`
 
-> **`[preview]` reader.** Schema-accurate against synthetic fixtures, not yet
-> validated against a real OpenAI Compliance Platform export. The CLI prints a
-> warning when you run it. Do not treat its output as field-validated until the
-> reader is promoted (tracked in [issue #30](https://github.com/SpecoraAI/specora-verify/issues/30)).
+Reads two forms of record:
 
-## What it is
+- **Organization audit log entries**, the form in OpenAI's API reference. They
+  are only counted, because they state no model, no decision about a model request
+  and no content hash. So an export of this log alone gives counts and no bundle.
+- **Decision events** with a model, an outcome and a content hash. They are
+  mapped onto the Specora bundle.
 
-The OpenAI Compliance Platform reader ingests audit-log exports from the
-OpenAI enterprise compliance surface and maps each compliance event
-(policy check, moderation decision, content-hash attestation) onto the
-Specora wire-spec canonical evidence-bundle shape. The reader is
-**offline** — it never calls the OpenAI API. It reads a file the
-customer has already exported using their own enterprise credentials.
+The reader has been tested with synthetic records only. Neither form below was
+checked against an export taken from OpenAI. The `read` command says so when it
+runs.
 
-**Status:** design-accurate against publicly described event shapes
-(DevDay 2025, Enterprise Trust Portal). Pending live-data validation
-once a production export is available or NDA clearance is received.
-The reader is fully exercised end-to-end against synthetic fixtures.
+The reader is offline: it reads a file the customer has already exported.
 
 ## Authentication model
 
 The reader itself requires no credentials. It reads a pre-exported file.
 
-The *export* step (outside `specora-verify`) uses the customer's
-OpenAI Enterprise API credentials — either an API key scoped to the
-compliance admin role or an OAuth token issued by the enterprise SSO
-integration. The export endpoint (private preview as of Q2 2026)
-returns a standard OpenAI list response:
+It accepts the list response of the API, a bare JSON array of entries, and JSON
+Lines with one entry per line:
 
 ```json
-{"object": "list", "data": [...events...], "has_more": false}
+{"object": "list", "data": [...entries...], "has_more": false}
 ```
 
-`specora-verify` also accepts bare JSON arrays and JSON Lines (one
-event per line) for customers who batch-export via the admin console
-CSV-to-JSONL converter.
+When the response says `has_more: true`, the reader warns that further entries
+exist.
 
-## Event shape (design-accurate preview)
+## Organization audit log entry
 
-Each compliance event carries at minimum:
+Field list:
+[audit log reference](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs),
+read on 2027-01-01.
+
+An entry says who changed what in the organization and when. It has an `id`, a
+`type`, an `effective_at` time in unix seconds, in most cases an actor, and
+details that depend on the type. It states no model, no decision about a model request
+and no content hash, so it is counted as `fields_not_in_record`, grouped by `type`. See
+[What a reader does not map](README.md#what-a-reader-does-not-map).
+
+The log files of OpenAI's compliance platform for ChatGPT workspaces are another
+form. This reader does not read them.
+
+## Decision event
+
+OpenAI's audit log reference does not describe this form. It is the input this
+reader maps. Each event needs:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -59,6 +66,37 @@ Optional fields preserved when present:
 | `project_id` | `records[].upstream_project_id` |
 | `moderation.*` | `records[].upstream_moderation` (verbatim) |
 
+## Values that are absent or null
+
+The table is for a strict read without `--schema-version` and `--public-key`, of a
+record that holds every other value. `refused` means that the read stops with a
+schema error; with `--non-strict` the record is counted as `malformed` instead.
+`counted` gives the reason. `left out` means that the bundle record does not have the
+field. `not used` means that the bundle record is the same without the value. The
+last column is about a mapped record. Counted records are always named in a warning.
+
+`decision.policy_refs` is used when `decision.policy_ids` is absent, and the rows of
+both are for an event that holds one of them.
+
+<!-- values: openai -->
+| Field | Absent | `null` | Warning |
+| --- | --- | --- | --- |
+| `id` | refused | refused | No |
+| `object` | not used | not used | No |
+| `type` | refused | `upstream_event_type`: `"None"` | No |
+| `effective_at` | refused | refused | No |
+| `request_id` | `upstream_request_id` left out | `upstream_request_id` left out | No |
+| `project_id` | `upstream_project_id` left out | `upstream_project_id` left out | No |
+| `model` | refused | refused | No |
+| `decision` | refused | refused | No |
+| `decision.outcome` | refused | refused | No |
+| `decision.policy_ids` | `decision.policy_refs`: `[]` | refused | No |
+| `moderation` | `upstream_moderation` left out | `upstream_moderation` left out | No |
+| every field inside `moderation` | the same field left out | the same field: `null` | No |
+| `content_hash` | refused | refused | No |
+| `decision.policy_refs` | `decision.policy_refs`: `[]` | refused | No |
+<!-- end of values -->
+
 ## Outcome mapping
 
 The reader maps OpenAI-native outcomes to the Specora wire-spec
@@ -73,10 +111,8 @@ decision enum:
 
 ## Integrity model
 
-OpenAI Compliance Platform does **not** emit per-event cryptographic
-signatures. Integrity is anchored at the TLS transport layer
-(`api.openai.com`) and by the enterprise admin console's tamper-evident
-audit log. Each mapped record carries:
+An event carries no signature of its own. Nothing in the file shows that OpenAI
+produced it. Each mapped record carries:
 
 ```json
 {
@@ -92,18 +128,9 @@ run`) is what the verifier checks offline.
 
 ## How to export
 
-1. Log in to the OpenAI Enterprise admin console.
-2. Navigate to **Compliance > Audit Log > Export**.
-3. Select the date range and event types.
-4. Download the JSON export file.
-
-Alternatively, use the Compliance API endpoint (private preview):
-
-```bash
-curl -s "https://api.openai.com/v1/compliance/events?limit=100" \
-  -H "Authorization: Bearer $OPENAI_ADMIN_KEY" \
-  -o compliance-export.json
-```
+Call `GET /v1/organization/audit_logs` with an admin key of your organization and
+store each response as a file. The reference named above describes the filters
+and the paging.
 
 ## How to feed into specora-verify
 

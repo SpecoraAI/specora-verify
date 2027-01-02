@@ -152,8 +152,8 @@ def main() -> None:
     # ------------------------------------------------------------------
     # realistic-complex.json — 24 AR events, 3 regions, 2 models,
     # mix of all four wire-spec decision outcomes. Plus 3 non-AR
-    # Bedrock events that the reader must silently skip. Plus 2
-    # non-Bedrock events (STS, S3) that the reader must silently skip.
+    # Bedrock events that the reader must count and not map. Plus 2
+    # non-Bedrock events (STS, S3) that the reader must count and not map.
     # Total: 29 CloudTrail records → 24 mapped.
     # ------------------------------------------------------------------
     complex_records: list[dict] = []

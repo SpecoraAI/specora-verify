@@ -2,7 +2,7 @@
 
 Readers ingest upstream provider audit-log exports (Anthropic Compliance
 API, AWS CloudTrail Lake, Azure Confidential Ledger, OpenAI Compliance
-Platform, LangSmith Fleet) and map them onto the Specora wire-spec
+Platform, LangSmith) and map them onto the Specora wire-spec
 evidence-bundle shape, without ever talking to the upstream provider's
 API directly. This preserves the "offline verifier, no network calls"
 posture of `specora-verify`.
@@ -29,10 +29,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from specora_verify.readers.not_mapped import NotMapped
+
 __all__ = [
     "READERS",
     "ReaderProtocol",
     "ReadResult",
+    "NotMapped",
     "reader",
     "get_reader",
     "available_readers",
@@ -60,7 +63,10 @@ class ReadResult:
             to be signed and written via `specora_verify.output` helpers.
         upstream_key_id: Upstream signing key ID, if the upstream provides
             per-record signatures. None if the upstream export is unsigned.
-        warnings: Non-fatal issues accumulated during non-strict reads.
+        warnings: Non-fatal issues found during the read.
+        not_mapped: The records that were read and not mapped, grouped by
+            reason. ``record_count`` plus the sum of their counts equals the
+            number of records in the input.
     """
 
     provider: str
@@ -69,6 +75,7 @@ class ReadResult:
     bundle_payload: dict[str, Any]
     upstream_key_id: str | None = None
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    not_mapped: tuple[NotMapped, ...] = ()
 
 
 @runtime_checkable
@@ -78,10 +85,10 @@ class ReaderProtocol(Protocol):
     provider_name: str
     provider_description: str
     supported_schema_versions: tuple[str, ...]
-    # Preview readers are schema-accurate against synthetic fixtures but have
-    # not yet been validated against a real upstream export. They carry a
-    # `[preview]` label everywhere they surface and emit a one-line CLI warning
-    # on invocation. Flip to False only after a real export passes.
+    # A preview reader has been tested with synthetic records only, not with an
+    # export taken from the provider. It carries a `[preview]` label wherever it
+    # surfaces and prints a one-line CLI warning when it runs. Set this to False
+    # only together with the name of the export that was read.
     preview: bool
 
     def read(
@@ -145,9 +152,7 @@ def available_readers() -> list[str]:
 # Shown wherever a preview reader surfaces (README, reader docs, `--help`) and
 # emitted on stderr when a preview reader runs.
 PREVIEW_LABEL = "[preview]"
-PREVIEW_WARNING = (
-    "schema validated against synthetic fixtures only; not yet validated against live exports"
-)
+PREVIEW_WARNING = "tested with synthetic records only, not with an export taken from the provider"
 
 
 def is_preview_reader(name: str) -> bool:

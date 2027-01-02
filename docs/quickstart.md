@@ -1,11 +1,11 @@
 # Quickstart: produce and verify an evidence bundle in 5 minutes
 
-This quickstart walks the full producer-to-verifier loop for a real
-provider audit log, using the Anthropic Compliance API reader.
+This quickstart walks the full producer-to-verifier loop for a file of
+decision records, using the `anthropic` reader.
 
 You will:
 
-1. Take a sample Anthropic Compliance API JSONL export.
+1. Take a file with two synthetic decision records (JSONL).
 2. Run the `specora-verify read anthropic` CLI to produce a canonical
    bundle payload.
 3. Verify the bundle is deterministic (byte-identical across runs).

@@ -1,0 +1,191 @@
+{
+  "Records": [
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:01:00Z",
+      "eventSource": "bedrock.amazonaws.com",
+      "eventName": "InvokeModel",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000001",
+      "eventID": "00000000-0000-4000-a000-000000000001",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": true,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Management",
+      "requestParameters": {
+        "modelId": "example.text-model-20260101-v1:0"
+      },
+      "responseElements": null
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:02:00Z",
+      "eventSource": "bedrock.amazonaws.com",
+      "eventName": "Converse",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000002",
+      "eventID": "00000000-0000-4000-a000-000000000002",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": true,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Management",
+      "requestParameters": {
+        "modelId": "example.text-model-20260101-v1:0"
+      },
+      "responseElements": null
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:03:00Z",
+      "eventSource": "bedrock.amazonaws.com",
+      "eventName": "ConverseStream",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000003",
+      "eventID": "00000000-0000-4000-a000-000000000003",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": true,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Management",
+      "requestParameters": {
+        "modelId": "example.text-model-20260101-v1:0"
+      },
+      "responseElements": null
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:04:00Z",
+      "eventSource": "bedrock.amazonaws.com",
+      "eventName": "ConverseStream",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000004",
+      "eventID": "00000000-0000-4000-a000-000000000004",
+      "readOnly": true,
+      "eventType": "AwsServiceEvent",
+      "managementEvent": true,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Management",
+      "requestParameters": null,
+      "responseElements": null,
+      "resources": [
+        {
+          "type": "AWS::Bedrock::Model",
+          "ARN": "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-20260101-v1:0"
+        }
+      ],
+      "serviceEventDetails": {
+        "parentRequestId": "00000000-0000-4000-9000-000000000003",
+        "AdditionalEventData": {
+          "additionalEntries": {
+            "inferenceRegion": "us-east-1",
+            "inputTokens": 12,
+            "outputTokens": 34
+          }
+        }
+      }
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:05:00Z",
+      "eventSource": "bedrock.amazonaws.com",
+      "eventName": "ApplyGuardrail",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000005",
+      "eventID": "00000000-0000-4000-a000-000000000005",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": false,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Data",
+      "requestParameters": {
+        "guardrailIdentifier": "guardrail-synthetic",
+        "guardrailVersion": "1",
+        "source": "INPUT"
+      },
+      "responseElements": {
+        "action": "GUARDRAIL_INTERVENED",
+        "assessments": []
+      }
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:06:00Z",
+      "eventSource": "bedrock-mantle.amazonaws.com",
+      "eventName": "CreateInference",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000006",
+      "eventID": "00000000-0000-4000-a000-000000000006",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": false,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Data",
+      "requestParameters": {
+        "model": "example.text-model"
+      },
+      "responseElements": null
+    },
+    {
+      "eventVersion": "1.11",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "accountId": "111122223333"
+      },
+      "eventTime": "2026-12-01T10:07:00Z",
+      "eventSource": "sts.amazonaws.com",
+      "eventName": "AssumeRole",
+      "awsRegion": "us-east-1",
+      "sourceIPAddress": "192.0.2.20",
+      "userAgent": "synthetic",
+      "requestID": "00000000-0000-4000-9000-000000000007",
+      "eventID": "00000000-0000-4000-a000-000000000007",
+      "readOnly": true,
+      "eventType": "AwsApiCall",
+      "managementEvent": true,
+      "recipientAccountId": "111122223333",
+      "eventCategory": "Management",
+      "requestParameters": {
+        "roleArn": "arn:aws:iam::111122223333:role/synthetic"
+      },
+      "responseElements": null
+    }
+  ]
+}

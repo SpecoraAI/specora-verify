@@ -1,4 +1,4 @@
-# Azure Confidential Ledger reader
+# Azure Confidential Ledger reader `[preview]`
 
 Ingests an **Azure Confidential Ledger entries-with-receipts export** —
 a JSON document with a top-level `{"entries": [<entry>, …]}` array —
@@ -7,10 +7,16 @@ carries the customer ledger payload plus the Confidential Ledger
 `receipt` block (Merkle inclusion proof + consortium signature +
 optional SGX/TDX enclave quote).
 
-The reader is **TEE-attestation-first**: when an enclave quote is
-present in the receipt, it is extracted into a record-level
-`tee_attestation` field as first-class evidence. This mirrors the way
-the CloudTrail reader positions Bedrock Automated Reasoning Checks.
+An entry gets into the bundle when your application wrote a decision record into it
+(section 2 has its fields) and its receipt is present. The ledger itself states no
+decision. What happens when something is missing is in the tables in section 3.
+
+When a receipt holds an enclave quote, the reader copies it into a record-level
+`tee_attestation` field.
+
+The reader has been tested with synthetic records only. Neither form below was
+checked against an export taken from Azure. The `read` command says so when it
+runs.
 
 - **CLI:** `specora-verify read azure-cl`
 - **Module:** [`specora_verify/readers/azure_cl.py`](../../specora_verify/readers/azure_cl.py)
@@ -37,11 +43,13 @@ for tx in $(az confidentialledger list-transactions ...); do
 done | jq -s '{entries: .}' > azure-cl-export.json
 ```
 
-Each entry must contain **both** `contents` (the customer ledger
-payload) and `receipt` (the Merkle inclusion proof and consortium
-signature the ledger emitted at write time). An entry with one and
-not the other cannot be verified by an auditor and is rejected by the
-reader.
+Each entry needs `contents` (what the customer wrote) and `receipt`. Put the
+response of the receipt call there as it came. The reader checks that the
+receipt names the same transaction as the entry. An entry in the documented form
+whose receipt is absent or still `Loading` is counted as `no_receipt`. So is the
+answer to a request for one entry (`{"state": ..., "entry": {...}}`), which holds
+no receipt. When a page of entries has a `nextLink`, the reader warns that
+further entries exist.
 
 The reader **never talks to Azure directly** — it only reads a file
 the customer has already exported with their own Azure credentials.
@@ -68,7 +76,54 @@ an auditor re-walking the ledger proof has everything they need. The
 reader does **not** re-verify the receipt offline; that is the
 auditor's job, deliberately out of scope here.
 
-## 2. Upstream entry shape
+## 2. Entry forms
+
+### 2.1 Documented form
+
+Field lists:
+[write transaction receipts](https://learn.microsoft.com/en-us/azure/confidential-ledger/write-transaction-receipts)
+and the REST reference of version 2022-05-13, both read on 2027-01-01.
+
+```json
+{
+  "collectionId": "subledger-ai-audit-2026",
+  "transactionId": "2.101",
+  "contents": "{\"record_id\": \"azcl-rec-000001\", \"decision\": \"approved\", ...}",
+  "receipt": {
+    "state": "Ready",
+    "transactionId": "2.101",
+    "receipt": {
+      "cert": "-----BEGIN CERTIFICATE-----\n...",
+      "leafComponents": { "claimsDigest": "...", "commitEvidence": "...", "writeSetDigest": "..." },
+      "nodeId": "...",
+      "proof": [{"left": "..."}, {"right": "..."}],
+      "serviceEndorsements": [],
+      "signature": "..."
+    }
+  }
+}
+```
+
+`contents` is a string the customer wrote. If it is the JSON text of a decision
+record, or of an object with such a record under `record`, the entry is mapped.
+The fields a decision record needs are listed below. Otherwise the entry is
+counted as `fields_not_in_record` with the names of the fields that are not
+there, grouped by `collectionId`.
+
+`applicationClaims` in a receipt response is not copied into the bundle.
+
+The REST reference of 2022-05-13 shows a receipt with a hash under `leaf`, and
+without `leafComponents` and `cert`. An entry with such a receipt is counted as
+`fields_not_in_record`, and `missing` names `receipt.leafComponents` and
+`receipt.cert`.
+
+### 2.2 Older form
+
+The record is a JSON object under `contents.record`, the receipt fields sit
+directly under `receipt`, and the certificates are in `nodeCerts`. The pages
+named in 2.1 do not describe `nodeCerts` or `enclaveQuote`. In this form
+`nodeCerts` is required, and the reader copies only the receipt fields shown
+here. Other fields in the receipt are left out.
 
 ```json
 {
@@ -121,11 +176,13 @@ metadata without breaking the bundle.
 | `contents.record.policy_refs` | `records[].decision.policy_refs` | Copy as an array |
 | `contents.record.context_hash` | `records[].context.hash` | Copy; must start with `sha256:` |
 | `receipt.leafComponents` | `records[].upstream_inclusion_proof.leafComponents` | Preserved verbatim |
-| `receipt.nodeCerts` | `records[].upstream_inclusion_proof.nodeCerts` | Preserved verbatim (array) |
+| `receipt.cert` | `records[].upstream_inclusion_proof.cert` | Copied in the documented form |
+| `receipt.nodeCerts` | `records[].upstream_inclusion_proof.nodeCerts` | Copied (array); required in the older form |
+| `receipt.nodeId`, `receipt.serviceEndorsements` | `records[].upstream_inclusion_proof.{nodeId, serviceEndorsements}` | Copied in the documented form, if present |
 | `receipt.proof` | `records[].upstream_inclusion_proof.proof` | Preserved verbatim (Merkle path array) |
 | `receipt.signature` | `records[].upstream_inclusion_proof.signature` | Preserved verbatim |
 | `receipt.serviceId` | `records[].upstream_inclusion_proof.serviceId` | Preserved if present |
-| `receipt.enclaveQuote` | `records[].tee_attestation.enclaveQuote` | Extracted as first-class TEE evidence when present |
+| `receipt.enclaveQuote` | `records[].tee_attestation.enclaveQuote` | Copied if present |
 | `receipt.mrenclave` / `mrsigner` / `reportData` | `records[].tee_attestation.{mrenclave, mrsigner, reportData}` | Preserved alongside the quote when present |
 | *(derived)* | `records[].upstream_signature` | `{"absent_per_record": true, "integrity_mechanism": "azure-confidential-ledger-receipt"}` |
 | *(fixed)* | `metadata.upstream_schema_version` | `"1.0"` — the reader-side Azure-CL shape version |
@@ -134,6 +191,92 @@ The additive `upstream_inclusion_proof`, `tee_attestation`, and
 `upstream_collection_id` record fields ride on
 `additionalProperties: true` in the canonical-bundle-v1.0 schema — no
 wire-spec extension is required.
+
+### Values that are absent or null
+
+The table is for a strict read without `--schema-version` and `--public-key`, of a
+record that holds every other value. `refused` means that the read stops with a
+schema error; with `--non-strict` the record is counted as `malformed` instead.
+`counted` gives the reason. `left out` means that the bundle record does not have the
+field. `not used` means that the bundle record is the same without the value. The
+last column is about a mapped record. Counted records are always named in a warning.
+
+Documented form. `contents` is a string of JSON; its fields are shown with dots.
+`receipt.receipt.cert` can be absent when the receipt holds `nodeCerts`; without both,
+the entry is refused. The fields next to `enclaveQuote` are used only together with it.
+
+<!-- values: azure-cl, documented form -->
+| Field | Absent | `null` | Warning |
+| --- | --- | --- | --- |
+| `collectionId` | `upstream_collection_id` left out | `upstream_collection_id` left out | No |
+| `transactionId` | refused | refused | No |
+| `contents` | refused | refused | No |
+| `contents.record` | counted: `fields_not_in_record` | counted: `fields_not_in_record` | No |
+| `contents.record.record_id` | counted: `fields_not_in_record` | `id`: `"None"` | When `null` |
+| `contents.record.timestamp` | counted: `fields_not_in_record` | refused | No |
+| `contents.record.model` | counted: `fields_not_in_record` | `model.name`: `null` | When `null` |
+| `contents.record.model_version` | counted: `fields_not_in_record` | `model.version`: `null` | No |
+| `contents.record.decision` | counted: `fields_not_in_record` | refused | No |
+| `contents.record.policy_refs` | counted: `fields_not_in_record` | refused | No |
+| `contents.record.context_hash` | counted: `fields_not_in_record` | refused | No |
+| `receipt` | counted: `no_receipt` | counted: `no_receipt` | No |
+| `receipt.state` | not used | not used | No |
+| `receipt.transactionId` | not used | refused | No |
+| `receipt.receipt` | counted: `no_receipt` | counted: `no_receipt` | No |
+| `receipt.receipt.cert` | `upstream_inclusion_proof.cert` left out or refused | refused | No |
+| `receipt.receipt.leafComponents` | refused | `upstream_inclusion_proof.leafComponents`: `null` | No |
+| every field inside `receipt.receipt.leafComponents` | the same field left out | the same field: `null` | No |
+| `receipt.receipt.nodeId` | `upstream_inclusion_proof.nodeId` left out | `upstream_inclusion_proof.nodeId`: `null` | No |
+| `receipt.receipt.proof` | refused | refused | No |
+| every field inside `receipt.receipt.proof` | the same field left out | the same field: `null` | No |
+| `receipt.receipt.serviceEndorsements` | `upstream_inclusion_proof.serviceEndorsements` left out | `upstream_inclusion_proof.serviceEndorsements`: `null` | No |
+| `receipt.receipt.signature` | refused | `upstream_inclusion_proof.signature`: `null` | No |
+| `contents.record_id` | counted: `fields_not_in_record` | `id`: `"None"` | When `null` |
+| `contents.timestamp` | counted: `fields_not_in_record` | refused | No |
+| `contents.model` | counted: `fields_not_in_record` | `model.name`: `null` | When `null` |
+| `contents.model_version` | counted: `fields_not_in_record` | `model.version`: `null` | No |
+| `contents.decision` | counted: `fields_not_in_record` | refused | No |
+| `contents.policy_refs` | counted: `fields_not_in_record` | refused | No |
+| `contents.context_hash` | counted: `fields_not_in_record` | refused | No |
+| `contents.record.request_id` | `upstream_request_id` left out | `upstream_request_id` left out | No |
+| `receipt.receipt.nodeCerts` | `upstream_inclusion_proof.nodeCerts` left out | refused | No |
+| `receipt.receipt.serviceId` | `upstream_inclusion_proof.serviceId` left out | `upstream_inclusion_proof.serviceId`: `null` | No |
+| `receipt.receipt.enclaveQuote` | `tee_attestation` left out | refused | No |
+| `receipt.receipt.mrenclave` | `tee_attestation.mrenclave` left out | `tee_attestation.mrenclave`: `null` | No |
+| `receipt.receipt.mrsigner` | `tee_attestation.mrsigner` left out | `tee_attestation.mrsigner`: `null` | No |
+| `receipt.receipt.reportData` | `tee_attestation.reportData` left out | `tee_attestation.reportData`: `null` | No |
+<!-- end of values -->
+
+Older form. The fields next to `enclaveQuote` are used only together with it.
+
+<!-- values: azure-cl, older form -->
+| Field | Absent | `null` | Warning |
+| --- | --- | --- | --- |
+| `collectionId` | `upstream_collection_id` left out | `upstream_collection_id` left out | No |
+| `contents` | refused | refused | No |
+| `contents.record` | refused | refused | No |
+| `contents.record.context_hash` | refused | refused | No |
+| `contents.record.decision` | refused | refused | No |
+| `contents.record.model` | refused | `model.name`: `null` | When `null` |
+| `contents.record.model_version` | refused | `model.version`: `null` | No |
+| `contents.record.policy_refs` | refused | refused | No |
+| `contents.record.record_id` | refused | `id`: `"None"` | When `null` |
+| `contents.record.request_id` | `upstream_request_id` left out | `upstream_request_id` left out | No |
+| `contents.record.timestamp` | refused | refused | No |
+| `receipt` | refused | refused | No |
+| `receipt.enclaveQuote` | `tee_attestation` left out | refused | No |
+| `receipt.leafComponents` | refused | `upstream_inclusion_proof.leafComponents`: `null` | No |
+| every field inside `receipt.leafComponents` | the same field left out | the same field: `null` | No |
+| `receipt.mrenclave` | `tee_attestation.mrenclave` left out | `tee_attestation.mrenclave`: `null` | No |
+| `receipt.mrsigner` | `tee_attestation.mrsigner` left out | `tee_attestation.mrsigner`: `null` | No |
+| `receipt.nodeCerts` | refused | refused | No |
+| `receipt.proof` | refused | refused | No |
+| every field inside `receipt.proof` | the same field left out | the same field: `null` | No |
+| `receipt.reportData` | `tee_attestation.reportData` left out | `tee_attestation.reportData`: `null` | No |
+| `receipt.serviceId` | `upstream_inclusion_proof.serviceId` left out | `upstream_inclusion_proof.serviceId`: `null` | No |
+| `receipt.signature` | refused | `upstream_inclusion_proof.signature`: `null` | No |
+| `transactionId` | refused | refused | No |
+<!-- end of values -->
 
 ## 4. Example invocation
 
@@ -183,6 +326,8 @@ the bundle.
 | `READER_SCHEMA_ERROR: receipt missing required field 'proof'` | Receipt truncated | Regenerate the receipt from the ledger |
 | `READER_SCHEMA_ERROR: contents.record.context_hash must start with 'sha256:' …` | Wrong hash form | Fix the writer to emit `sha256:<hex>` |
 | `READER_SCHEMA_ERROR: unsupported schema_version …` | `--schema-version` override is not in the supported set | Drop the override or pass `--schema-version 1.0` |
+| `READER_SCHEMA_ERROR: receipt missing required field 'cert'` (older form: `'nodeCerts'`) | The receipt holds no certificate of the node | Get the receipt again |
+| `READER_SCHEMA_ERROR: the receipt is for transaction …` | Entry and receipt were put together wrongly | Attach the receipt of the same transaction |
 | `READER_IO_ERROR: file not found` | Input path does not exist | Check the path |
 
 ## 6. References

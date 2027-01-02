@@ -1,11 +1,9 @@
-"""Preview readers must be labeled and must warn on use.
+"""A reader without a named provider export behind it is labeled and warns.
 
-OpenAI Compliance Platform and LangSmith Fleet readers are schema-accurate
-against synthetic fixtures but have not been validated against a real upstream
-export. They are `[preview]`. A skeptical auditor who runs one against a real
-export and hits a silent mismap loses trust in every reader, so the preview
-status must be impossible to miss: a per-reader flag, a `--help` label, and a
-one-line stderr warning on every invocation.
+Every reader in this package has been tested with synthetic records. None has
+been tested with an export taken from the provider, so every one carries the
+`[preview]` label: a per-reader flag, a `--help` label, and a one-line stderr
+warning when `read` runs.
 """
 
 from __future__ import annotations
@@ -42,12 +40,9 @@ def _run(argv: list[str]) -> int:
     return excinfo.value.code
 
 
-def test_preview_flag_partitions_readers_correctly() -> None:
-    assert is_preview_reader("openai") is True
-    assert is_preview_reader("langsmith") is True
-    assert is_preview_reader("anthropic") is False
-    assert is_preview_reader("cloudtrail") is False
-    assert is_preview_reader("azure-cl") is False
+def test_every_reader_is_a_preview_reader() -> None:
+    for name in available_readers():
+        assert is_preview_reader(name) is True, name
     # Unknown readers default to non-preview rather than raising.
     assert is_preview_reader("does-not-exist") is False
 
@@ -101,7 +96,7 @@ def test_langsmith_read_emits_preview_warning(tmp_path: Path, capsys) -> None:
     assert PREVIEW_WARNING in err
 
 
-def test_validated_reader_emits_no_preview_warning(tmp_path: Path, capsys) -> None:
+def test_anthropic_read_emits_preview_warning(tmp_path: Path, capsys) -> None:
     out = tmp_path / "bundle.json"
     code = _run(
         [
@@ -117,7 +112,8 @@ def test_validated_reader_emits_no_preview_warning(tmp_path: Path, capsys) -> No
     )
     assert code == EXIT_PASS
     err = capsys.readouterr().err
-    assert "[preview]" not in err
+    assert "[preview]" in err
+    assert PREVIEW_WARNING in err
 
 
 def test_read_help_labels_preview_readers() -> None:
@@ -125,7 +121,8 @@ def test_read_help_labels_preview_readers() -> None:
     with redirect_stdout(buf), pytest.raises(SystemExit):
         main(["read", "--help"])
     help_text = buf.getvalue()
-    # The provider listing in `read --help` must mark the two preview readers.
-    for line in help_text.splitlines():
-        if line.strip().startswith("openai") or line.strip().startswith("langsmith"):
-            assert "[preview]" in line, line
+    # argparse may put the help text on the line after the name.
+    lines = [line.strip() for line in help_text.splitlines()]
+    for name in available_readers():
+        at = next(i for i, line in enumerate(lines) if line.split(" ")[0] == name)
+        assert "[preview]" in " ".join(lines[at : at + 2]), name

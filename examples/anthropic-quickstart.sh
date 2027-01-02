@@ -12,9 +12,9 @@
 # This script uses the committed test fixture at
 # tests/fixtures/anthropic/minimal-valid.jsonl so it has no external
 # dependencies — no network, no Anthropic credentials, no provider
-# API. The same command against a real Anthropic Compliance API
-# export produced by `--input <your-export.jsonl>` would work
-# identically.
+# API.
+# The fixture is synthetic. Which forms of a provider's own export are
+# mapped, and which are counted, is in docs/readers/README.md.
 
 set -euo pipefail
 

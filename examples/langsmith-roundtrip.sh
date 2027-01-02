@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # examples/langsmith-roundtrip.sh
 #
-# End-to-end example: ingest the LangSmith Fleet fixture through the
+# End-to-end example: ingest the LangSmith fixture through the
 # Specora reader, produce a canonical bundle payload, verify it is
 # deterministic across runs, and print PASS/FAIL.
 #
@@ -12,8 +12,9 @@
 # This script uses the committed test fixture at
 # tests/fixtures/langsmith/minimal-valid.json so it has no external
 # dependencies — no network, no LangSmith credentials, no API calls.
-# The same command against a real LangSmith Fleet export would work
-# identically.
+#
+# The fixture is synthetic. Which forms of a provider's own export are
+# mapped, and which are counted, is in docs/readers/README.md.
 
 set -euo pipefail
 
@@ -25,7 +26,7 @@ KEY_ID="spk-quickstart-langsmith-demo"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-echo "==> Specora: LangSmith Fleet quickstart"
+echo "==> Specora: LangSmith quickstart"
 echo "    input:  $INPUT"
 echo "    key-id: $KEY_ID"
 echo
@@ -70,7 +71,7 @@ print(f"    record_count:            {meta['record_count']}")
 print(f"    key_id:                  {meta['key_id']}")
 print(f"    content_hash:            {meta['content_hash']}")
 print()
-print("    LangSmith Fleet traces:")
+print("    LangSmith runs:")
 for rec in payload["records"]:
     print(
         f"      {rec['id']}  type={rec.get('upstream_run_type', 'n/a')}  "
@@ -107,4 +108,4 @@ else
 fi
 
 echo
-echo "==> PASS: LangSmith Fleet reader quickstart end-to-end"
+echo "==> PASS: LangSmith reader quickstart end-to-end"

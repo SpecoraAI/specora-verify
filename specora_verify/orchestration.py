@@ -23,7 +23,7 @@ Output layout (a single on-disk directory, given by ``--out``):
                            compute_manifest_hash(payload).encode("utf-8")
         signing-key.pub    64-char hex Ed25519 public key
         metadata.json      provider, key_id, schema_version, record_count,
-                           warnings, payload_sha256
+                           warnings, not_mapped, payload_sha256
 
 A bundle directory written this way verifies cleanly with::
 
@@ -47,7 +47,8 @@ from typing import Any
 from specora_verify.canonical import canonical_json_str
 from specora_verify.errors import ReaderError
 from specora_verify.hash import compute_manifest_hash
-from specora_verify.readers import ReadResult, available_readers, get_reader
+from specora_verify.readers import NotMapped, ReadResult, available_readers, get_reader
+from specora_verify.readers.not_mapped import empty_result_message
 
 __all__ = [
     "EmptyInputError",
@@ -86,6 +87,7 @@ class RunResult:
         payload_sha256: SHA-256 of the canonical payload (same value the
             signature was computed over).
         warnings: Tuple of non-fatal reader warnings.
+        not_mapped: The upstream records that are not in the bundle, by reason.
     """
 
     bundle_dir: Path
@@ -97,6 +99,7 @@ class RunResult:
     record_count: int
     payload_sha256: str
     warnings: tuple[str, ...]
+    not_mapped: tuple[NotMapped, ...] = ()
 
 
 def load_signing_key(path: Path) -> Any:
@@ -262,7 +265,7 @@ def run_pipeline(
 
     if result.record_count == 0 and not allow_empty:
         raise EmptyInputError(
-            f"'{provider}' export contains zero records; nothing was signed or written. "
+            f"{empty_result_message(provider, result.not_mapped)}; nothing was signed or written. "
             "Pass --allow-empty to sign an empty bundle anyway."
         )
 
@@ -286,6 +289,7 @@ def run_pipeline(
         "record_count": result.record_count,
         "upstream_key_id": result.upstream_key_id,
         "warnings": list(result.warnings),
+        "not_mapped": [group.to_dict() for group in result.not_mapped],
         "payload_sha256": payload_sha256,
         "pipeline": "specora-verify run",
     }
@@ -303,4 +307,5 @@ def run_pipeline(
         record_count=result.record_count,
         payload_sha256=payload_sha256,
         warnings=tuple(result.warnings),
+        not_mapped=result.not_mapped,
     )
