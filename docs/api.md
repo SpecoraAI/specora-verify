@@ -13,8 +13,9 @@ custom reader, or call canonicalization from non-CLI code.
 ## Stability contract
 
 - **Public modules** documented on this page follow [Wire Spec
-  v1.0](wire-spec-v1.0.md) versioning rules. Breaking changes require
-  a major-version bump of the wire spec **and** of this package.
+  v1.0](wire-spec-v1.0.md) versioning rules. A breaking change requires
+  a major version of this package. When it changes the wire format, it also
+  requires a major version of the wire spec.
 - **Underscore-prefixed names** (e.g. `_compute_key_fingerprint`) are
   internal. Do not import them; they may change in any release.
 - **The `specora_verify.cli` module** is private to the CLI entry
@@ -670,8 +671,8 @@ raises `specora_verify.errors.CryptoUnavailableError`.
 
 Some error messages end with an invariant code in parentheses, for example
 `Witness revoked (INV-ANCHOR-016): ...`. These codes are stable: a code keeps
-its meaning in every 2.x release, and a new check gets a new code. The verdict
-and exit code are what a script should act on; the code says which rule
+its meaning in every 2.x and 3.x release, and a new check gets a new code. The
+verdict and exit code are what a script should act on; the code says which rule
 failed. These are every code the tool prints:
 
 | Code | Printed by | Meaning |
@@ -704,8 +705,15 @@ The library version and the wire spec version are separate numbers.
 
 - The library follows Semantic Versioning for its own behaviour: a change
   to a command's exit code or output, or to a public function, is a major
-  version. Version 2.0.0 is such a release; see
-  [`migration-2.0.md`](migration-2.0.md).
+  version. Versions 2.0.0 and 3.0.0 are such releases; see
+  [`migration-2.0.md`](migration-2.0.md) and
+  [`migration-3.0.md`](migration-3.0.md).
+- There is one exception, from 3.1.0 on. A minor version may accept an input
+  that an earlier release refused as a whole only because it did not know the
+  input's format version. This means a version that is stated once for the whole
+  input. It does not mean a version that each record states, such as
+  `eventVersion` in CloudTrail. An input that was refused for another reason is
+  not covered either.
 - The library reads Wire Spec v1.0 (and the v1.1 additions). A wire-spec
   major bump would also be a library major version.
 

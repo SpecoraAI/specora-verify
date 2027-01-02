@@ -9,6 +9,24 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.0] - RELEASE-DATE-TBD
+
+You still need the signer's public key to check a real evidence package. The
+note at the start of 2.2.0 applies to this release too.
+
+**Why this is a major version.** For some inputs, `read` and `run` give another
+exit code or another bundle than 2.3.0. An export page whose records cannot be
+mapped now gives `NO_EVIDENCE` (exit 2) with the counts and reasons, where
+2.3.0 gave `ERROR` (exit 3). With `--non-strict`, a bundle can hold records
+that 2.3.0 left out. The command that checks a downloaded release file also has
+other options and output. What to look at in your scripts is in
+[`docs/migration-3.0.md`](docs/migration-3.0.md).
+
+**What stays the same.** This release changes no wire specification, schema,
+canonical form or signature check. The formats of the bundles, manifests,
+anchors and evidence packages it checks are the same. `GOVERNANCE.md` describes
+a major release as one that breaks the wire specification. This one does not.
+
 ### Added
 
 - The readers read records in the form each provider documents: Anthropic
@@ -38,7 +56,6 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   has no request id or an `eventID` of `null`.
 - Each reader guide has a table of what a bundle record states when a field is
   absent or `null`. A test compares the table with the reader.
-
 - Vectors `evidence-package/odd-packages/`: 48 packages. A few are good evidence
   packages in an unusual form; the others have an archive, key or signature that
   a verifier must refuse. `expected.json` holds the hash, result, step and code
@@ -49,16 +66,26 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The versioning rule in `docs/api.md` has an exception from 3.1.0 on. A minor
+  version may accept an input that an earlier release refused as a whole only
+  because it did not know the input's format version. Until now the rule made
+  that a major version. No result of this release depends on the change.
+- `docs/api.md` says that a breaking change of a public module needs a new major
+  version of the wire specification only when it changes the wire format. It
+  always needs a major version of this package.
 - Every reader is marked `[preview]`, and `read` prints the warning for each.
   All of them have been tested with synthetic records, not with an export taken
   from the provider. README and the reader guides say which forms were tested.
 - `cloudtrail` counts the events it does not map in strict mode too.
 - When an export holds records and none can be mapped, `read` and `run` still
-  write nothing and exit 2, and the message gives the counts and reasons.
+  write nothing and exit 2, and the message gives the counts and reasons. A
+  page in a form the reader did not know before, which gave exit 3, now ends
+  the same way. With `--allow-empty` it gives exit 0 and a bundle with no
+  records. From Python, `read()` returns a result for it with `record_count` 0
+  where it raised `ReaderSchemaError`.
 - An input whose records were all mapped before gives the same bundle, byte for
   byte. With `--non-strict`, a file can now give more or other bundle records than
   before, because records that were left out are read.
-
 - The evidence package format, version 1, now requires what it left to the
   verifier: it says which archives and keys a verifier must refuse, and which
   forms of a good archive it must accept. It lists the failure codes of step 1.

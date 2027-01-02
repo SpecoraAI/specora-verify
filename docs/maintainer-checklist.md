@@ -54,8 +54,8 @@ If an item cannot be checked for a change, the change waits.
 5. **Changelog and migration guide.** A change users can see (a new or
    changed command, option, verdict, exit code, message they may script
    against, or a newly refused input) has a `CHANGELOG.md` entry. A change
-   that breaks something that worked in 1.x is also in
-   [migration-2.0.md](migration-2.0.md).
+   that breaks something is also in the migration page of its major version,
+   for example [migration-3.0.md](migration-3.0.md).
 6. **Documented commands still run.** `tests/test_documented_commands.py`
    runs the command sequences shown in `README.md` and `docs/quickstart.md`;
    a change to those commands updates the documents in the same pull request.
