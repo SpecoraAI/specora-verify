@@ -15,7 +15,7 @@
 | 1 | 0:00–0:45 | Belief opening                   | Narrator to camera, no CLI. Black background, white text.        |
 | 2 | 0:45–1:45 | The problem with dashboards      | Screenshot of a generic monitoring dashboard, then a red X.      |
 | 3 | 1:45–2:45 | The out-of-band architecture      | Static diagram (export → reader → canonical → signer → verify). |
-| 4 | 2:45–4:15 | Live: `pip install` + export file | Terminal, real fixture path.                                     |
+| 4 | 2:45–4:15 | Live: `pip install` + input file  | Terminal, path of the fixture.                                   |
 | 5 | 4:15–6:00 | Live: `specora-verify run` demo   | Terminal, real output.                                           |
 | 6 | 6:00–7:15 | Live: `specora-verify verify` PASS| Terminal showing green PASS.                                     |
 | 7 | 7:15–8:30 | Live: tamper → FAIL               | Terminal, deliberate mutation, red FAIL.                         |
@@ -64,7 +64,7 @@ head -1 tests/fixtures/anthropic/minimal-valid.jsonl
 ```
 
 **Narration.**
-> "Here's the install — one pip command, stdlib-only core plus the crypto extra. Here's a real export from Anthropic's Compliance API. It's JSONL. Two records, one signed decision each. We don't mock this — this is the exact fixture the test suite runs against."
+> "Here's the install: one pip command, stdlib-only core plus the crypto extra. Here's the input: two synthetic decision records, one per line, each with its own signature. It's the same file the test suite uses."
 
 ---
 

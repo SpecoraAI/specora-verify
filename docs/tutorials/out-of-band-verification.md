@@ -18,7 +18,7 @@ Out-of-band verification is the bootstrap: you keep running your provider stack 
 
 ---
 
-## How it works — one pipeline, three shipped providers
+## How it works: one pipeline, five shipped readers
 
 ```
 provider export  ─►  reader  ─►  canonical bundle  ─►  Ed25519 sign  ─►  signed bundle dir
@@ -31,11 +31,15 @@ The shipped readers today are:
 
 | Provider           | CLI name      | Input                                              |
 |--------------------|---------------|----------------------------------------------------|
-| Anthropic          | `anthropic`   | Compliance API JSONL export                        |
-| AWS CloudTrail     | `cloudtrail`  | CloudTrail JSON export (Bedrock AR Checks)         |
-| Azure Conf. Ledger | `azure-cl`    | Confidential Ledger entries-with-receipts JSON     |
+| Anthropic          | `anthropic`   | Signed decision records, Activity Feed pages       |
+| AWS CloudTrail     | `cloudtrail`  | CloudTrail JSON file with Bedrock events           |
+| Azure Conf. Ledger | `azure-cl`    | Ledger entries with their receipts                 |
+| OpenAI             | `openai`      | Decision events, organization audit log pages      |
+| LangSmith          | `langsmith`   | Runs                                               |
 
-OpenAI Compliance Platform and LangSmith Fleet readers integrate with no changes to the pipeline: the canonical bundle schema is normative and forward-compatible.
+Some forms of record go into a bundle and others are only counted, and the output
+says why. [The reader guide](../readers/README.md) lists the forms, and each
+provider's guide says what a bundle record states when a value is absent.
 
 ---
 
@@ -51,9 +55,14 @@ The structural checks are stdlib-only, but Ed25519 signing and signature checks 
 
 ### 2. Export your provider's audit log
 
-- **Anthropic**: `GET /v1/compliance/exports` → save as `export.jsonl`
-- **CloudTrail**: `aws cloudtrail lookup-events --event-source bedrock.amazonaws.com --output json > export.json`
-- **Azure CL**: `az confidentialledger get-ledger-entry --collection-id ... > export.json`
+The reader takes a file you saved. Each guide says which file that is and how to
+get it: [Anthropic](../readers/anthropic.md), [CloudTrail](../readers/cloudtrail.md),
+[Azure Confidential Ledger](../readers/azure_cl.md),
+[OpenAI](../readers/openai-compliance.md), [LangSmith](../readers/langsmith.md).
+
+To follow the next steps without an export, use the synthetic decision records
+of the test suite, `tests/fixtures/anthropic/minimal-valid.jsonl`, as
+`export.jsonl`.
 
 ### 3. Generate (or supply) an Ed25519 signing key
 

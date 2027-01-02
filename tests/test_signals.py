@@ -86,6 +86,9 @@ elif point == "entry_bigtext":
     cli._finish_text = finish_text_big
 elif point == "entry_plain":
     pass
+elif point == "entry_no_preview_line":
+    from specora_verify import readers
+    readers.is_preview_reader = lambda name: False  # nothing on stderr before the summary
 elif point == "entry_pause":
     import time
     release_now = _signals.release
@@ -869,7 +872,7 @@ def test_a_command_that_wrote_its_result_does_not_report_interrupted(case, tmp_p
     err_read, err_write = os.pipe()
     _fill(err_write)
     proc = subprocess.Popen(
-        [sys.executable, "-I", str(script), str(REPO), "entry_plain", "SIGTERM", *words],
+        [sys.executable, "-I", str(script), str(REPO), "entry_no_preview_line", "SIGTERM", *words],
         cwd=tmp_path,
         stdout=subprocess.PIPE,
         stderr=err_write,

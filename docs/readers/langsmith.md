@@ -1,56 +1,52 @@
-# LangSmith Fleet Reader `[preview]`
+# LangSmith run reader `[preview]`
 
-> **`[preview]` reader.** Schema-accurate against synthetic fixtures, not yet
-> validated against a real LangSmith Fleet export. The CLI prints a warning when
-> you run it. Do not treat its output as field-validated until the reader is
-> promoted (tracked in [issue #31](https://github.com/SpecoraAI/specora-verify/issues/31)).
+Reads two forms of run:
 
-## What it is
+- **Runs of the run API**, the form in LangSmith's documentation. They are
+  only counted, because they state no decision and no content hash. So an export of
+  these runs alone gives counts and no bundle.
+- **Runs with an evaluation outcome** and a content hash. They are mapped onto
+  the Specora bundle.
 
-The LangSmith Fleet reader ingests audit-trace exports from LangSmith
-Fleet — LangChain's enterprise observability, tracing, and evaluation
-platform — and maps each trace onto the Specora wire-spec canonical
-evidence-bundle shape. The reader is **offline** — it never calls the
-LangSmith API. It reads a file the customer has already exported using
-their own LangSmith credentials.
+The reader has been tested with synthetic records only. Neither form below was
+checked against an export taken from LangSmith. The `read` command says so when it
+runs.
 
-LangSmith Fleet is used by engineering teams running LangChain-based AI
-applications in production. Fleet adds enterprise features on top of
-the open-source LangSmith: team workspaces, RBAC, compliance exports,
-evaluation pipelines, and guardrail integrations. The trace export
-captures every LLM call, chain execution, tool invocation, and
-retriever step — along with human feedback and automated evaluation
-results attached to each run.
-
-**Status:** design-accurate against the publicly documented LangSmith
-API (`GET /runs`, `POST /runs/query`, SDK `client.list_runs()`). Pending
-live-data validation once a production Fleet export is available. The
-reader is fully exercised end-to-end against synthetic fixtures.
+The reader is offline: it reads a file the customer has already exported.
 
 ## Authentication model
 
 The reader itself requires no credentials. It reads a pre-exported file.
 
-The *export* step (outside `specora-verify`) uses the customer's
-LangSmith API key (scoped to the workspace). Export methods:
-
-1. **UI export**: LangSmith dashboard > Projects > select runs > Export JSON
-2. **API export**: `GET /runs` or `POST /runs/query` with filters
-3. **SDK programmatic access**: `client.list_runs(project_name=...)` in
-   the `langsmith` Python SDK, serialized to JSON
-
-The export produces a JSON file with the envelope:
+It accepts the response of the run query, a bare JSON array of runs, and JSON
+Lines with one run per line:
 
 ```json
-{"runs": [...trace objects...]}
+{"runs": [...runs...], "cursors": {"next": null}}
 ```
 
-`specora-verify` also accepts bare JSON arrays and JSON Lines (one
-trace per line) for batch export workflows.
+When the response names a next page, the reader warns that further runs exist.
 
-## Event shape (design-accurate)
+## Run of the run API
 
-Each trace/run object carries at minimum:
+Field lists:
+[run data format](https://docs.langchain.com/langsmith/run-data-format) and
+[query runs](https://docs.langchain.com/langsmith/smith-api/run/query-runs),
+both read on 2027-01-01. On that date the second page marked the query endpoint as
+deprecated.
+
+A run holds its inputs and outputs, its times, token counts and feedback
+statistics. It states no evaluation outcome and no content hash, so it is counted
+as `fields_not_in_record`, grouped by `run_type`. `model` is named as missing too
+unless `extra.metadata.ls_model_name` is set. A feedback score is a measurement,
+and the reader does not turn it into an approval or a rejection. See
+[What a reader does not map](README.md#what-a-reader-does-not-map).
+
+## Run with an evaluation outcome
+
+The pages above do not describe `evaluation` or `content_hash`. This is the
+input the reader maps, for example when your own export adds both. Each run
+needs:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -59,7 +55,7 @@ Each trace/run object carries at minimum:
 | `run_type` | string | `chain`, `llm`, `tool`, `retriever`, `prompt`, `parser`, `embedding` |
 | `start_time` | string or int | RFC 3339 UTC timestamp or unix seconds |
 | `status` | string | `success`, `error`, or `pending` (streaming) |
-| `evaluation.outcome` | string | Fleet compliance verdict (`pass`, `fail`, `pending`, etc.) |
+| `evaluation.outcome` | string | Result of your evaluation (`pass`, `fail`, `pending`, etc.) |
 | `evaluation.rule_ids` | array | Guardrail / evaluation rule references |
 | `content_hash` | string | `sha256:` prefixed hash of trace content |
 
@@ -68,17 +64,20 @@ Optional fields preserved when present:
 | Field | Maps to |
 |-------|---------|
 | `model_name` (or `extra.invocation_params.model_name`) | `records[].model.{name, version}` |
-| `feedback[]` | `records[].upstream_feedback` (first-class) |
+| `feedback[]` | `records[].upstream_feedback` |
 | `token_usage` | `records[].upstream_token_usage` |
 | `total_cost` | `records[].upstream_cost` |
 | `session_id` | `records[].upstream_session_id` |
 
-## What the reader extracts as first-class evidence
+When a run names no model, the bundle record states `langsmith-<run_type>` as
+`model.name`, for example `langsmith-tool`. This is a stand-in and not a model.
+The reader warns about each such run.
 
-### Feedback scores (LangSmith's differentiator)
+## Optional fields
 
-LangSmith's core value proposition is the evaluation layer. Human
-reviewers and automated evaluators attach typed feedback to runs:
+### Feedback scores
+
+Feedback entries are copied as they are:
 
 ```json
 {
@@ -88,10 +87,6 @@ reviewers and automated evaluators attach typed feedback to runs:
   ]
 }
 ```
-
-This is the equivalent of CloudTrail's Bedrock Automated Reasoning
-Checks result or OpenAI's moderation block — the evidence that an
-independent party evaluated the AI output.
 
 ### Token usage and cost
 
@@ -114,6 +109,69 @@ The reader resolves model identity from three locations (in order):
 Model names with date suffixes (e.g. `claude-3-5-sonnet-20241022`) are
 split into name + version automatically.
 
+## Values that are absent or null
+
+The table is for a strict read without `--schema-version` and `--public-key`, of a
+record that holds every other value. `refused` means that the read stops with a
+schema error; with `--non-strict` the record is counted as `malformed` instead.
+`counted` gives the reason. `left out` means that the bundle record does not have the
+field. `not used` means that the bundle record is the same without the value. The
+last column is about a mapped record. Counted records are always named in a warning.
+
+Where a cell holds two effects:
+
+- `feedback[].key` and `feedback[].score`: the reader sorts the entries by key and
+  then by score, and refuses a run whose entries cannot be compared. So the effect
+  depends on the other entries.
+
+Some fields stand in for each other:
+
+- A model is looked for in the places listed above. The rows of these places are for
+  a run that names the model in one place only.
+- `model.version` is the value of `model_version`. Without one it is the date in the
+  model name, or empty.
+- `evaluation.policy_refs` is used when `evaluation.rule_ids` is absent. The rows of
+  both are for a run that holds one of them.
+
+<!-- values: langsmith -->
+| Field | Absent | `null` | Warning |
+| --- | --- | --- | --- |
+| `id` | refused | refused | No |
+| `name` | `upstream_run_name`: `""` | `upstream_run_name`: `"None"` | No |
+| `run_type` | refused | refused | No |
+| `start_time` | refused | refused | No |
+| `end_time` | not used | not used | No |
+| `status` | refused | not used | No |
+| `model_name` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `evaluation` | refused | refused | No |
+| `evaluation.outcome` | refused | refused | No |
+| `evaluation.rule_ids` | `decision.policy_refs`: `[]` | refused | No |
+| `feedback` | `upstream_feedback` left out | `upstream_feedback` left out | No |
+| `feedback[].key` | `upstream_feedback[].key` left out | `upstream_feedback[].key`: `null` or refused | No |
+| `feedback[].score` | `upstream_feedback[].score` left out | `upstream_feedback[].score`: `null` or refused | No |
+| `feedback[].comment` | `upstream_feedback[].comment` left out | `upstream_feedback[].comment`: `null` | No |
+| `feedback[].source` | `upstream_feedback[].source` left out | `upstream_feedback[].source`: `null` | No |
+| `token_usage` | `upstream_token_usage` left out | `upstream_token_usage` left out | No |
+| every field inside `token_usage` | the same field left out | the same field: `null` | No |
+| `total_cost` | `upstream_cost` left out | `upstream_cost` left out | No |
+| `session_id` | `upstream_session_id` left out | `upstream_session_id` left out | No |
+| `tags` | not used | not used | No |
+| `content_hash` | refused | refused | No |
+| `child_runs` | not used | not used | No |
+| every field inside `child_runs` | not used | not used | No |
+| `extra` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `extra.invocation_params` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `extra.invocation_params.model_name` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `extra.runtime` | not used | not used | No |
+| every field inside `extra.runtime` | not used | not used | No |
+| `serialized` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `serialized.kwargs` | `model.name`: `"langsmith-<run_type>"` | refused | When absent |
+| `serialized.kwargs.model_name` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+| `evaluation.policy_refs` | `decision.policy_refs`: `[]` | refused | No |
+| `model_version` | `model.version`: from the model name, or empty | `model.version`: from the model name, or empty | No |
+| `extra.invocation_params.model` | `model.name`: `"langsmith-<run_type>"` | `model.name`: `"langsmith-<run_type>"` | Yes |
+<!-- end of values -->
+
 ## Outcome mapping
 
 The reader maps LangSmith evaluation outcomes to the Specora wire-spec
@@ -128,10 +186,8 @@ decision enum:
 
 ## Integrity model
 
-LangSmith Fleet does **not** emit per-trace cryptographic signatures.
-Integrity is anchored at the TLS transport layer
-(`api.smith.langchain.com`) and by the Fleet tenant's audit log. Each
-mapped record carries:
+A run carries no signature of its own. Nothing in the file shows that LangSmith
+produced it. Each mapped record carries:
 
 ```json
 {
@@ -147,36 +203,8 @@ run`) is what the verifier checks offline.
 
 ## How to export
 
-### UI export
-
-1. Log in to LangSmith at `smith.langchain.com`.
-2. Navigate to your project.
-3. Select the runs you want to export (filter by date, tags, status).
-4. Click **Export > JSON** to download the trace archive.
-
-### API export
-
-```bash
-curl -s "https://api.smith.langchain.com/runs/query" \
-  -H "x-api-key: $LANGSMITH_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"project_name": "my-project", "limit": 100}' \
-  -o langsmith-export.json
-```
-
-### SDK programmatic access
-
-```python
-from langsmith import Client
-
-client = Client()
-runs = list(client.list_runs(project_name="my-project", limit=100))
-
-import json
-
-with open("langsmith-export.json", "w") as f:
-    json.dump({"runs": [r.dict() for r in runs]}, f)
-```
+Call `POST /api/v1/runs/query` with your own API key and store each response as a
+file. The query page named above describes the filters and the cursors.
 
 ## How to feed into specora-verify
 

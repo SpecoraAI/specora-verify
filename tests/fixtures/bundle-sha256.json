@@ -1,0 +1,19 @@
+{
+  "anthropic/malformed.jsonl": "cab464525ad7e08f306722d3fb6139bc5588e7bd9eaff61e51e2e3db5e96ce2b",
+  "anthropic/minimal-valid.jsonl": "70523cd44a1b82fe0e82fb29a64499c442d9af63965d2c4477300ba58ca6a64a",
+  "anthropic/realistic-complex.jsonl": "270852463af7ad370728d17d2eb43622adc3c23d05a23116211f18416a8dc14a",
+  "anthropic/with-identity-direct.jsonl": "71349a85a14e0a3a2a36cc5e7dd6c7db7507e2ffb620b114aba1213aab8f58ec",
+  "anthropic/with-identity-header.jsonl": "70b3166a837cf30cab6baec58ab943ae7193554f5086a7b7ab40a2dba6071457",
+  "azure_cl/malformed.json": "cc306c063ebea30565691e5f7c1bd6f1a5379216c5677ebb4721edb550ee3ad1",
+  "azure_cl/minimal-valid.json": "394022b4b4785496f90e80a356a121ab1ff1a62458d896273bcb2a83c1cf6ee9",
+  "azure_cl/realistic-complex.json": "56359cfe41d5ccd023751c051fc4bf2c268d3ff8f14bd906de34cda92cc11b46",
+  "cloudtrail/malformed.json": "29dca60ce3d41eed7fad1ecb57404cc67eac16c9828892320c088c492d7572c2",
+  "cloudtrail/minimal-valid.json": "c6fc7416cd32ba6c42142bfc6325239df211d2ba421688cced2af2f216ab6a41",
+  "cloudtrail/realistic-complex.json": "86f02b3b3dc53f6989019c1546331af7f52f9b6448fce97bb19b528e19bdfea0",
+  "langsmith/malformed.json": "48a3bf3881e199626577437ae0fa795bdadcb3c68d80c7e910bf83b3009c001b",
+  "langsmith/minimal-valid.json": "0cc7f5fee5cdf64120a815e5462a1f75e3b306798968d69a2a8c03e629eaebf7",
+  "langsmith/realistic-complex.jsonl": "72ceddeb49be5329583723349cc5378fdd363151c5b3d7d775d52d05fc6f50ac",
+  "openai_compliance/malformed.json": "63608308dd1086eaeffb1034961a9a943eff870e17abf0489a725db6f772e97e",
+  "openai_compliance/minimal-valid.json": "6db5fbbd1bd097753a950e0415261211d5778292c5d696fa1b7ecd8059e9585b",
+  "openai_compliance/realistic-complex.jsonl": "74f8030299d1db43cf142be4b46f328188f7bf0028131dd687bbb5fe64b04056"
+}

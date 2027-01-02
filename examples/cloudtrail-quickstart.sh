@@ -11,10 +11,9 @@
 #
 # This script uses the committed test fixture at
 # tests/fixtures/cloudtrail/minimal-valid.json so it has no external
-# dependencies — no network, no AWS credentials, no API calls. The
-# same command against a real CloudTrail JSON export produced by
-# `aws s3 cp`, `aws cloudtrail lookup-events`, or a CloudTrail Lake
-# query export would work identically.
+# dependencies: no network, no AWS credentials, no API calls.
+# The fixture is synthetic. Which forms of a provider's own export are
+# mapped, and which are counted, is in docs/readers/README.md.
 
 set -euo pipefail
 

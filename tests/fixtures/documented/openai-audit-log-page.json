@@ -1,0 +1,55 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "object": "organization.audit_log",
+      "id": "audit_log-synthetic-1",
+      "type": "api_key.created",
+      "effective_at": 1796115600,
+      "actor": {
+        "type": "session",
+        "session": {
+          "user": {
+            "id": "user-synthetic",
+            "email": "person@example.com"
+          },
+          "ip_address": "192.0.2.30"
+        }
+      },
+      "api_key.created": {
+        "id": "key_synthetic",
+        "data": {
+          "scopes": [
+            "synthetic.read"
+          ]
+        }
+      }
+    },
+    {
+      "object": "organization.audit_log",
+      "id": "audit_log-synthetic-2",
+      "type": "project.updated",
+      "effective_at": 1796115700,
+      "project": {
+        "id": "proj_synthetic",
+        "name": "synthetic"
+      },
+      "actor": {
+        "type": "api_key",
+        "api_key": {
+          "id": "key_synthetic",
+          "type": "service_account"
+        }
+      },
+      "project.updated": {
+        "id": "proj_synthetic",
+        "changes_requested": {
+          "title": "synthetic"
+        }
+      }
+    }
+  ],
+  "first_id": "audit_log-synthetic-1",
+  "last_id": "audit_log-synthetic-2",
+  "has_more": true
+}

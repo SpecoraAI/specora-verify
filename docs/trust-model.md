@@ -101,7 +101,7 @@ its contracts, not on this code.
 **Specora is:** an out-of-band verifier for AI governance claims. It
 consumes provider audit logs (Anthropic Compliance API, AWS
 CloudTrail Lake, Azure Confidential Ledger, OpenAI Compliance
-Platform, LangSmith Fleet export; each reader's status is listed in
+Platform, LangSmith runs; each reader's status is listed in
 [`docs/readers/`](readers/)), normalizes them via those readers,
 canonicalizes the result per
 [§3 of the wire spec](wire-spec-v1.0.md#3-canonicalization), signs

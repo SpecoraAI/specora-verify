@@ -12,8 +12,9 @@
 # This script uses the committed test fixture at
 # tests/fixtures/openai_compliance/minimal-valid.json so it has no
 # external dependencies — no network, no OpenAI credentials, no API
-# calls. The same command against a real OpenAI Compliance Platform
-# export would work identically.
+# calls.
+# The fixture is synthetic. Which forms of a provider's own export are
+# mapped, and which are counted, is in docs/readers/README.md.
 
 set -euo pipefail
 

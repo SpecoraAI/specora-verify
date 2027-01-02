@@ -15,11 +15,11 @@
 
 Specora readers ingest wildly different upstream formats:
 
-- Anthropic Compliance API — line-delimited JSON, per-record Ed25519 signatures
-- AWS CloudTrail (Bedrock AR Checks) — `{"Records": [...]}` envelope, no per-event signatures (integrity at the log-file-validation layer)
-- Azure Confidential Ledger — planned
-- OpenAI Compliance Platform — planned
-- LangSmith Fleet export — planned
+- Anthropic: signed decision records, line-delimited JSON with a signature per record
+- AWS CloudTrail: `{"Records": [...]}` envelope, no per-event signatures (integrity at the log-file-validation layer)
+- Azure Confidential Ledger: entries, each with a receipt the service signed
+- OpenAI: decision events in a list envelope or line-delimited JSON, no per-event signatures
+- LangSmith: runs in a list envelope or line-delimited JSON, no per-run signatures
 
 Five readers producing five different output shapes is five products. One **canonical evidence bundle** shape is a *category*. This document defines that shape so that:
 

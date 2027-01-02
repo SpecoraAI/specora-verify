@@ -9,7 +9,9 @@
 
 > **`specora-verify` is the independent verifier for AI systems.**
 >
-> Point it at an evidence bundle produced by any AI provider — Anthropic Claude Enterprise, OpenAI, Azure OpenAI, Amazon Bedrock, LangSmith Fleet — and it will tell you, offline, with no vendor account and no network calls, whether the bundle is cryptographically intact and whether the claims it carries are what they say they are.
+> Point it at an evidence bundle and it will tell you, offline, with no vendor account and no network calls, whether the bundle is unchanged since it was signed with the key you name.
+>
+> It can also make a bundle from decision records: a model, a decision and a hash of the context. The ordinary logs of Anthropic, OpenAI, Amazon Bedrock and LangSmith lack at least one of these. Their records are counted, with the reason, and no decision is made up for them.
 >
 > No dashboard to log into. No SaaS subscription. No phone-home. Just a command-line tool, a public wire spec, and a set of golden test vectors you can reproduce yourself.
 
@@ -310,10 +312,11 @@ a different fingerprint. The witness commands take their keys from a
 
 ## Out-of-band verification for existing AI providers
 
-You don't have to be a Specora customer to use this tool. `specora-verify` ships with readers for the audit-log exports that major AI providers already produce, so any operator running on those platforms can produce a Specora-verifiable bundle with zero vendor cooperation.
+You don't have to be a Specora customer to use this tool. `specora-verify` ships with readers for provider audit logs. A reader turns decision records, in the form its guide describes, into a bundle you can sign and check. It counts the records of an ordinary log and says why they are not in the bundle.
 
 ```bash
-# Anthropic Claude Enterprise Compliance API export -> canonical bundle JSON
+# Anthropic signed decision records -> canonical bundle JSON
+# (Activity Feed entries of the Compliance API are only counted)
 specora-verify read anthropic \
     --input compliance.jsonl \
     --key-id spk-abcd1234 \
@@ -341,24 +344,25 @@ signature. That key is yours, so a pass shows that the bundle has not changed
 since you signed it. It does not show that the provider produced the export.
 Without `--revocation-list`, `verify` reports `WARN` and exits `1`.
 
-Reader coverage. **Validated** readers have been run against real provider
-exports. **`[preview]`** readers are schema-accurate against synthetic fixtures
-but have not yet been validated against a live export; they print a warning when
-you run them, and their output should not be treated as field-validated until
-they are promoted.
+Every reader is marked **`[preview]`**: it has been tested with synthetic
+records, not with an export taken from the provider. `read` prints that when it
+runs.
 
-Validated:
+- Anthropic Compliance API: [docs](docs/readers/anthropic.md), [module](specora_verify/readers/anthropic.py)
+- AWS CloudTrail, Amazon Bedrock events: [docs](docs/readers/cloudtrail.md), [module](specora_verify/readers/cloudtrail.py)
+- Azure Confidential Ledger, entries with receipts: [docs](docs/readers/azure_cl.md), [module](specora_verify/readers/azure_cl.py)
+- OpenAI audit logs: [docs](docs/readers/openai-compliance.md), [module](specora_verify/readers/openai_compliance.py)
+- LangSmith runs: [docs](docs/readers/langsmith.md), [module](specora_verify/readers/langsmith.py)
 
-- [x] Anthropic Compliance API — [docs](docs/readers/anthropic.md) · [module](specora_verify/readers/anthropic.py)
-- [x] AWS CloudTrail Lake + Bedrock Automated Reasoning Checks — [docs](docs/readers/cloudtrail.md) · [module](specora_verify/readers/cloudtrail.py)
-- [x] Azure Confidential Ledger (entries + receipts, TEE attestation extracted) — [docs](docs/readers/azure_cl.md) · [module](specora_verify/readers/azure_cl.py)
+A bundle record states a model, a decision and a context hash.
+In the form Anthropic, AWS, OpenAI and LangSmith document, a record lacks at
+least one of these, most often the decision. Such a record is read and counted,
+and it does not become a bundle record. The reader names the fields that are not
+in it.
+[What a reader does not map](docs/readers/README.md#what-a-reader-does-not-map)
+lists the reasons.
 
-`[preview]` (schema-accurate against synthetic fixtures; not yet validated against live exports):
-
-- [x] **`[preview]`** OpenAI Compliance Platform (moderation/policy-check evidence) — [docs](docs/readers/openai-compliance.md) · [module](specora_verify/readers/openai_compliance.py)
-- [x] **`[preview]`** LangSmith Fleet (feedback scores / human annotations as first-class evidence) — [docs](docs/readers/langsmith.md) · [module](specora_verify/readers/langsmith.py)
-
-Each reader is roughly 200 lines of Python and a schema-mapping document. Contributions for additional providers are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+A reader is one Python module and one schema-mapping document. Contributions for additional providers are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Trust model
 

@@ -252,7 +252,7 @@ def test_realistic_complex(cloudtrail_complex: Path) -> None:
         key_id="spk-ct-test-0001",
         strict=False,
     )
-    # 24 AR events mapped; 3 non-AR Bedrock + 2 non-Bedrock silently skipped.
+    # 24 AR events mapped; 3 other Bedrock events and 2 of other services counted.
     assert result.record_count == 24
 
     models = {r["model"]["name"] for r in result.bundle_payload["records"]}
@@ -270,9 +270,11 @@ def test_realistic_complex(cloudtrail_complex: Path) -> None:
         assert record["decision"]["proof_hash"].startswith("sha256:")
         assert record["upstream_signature"]["absent_per_record"] is True
 
-    # Non-AR and non-Bedrock events should produce a single aggregated warning
-    # in non-strict mode.
-    assert any("non-AR" in w for w in result.warnings)
+    # The events that are not mapped are counted by reason.
+    assert {(g.reason, g.count) for g in result.not_mapped} == {
+        ("fields_not_in_record", 3),
+        ("other_source", 2),
+    }
 
 
 def test_ar_proof_payload_preserved(cloudtrail_complex: Path) -> None:
@@ -353,8 +355,8 @@ def test_unknown_event_version_strict_fails(tmp_path: Path) -> None:
         reader.read(input_path=bad, key_id="k", strict=True)
 
 
-def test_non_bedrock_events_skipped_silently(tmp_path: Path) -> None:
-    """Reader ignores non-Bedrock events — a mixed CloudTrail export is fine."""
+def test_events_of_other_services_are_counted(tmp_path: Path) -> None:
+    """A trail holds events of many services. They are counted, not an error."""
     mixed = tmp_path / "mixed.json"
     mixed.write_text(
         json.dumps(
@@ -378,7 +380,10 @@ def test_non_bedrock_events_skipped_silently(tmp_path: Path) -> None:
     reader = get_reader("cloudtrail")
     result = reader.read(input_path=mixed, key_id="k", strict=True)
     assert result.record_count == 0
-    assert result.warnings == ()
+    assert [(g.reason, g.kinds) for g in result.not_mapped] == [
+        ("other_source", (("sts.amazonaws.com", 1),))
+    ]
+    assert len(result.warnings) == 1
 
 
 def test_empty_records_array_succeeds(tmp_path: Path) -> None:

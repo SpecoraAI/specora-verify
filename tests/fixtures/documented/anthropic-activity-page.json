@@ -1,0 +1,48 @@
+{
+  "data": [
+    {
+      "id": "activity_synthetic_0001",
+      "created_at": "2026-12-01T09:15:02.418273Z",
+      "organization_id": "org_synthetic",
+      "organization_uuid": "00000000-0000-4000-8000-000000000001",
+      "actor": {
+        "type": "user_actor",
+        "user_id": "user_synthetic_01",
+        "email_address": "person@example.com",
+        "ip_address": "192.0.2.10",
+        "user_agent": "synthetic"
+      },
+      "type": "claude_chat_created",
+      "claude_chat_id": "claude_chat_synthetic_1",
+      "claude_project_id": null
+    },
+    {
+      "id": "activity_synthetic_0002",
+      "created_at": "2026-12-01T09:16:40Z",
+      "organization_id": null,
+      "organization_uuid": null,
+      "actor": {
+        "type": "api_actor",
+        "api_key_id": "apikey_synthetic",
+        "ip_address": "192.0.2.11",
+        "user_agent": null
+      },
+      "type": "claude_chat_created",
+      "claude_chat_id": "claude_chat_synthetic_2"
+    },
+    {
+      "id": "activity_synthetic_0003",
+      "created_at": "2026-12-01T09:20:00Z",
+      "organization_id": "org_synthetic",
+      "organization_uuid": null,
+      "actor": {
+        "type": "system_actor",
+        "service": "synthetic"
+      },
+      "type": "a_type_added_later"
+    }
+  ],
+  "has_more": false,
+  "first_id": "activity_synthetic_0001",
+  "last_id": "activity_synthetic_0003"
+}

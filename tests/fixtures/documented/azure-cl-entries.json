@@ -1,0 +1,103 @@
+{
+  "state": "Ready",
+  "entries": [
+    {
+      "collectionId": "synthetic-collection",
+      "transactionId": "2.101",
+      "contents": "{\"record_id\": \"azcl-synthetic-1\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"model\": \"example-text-model\", \"model_version\": \"2026-01\", \"decision\": \"approved\", \"policy_refs\": [\"pol-synthetic\"], \"context_hash\": \"sha256:abababababababababababababababababababababababababababababababab\"}",
+      "receipt": {
+        "state": "Ready",
+        "transactionId": "2.101",
+        "receipt": {
+          "cert": "-----BEGIN CERTIFICATE-----\nSYNTHETIC\n-----END CERTIFICATE-----\n",
+          "leafComponents": {
+            "claimsDigest": "0000000000000000000000000000000000000000000000000000000000000001",
+            "commitEvidence": "ce:2.101:synthetic",
+            "writeSetDigest": "0000000000000000000000000000000000000000000000000000000000000065"
+          },
+          "nodeId": "00000000000000000000000000000000000000000000000000000000000000c9",
+          "proof": [
+            {
+              "left": "000000000000000000000000000000000000000000000000000000000000012d"
+            },
+            {
+              "right": "0000000000000000000000000000000000000000000000000000000000000191"
+            }
+          ],
+          "serviceEndorsements": [],
+          "signature": "U1lOVEhFVElD"
+        }
+      }
+    },
+    {
+      "collectionId": "synthetic-collection",
+      "transactionId": "2.102",
+      "contents": "{\"record\": {\"record_id\": \"azcl-synthetic-2\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"model\": \"example-text-model\", \"model_version\": \"2026-01\", \"decision\": \"rejected\", \"policy_refs\": [\"pol-synthetic\"], \"context_hash\": \"sha256:abababababababababababababababababababababababababababababababab\"}}",
+      "receipt": {
+        "state": "Ready",
+        "transactionId": "2.102",
+        "receipt": {
+          "cert": "-----BEGIN CERTIFICATE-----\nSYNTHETIC\n-----END CERTIFICATE-----\n",
+          "leafComponents": {
+            "claimsDigest": "0000000000000000000000000000000000000000000000000000000000000002",
+            "commitEvidence": "ce:2.102:synthetic",
+            "writeSetDigest": "0000000000000000000000000000000000000000000000000000000000000066"
+          },
+          "nodeId": "00000000000000000000000000000000000000000000000000000000000000ca",
+          "proof": [
+            {
+              "left": "000000000000000000000000000000000000000000000000000000000000012e"
+            },
+            {
+              "right": "0000000000000000000000000000000000000000000000000000000000000192"
+            }
+          ],
+          "serviceEndorsements": [],
+          "signature": "U1lOVEhFVElD"
+        }
+      }
+    },
+    {
+      "collectionId": "synthetic-collection",
+      "transactionId": "2.103",
+      "contents": "a line of text the customer wrote",
+      "receipt": {
+        "state": "Ready",
+        "transactionId": "2.103",
+        "receipt": {
+          "cert": "-----BEGIN CERTIFICATE-----\nSYNTHETIC\n-----END CERTIFICATE-----\n",
+          "leafComponents": {
+            "claimsDigest": "0000000000000000000000000000000000000000000000000000000000000003",
+            "commitEvidence": "ce:2.103:synthetic",
+            "writeSetDigest": "0000000000000000000000000000000000000000000000000000000000000067"
+          },
+          "nodeId": "00000000000000000000000000000000000000000000000000000000000000cb",
+          "proof": [
+            {
+              "left": "000000000000000000000000000000000000000000000000000000000000012f"
+            },
+            {
+              "right": "0000000000000000000000000000000000000000000000000000000000000193"
+            }
+          ],
+          "serviceEndorsements": [],
+          "signature": "U1lOVEhFVElD"
+        }
+      }
+    },
+    {
+      "collectionId": "synthetic-collection",
+      "transactionId": "2.104",
+      "contents": "{\"record_id\": \"azcl-synthetic-4\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"model\": \"example-text-model\", \"model_version\": \"2026-01\", \"decision\": \"approved\", \"policy_refs\": [\"pol-synthetic\"], \"context_hash\": \"sha256:abababababababababababababababababababababababababababababababab\"}",
+      "receipt": {
+        "state": "Loading",
+        "transactionId": "2.104"
+      }
+    },
+    {
+      "collectionId": "synthetic-collection",
+      "transactionId": "2.105",
+      "contents": "{\"record_id\": \"azcl-synthetic-5\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"model\": \"example-text-model\", \"model_version\": \"2026-01\", \"decision\": \"approved\", \"policy_refs\": [\"pol-synthetic\"], \"context_hash\": \"sha256:abababababababababababababababababababababababababababababababab\"}"
+    }
+  ]
+}

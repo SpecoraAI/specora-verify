@@ -1,0 +1,112 @@
+{
+  "runs": [
+    {
+      "id": "00000000-0000-4000-b000-000000000001",
+      "name": "synthetic",
+      "run_type": "chain",
+      "start_time": "2026-12-01T12:01:12.090000",
+      "end_time": "2026-12-01T12:01:13.500000",
+      "status": "success",
+      "error": null,
+      "extra": {
+        "metadata": {}
+      },
+      "inputs": {
+        "text": "synthetic"
+      },
+      "outputs": {
+        "text": "synthetic"
+      },
+      "tags": [],
+      "trace_id": "00000000-0000-4000-b000-000000000001",
+      "dotted_order": "synthetic",
+      "parent_run_id": null,
+      "child_run_ids": null,
+      "session_id": "00000000-0000-4000-b000-0000000000ff",
+      "feedback_stats": {
+        "synthetic_score": {
+          "n": 3,
+          "avg": 0.5
+        }
+      },
+      "total_tokens": 46,
+      "prompt_tokens": 12,
+      "completion_tokens": 34,
+      "total_cost": "0.0001"
+    },
+    {
+      "id": "00000000-0000-4000-b000-000000000002",
+      "name": "synthetic",
+      "run_type": "llm",
+      "start_time": "2026-12-01T12:02:12.090000",
+      "end_time": "2026-12-01T12:02:13.500000",
+      "status": "success",
+      "error": null,
+      "extra": {
+        "metadata": {
+          "ls_provider": "example",
+          "ls_model_name": "example-text-model"
+        }
+      },
+      "inputs": {
+        "text": "synthetic"
+      },
+      "outputs": {
+        "text": "synthetic"
+      },
+      "tags": [],
+      "trace_id": "00000000-0000-4000-b000-000000000001",
+      "dotted_order": "synthetic",
+      "parent_run_id": null,
+      "child_run_ids": null,
+      "session_id": "00000000-0000-4000-b000-0000000000ff",
+      "feedback_stats": {
+        "synthetic_score": {
+          "n": 3,
+          "avg": 0.5
+        }
+      },
+      "total_tokens": 46,
+      "prompt_tokens": 12,
+      "completion_tokens": 34,
+      "total_cost": "0.0001"
+    },
+    {
+      "id": "00000000-0000-4000-b000-000000000003",
+      "name": "synthetic",
+      "run_type": "tool",
+      "start_time": "2026-12-01T12:03:12.090000",
+      "end_time": "2026-12-01T12:03:13.500000",
+      "status": "error",
+      "error": "synthetic",
+      "extra": {
+        "metadata": {}
+      },
+      "inputs": {
+        "text": "synthetic"
+      },
+      "outputs": {
+        "text": "synthetic"
+      },
+      "tags": [],
+      "trace_id": "00000000-0000-4000-b000-000000000001",
+      "dotted_order": "synthetic",
+      "parent_run_id": null,
+      "child_run_ids": null,
+      "session_id": "00000000-0000-4000-b000-0000000000ff",
+      "feedback_stats": {
+        "synthetic_score": {
+          "n": 3,
+          "avg": 0.5
+        }
+      },
+      "total_tokens": 46,
+      "prompt_tokens": 12,
+      "completion_tokens": 34,
+      "total_cost": "0.0001"
+    }
+  ],
+  "cursors": {
+    "next": null
+  }
+}
